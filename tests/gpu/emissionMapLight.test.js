@@ -10,6 +10,7 @@ import { nodePlatform } from '@/core/node/NodePlatform.js';
 import { NodeWorker } from '@/core/node/NodeWorker.js';
 import { configurePlatform } from '@/core/Platform.js';
 import { openHeadless } from '@/core/viewer/Headless.js';
+import { setMaterialProperties } from '@/core/scene/SceneEdits.js';
 
 const ROOT = new URL( '../../', import.meta.url );
 class SourceWorker extends NodeWorker {
@@ -59,9 +60,10 @@ describeGPU( 'an emission map in light sampling', () => {
 	afterAll( () => app?.dispose() );
 
 	// The floor's lower image half: its left and right, then its far and near bands.
-	const regions = async ( group, { flatList = false } = {} ) => {
+	const regions = async ( group, { flatList = false, edit = null } = {} ) => {
 
 		await app.loadObject3D( group, 'lit' );
+		edit?.();
 		// No light tree: the flat list draws the emitters instead.
 		if ( flatList ) app.stages.pathTracer.lightBVHNodeCount.value = 0;
 		app.camera.position.set( 0, 0.5, 3.5 );
@@ -115,6 +117,35 @@ describeGPU( 'an emission map in light sampling', () => {
 		const dim = await regions( scene( [[ 2, 2, 0, 0, 0xffffff, grey ]] ) );
 		const quarter = await regions( scene( [[ 2, 2, 0, 0, 0x898989 ]] ) );
 		dim.forEach( ( v, i ) => expect( Math.abs( v / quarter[ i ] - 1 ) ).toBeLessThan( 0.03 ) );
+
+	}, 120000 );
+
+	it( 'reads the map once an edit turns a dark light up, as one loaded lit does', async () => {
+
+		app.settings.set( 'integrator', 'path' );
+		const map = new DataTexture( Uint8Array.from( { length: 64 * 64 * 4 }, ( _, i ) => ( i % 4 === 3 || ( i >> 2 ) % 64 < 32 ? 255 : 0 ) ), 64, 64 );
+		map.colorSpace = SRGBColorSpace;
+		map.magFilter = map.minFilter = NearestFilter;
+		map.needsUpdate = true;
+		const lit = await regions( scene( [[ 2, 2, 0, 0, 0xffffff, map ]] ) );
+		// Loaded at 0, no light reads a map, so none was compiled in; the edit has to bring it.
+		// Another light of as many triangles, lit from the start and far off, goes dark in the same edit (as one pose of a
+		// clip can): the emitter list keeps its size. The map's code is compiled in only while a lit light has a map, and
+		// today a regrown light block's rebuild is what brings it here: this holds the result, however it is reached.
+		const dark = scene( [[ 2, 2, 0, 0, 0xffffff, map ], [ 0.01, 0.01, 40, 40, 0x010101 ]] );
+		dark.children[ 1 ].material.emissiveIntensity = 0;
+		const raised = await regions( dark, { edit: () => {
+
+			const light = app.sceneMeshes.find( ( m ) => m.material.emissiveMap );
+			const other = app.sceneMeshes.find( ( m ) => m !== light && m.material.emissive.r > 0 );
+			setMaterialProperties( app, [
+				{ materialIndex: light.userData.materialIndex, property: 'emissiveIntensity', value: 4 },
+				{ materialIndex: other.userData.materialIndex, property: 'emissiveIntensity', value: 0 },
+			], { host: false } );
+
+		} } );
+		expect( raised[ 0 ] ).toBeGreaterThan( raised[ 1 ] * 1.5 );
+		raised.forEach( ( v, i ) => expect( Math.abs( v / lit[ i ] - 1 ) ).toBeLessThan( 0.03 ) );
 
 	}, 120000 );
 
