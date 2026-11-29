@@ -13,6 +13,9 @@ export const SEQUENCE_FPS = 30;
 // Frames past this are left out; each one is a full parse.
 const MAX_SEQUENCE_FRAMES = 1000;
 
+// Fewer files numbered alike are scenes of their own (pbrt-v4-scenes' hair-eumel-2 and hair-eumel-8), not an animation.
+const MIN_SEQUENCE_FRAMES = 3;
+
 // Past this edit distance alignment matches by order instead; its memory grows with the square.
 const MAX_ALIGN_EDITS = 2048;
 
@@ -20,8 +23,8 @@ const MAX_ALIGN_EDITS = 2048;
 const MAX_ANIMATED_PLACEMENTS = 100_000;
 
 /**
- * The sequence the best-ranked scene belongs to — files in one directory whose names differ
- * only by a number — or null.
+ * The sequence the best-ranked scene belongs to — at least three files in one directory whose names differ only by a
+ * number, not a decimal's fraction ("betam-0.25") — or null.
  * @param {string[]} candidates - scene files, best first (see listEntryPathsFrom)
  * @returns {{ path: string, number: number }[] | null} frames in number order
  */
@@ -32,7 +35,7 @@ export function findFrameSequence( candidates ) {
 
 		const slash = path.lastIndexOf( '/' );
 		const match = /^(.*?)(\d+)\.pbrt$/i.exec( path.slice( slash + 1 ) );
-		return match ? { group: path.slice( 0, slash + 1 ) + '\0' + match[ 1 ].toLowerCase(), number: parseInt( match[ 2 ], 10 ) } : null;
+		return match && ! /\d\.$/.test( match[ 1 ] ) ? { group: path.slice( 0, slash + 1 ) + '\0' + match[ 1 ].toLowerCase(), number: parseInt( match[ 2 ], 10 ) } : null;
 
 	};
 
@@ -47,7 +50,7 @@ export function findFrameSequence( candidates ) {
 
 	}
 
-	if ( byNumber.size < 2 ) return null;
+	if ( byNumber.size < MIN_SEQUENCE_FRAMES ) return null;
 
 	return [ ...byNumber ]
 		.sort( ( a, b ) => a[ 0 ] - b[ 0 ] )

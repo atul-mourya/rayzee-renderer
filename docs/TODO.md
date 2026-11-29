@@ -234,8 +234,9 @@
 - [ ] `bench:pbrt` against pbrt-v4-scenes' published reference images, with their own post applied
   (`docs/design/SCENE_IMPORT.md` → Extending it): today it renders references with a local pbrt-v4 build (`RAYZEE_PBRT`).
 - [ ] **Pick one scene of several**: a zip or folder of several pbrt scenes (pbrt-v4-scenes' hair zip, 11) opens the
-  shortest-named and only the console names the rest; the app has no way to open another (`pbrtEntry` exists). Its
-  numbered names also fool `findFrameSequence`: `hair-eumel-2` and `-8` load as one two-frame animation.
+  shortest-named and only the console names the rest; the app has no way to open another (`pbrtEntry` exists). A set
+  of cameras numbered alike (`camera-1.pbrt` …, kroken, watercolor; `view-0.pbrt` …, landscape) reads as a frame
+  sequence (each too large to parse per frame, so the first loads alone).
 
 ---
 

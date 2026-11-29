@@ -167,6 +167,10 @@ describe( 'PBRT frame sequences', () => {
 		expect( findFrameSequence( [ 'bistro/bistro_cafe.pbrt', 'bistro/bistro_vespa.pbrt' ] ) ).toBeNull();
 		expect( findFrameSequence( [ 'scene.pbrt', 'frame1.pbrt', 'frame2.pbrt' ] ) ).toBeNull();
 		expect( findFrameSequence( [ 'a/frame1.pbrt', 'b/frame2.pbrt' ] ) ).toBeNull();
+		// Two scenes numbered alike, and decimals in a name, are no animation (pbrt-v4-scenes' hair archive).
+		expect( findFrameSequence( [ 'hair-eumel-2.pbrt', 'hair-eumel-8.pbrt', 'hair-eumel-0.3.pbrt', 'hair-eumel-2-alpha0.pbrt' ] ) ).toBeNull();
+		expect( findFrameSequence( [ 'hair-betam-0.1.pbrt', 'hair-betam-0.25.pbrt', 'hair-betam-0.7.pbrt' ] ) ).toBeNull();
+		expect( findFrameSequence( [ 'v1.5/frame1.pbrt', 'v1.5/frame2.pbrt', 'v1.5/frame3.pbrt' ] ).map( f => f.number ) ).toEqual( [ 1, 2, 3 ] );
 
 	} );
 
@@ -399,10 +403,10 @@ describe( 'PBRT animation clip', () => {
 			Film "rgb" "integer xresolution" 200 "integer yresolution" 100
 			WorldBegin
 			Shape "sphere" "float radius" 1` );
-		const { animations, camera } = await loadPBRTScene( args( { vfs: { 'z/frame1.pbrt': zoom( 60 ), 'z/frame2.pbrt': zoom( 30 ) } } ) );
+		const { animations, camera } = await loadPBRTScene( args( { vfs: { 'z/frame1.pbrt': zoom( 60 ), 'z/frame2.pbrt': zoom( 30 ), 'z/frame3.pbrt': zoom( 20 ) } } ) );
 		const track = animations[ 0 ].tracks.find( ( t ) => t.name.endsWith( '.fov' ) );
 		const vertical = ( fov ) => 2 * Math.atan( 0.5 * Math.tan( fov * Math.PI / 360 ) ) * 180 / Math.PI;
-		expect( Array.from( track.values ) ).toEqual( [ expect.closeTo( vertical( 60 ), 4 ), expect.closeTo( vertical( 30 ), 4 ) ] );
+		expect( Array.from( track.values ) ).toEqual( [ 60, 30, 20 ].map( ( fov ) => expect.closeTo( vertical( fov ), 4 ) ) );
 		expect( camera.fov ).toBeCloseTo( track.values[ 0 ], 4 );
 
 	} );
@@ -469,7 +473,7 @@ describe( 'PBRT animation clip', () => {
 		` );
 
 		const { group, animations } = await loadPBRTScene( {
-			vfs: { 'frame1.pbrt': frame( 0 ), 'frame2.pbrt': frame( 3 ) },
+			vfs: { 'frame1.pbrt': frame( 0 ), 'frame2.pbrt': frame( 1.5 ), 'frame3.pbrt': frame( 3 ) },
 			plyParser: () => null, imageFromBytes: async () => null
 		} );
 
