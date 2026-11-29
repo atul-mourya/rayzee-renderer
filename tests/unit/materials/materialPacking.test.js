@@ -617,6 +617,14 @@ describe( 'MaterialDataManager', () => {
 		expect( uploads[ 1 ] ).toEqual( [[ 5, 2 ], [ 10, 1 ], [ 15, 1 ]] );
 		expect( layout.map( ( m, i ) => side( i ) ) ).toEqual( layout.map( ( m ) => ( m === 0 ? 0 : 2 ) ) );
 
+		// The same bits again (an animated opacity sends a value every frame): nothing rewritten, nothing uploaded.
+		manager.updateMaterialProperty( 2, 'side', DoubleSide );
+		expect( uploads ).toHaveLength( 2 );
+		manager.updateMaterialProperty( 2, 'opacity', 0.9 );
+		const sent = uploads.length;
+		manager.updateMaterialProperty( 2, 'opacity', 0.8 );
+		expect( uploads ).toHaveLength( sent );
+
 	} );
 
 	it( 'derives the shadow-blocker bits from the alpha mode it just wrote', () => {

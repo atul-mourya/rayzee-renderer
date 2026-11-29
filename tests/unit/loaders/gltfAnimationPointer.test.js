@@ -1,9 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { AnimationClip, AnimationMixer, InterpolateDiscrete, MeshBasicMaterial, PerspectiveCamera, Scene, Vector3, VectorKeyframeTrack } from 'three';
+import { AnimationClip, AnimationMixer, InterpolateDiscrete, MeshBasicMaterial, MeshPhysicalMaterial, PerspectiveCamera, Scene, Vector3, VectorKeyframeTrack } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from '@/core/loaders/GLTFAnimationPointer.js';
 import { AssetLoader } from '@/core/loaders/AssetLoader.js';
 import { AnimationManager } from '@/core/viewer/animation/AnimationManager.js';
+import { PathTracerApp } from '@/core/viewer/PathTracerApp.js';
+import { diffuseTransmissionPlugin } from '@/core/loaders/GLTFDiffuseTransmission.js';
+import { MaterialDataManager } from '@/core/materials/MaterialDataManager.js';
+import { GeometryExtractor } from '@/core/scene/GeometryExtractor.js';
+import { MATERIAL_DATA_LAYOUT } from '@/core/scene/BufferLayout.js';
 
 // A point light on two nodes (three.js clones it, each copy named after its node) and a spot, animated as Blender's exporter writes a light: through
 // KHR_animation_pointer, with no node in the channel. Each accessor a float array in one buffer.
@@ -258,9 +263,9 @@ describe( 'glTF KHR_animation_pointer on lights', () => {
 	it( 'leaves out a pointer to anything but a light, and says which', async () => {
 
 		const warn = vi.spyOn( console, 'warn' ).mockImplementation( () => {} );
-		const { animations: [ clip ] } = await load( lightsGLTF( { extraChannels: [ '/materials/0/alphaCutoff', '/materials/3/alphaCutoff' ] } ) );
-		expect( clip.tracks.some( ( t ) => /alpha/i.test( t.name ) ) ).toBe( false );
-		expect( warn.mock.calls.flat().join( ' ' ) ).toMatch( /colour, metalness, roughness and emission are animated; left out \/materials\/n\/alphaCutoff(?!,)/ );
+		const { animations: [ clip ] } = await load( lightsGLTF( { extraChannels: [ '/materials/0/occlusionTexture/strength', '/materials/3/occlusionTexture/strength' ] } ) );
+		expect( clip.tracks.some( ( t ) => /aoMap|occlusion/i.test( t.name ) ) ).toBe( false );
+		expect( warn.mock.calls.flat().join( ' ' ) ).toMatch( /a material's factors are animated; left out \/materials\/n\/occlusionTexture\/strength(?!,)/ );
 		warn.mockRestore();
 
 	} );
@@ -389,7 +394,7 @@ describe( 'glTF camera field of view through KHR_animation_pointer', () => {
 	afterAll( () => vi.unstubAllGlobals() );
 
 	// A perspective camera on one node, its yfov keyed 0.4 → 1.2 rad over 2 s; a pointer at an orthographic camera's xmag.
-	function cameraGLTF( interpolation = 'LINEAR' ) {
+	function cameraGLTF( interpolation = 'LINEAR', paths = [ '/cameras/0/perspective/yfov', '/cameras/1/orthographic/xmag' ] ) {
 
 		const times = new Float32Array( [ 0, 2 ] );
 		const fov = new Float32Array( interpolation === 'CUBICSPLINE' ? [ 0, 0.4, 0, 0, 1.2, 0 ] : [ 0.4, 1.2 ] );
@@ -410,7 +415,7 @@ describe( 'glTF camera field of view through KHR_animation_pointer', () => {
 			animations: [ {
 				name: 'Zoom',
 				samplers: [ { input: 0, output: 1, interpolation } ],
-				channels: [ pointer( '/cameras/0/perspective/yfov' ), pointer( '/cameras/1/orthographic/xmag' ) ],
+				channels: paths.map( pointer ),
 			} ],
 		} );
 
@@ -441,6 +446,32 @@ describe( 'glTF camera field of view through KHR_animation_pointer', () => {
 		manager.seekTo( 1.5 );
 		expect( poses.at( - 1 ).cameras ).toContain( camera );
 		expect( camera.fov ).toBeCloseTo( 1.0 * 180 / Math.PI, 4 );
+
+	} );
+
+	it( 'keys a near plane, perspective or orthographic, which the view takes as its clip start', async () => {
+
+		const result = await load( cameraGLTF( 'LINEAR', [ '/cameras/0/perspective/znear', '/cameras/1/orthographic/znear' ] ) );
+		const [ clip ] = result.animations;
+		expect( clip.tracks.map( ( t ) => t.name ) ).toEqual( [ 'Cam.near', 'Ortho.near' ] );
+		const source = result.scene.getObjectByName( 'Cam' );
+		source.userData.clipStart = source.near;
+		const mixer = new AnimationMixer( result.scene );
+		mixer.clipAction( clip ).play();
+		mixer.setTime( 1 );
+		expect( source.near ).toBeCloseTo( 0.8, 6 );
+
+		// The view follows the camera it shows, clip start with it; a camera whose clip start was not its near plane keeps its own.
+		const selected = new PerspectiveCamera();
+		selected.userData = { __rayzeeSourceUuid: source.uuid, clipStart: 0.1 };
+		const live = new PerspectiveCamera();
+		const app = { cameraManager: { currentCameraIndex: 1, cameras: [ null, selected ], camera: live, controls: null } };
+		expect( PathTracerApp.prototype._followAnimatedCamera.call( app, [ source ] ) ).toBe( true );
+		expect( [ selected.userData.clipStart, live.userData.clipStart ] ).toEqual( [ source.near, source.near ] );
+		source.userData.clipStart = 0;
+		mixer.setTime( 2 );
+		PathTracerApp.prototype._followAnimatedCamera.call( app, [ source ] );
+		expect( live.userData.clipStart ).toBeCloseTo( 0.8, 6 );
 
 	} );
 
@@ -645,6 +676,201 @@ describe( 'glTF material properties through KHR_animation_pointer', () => {
 		poses.length = 0;
 		manager.seekTo( 1, 1 );
 		expect( restored( poses ) ).toEqual( { 'Paint.color': [ 1, 0, 0 ], 'Screen.emissiveIntensity': 1 } );
+
+	} );
+
+	// One material with every extension glTF animates through a pointer, each factor keyed from one value to another
+	// over 2 s; a blended material, and a mesh without tangents (three.js turns its normal maps' green).
+	const FACTORS = [
+		[ 'pbrMetallicRoughness/baseColorFactor', 'VEC4', [ 1, 0, 0, 0.2 ], [ 0, 0, 1, 0.6 ]],
+		[ 'alphaCutoff', 'SCALAR', [ 0.2 ], [ 0.6 ]],
+		[ 'normalTexture/scale', 'SCALAR', [ 1 ], [ 3 ]],
+		[ 'extensions/KHR_materials_transmission/transmissionFactor', 'SCALAR', [ 0 ], [ 1 ]],
+		[ 'extensions/KHR_materials_ior/ior', 'SCALAR', [ 1.2 ], [ 1.8 ]],
+		[ 'extensions/KHR_materials_volume/thicknessFactor', 'SCALAR', [ 0 ], [ 2 ]],
+		[ 'extensions/KHR_materials_volume/attenuationDistance', 'SCALAR', [ 1 ], [ 3 ]],
+		[ 'extensions/KHR_materials_volume/attenuationColor', 'VEC3', [ 1, 1, 1 ], [ 0, 0.5, 1 ]],
+		[ 'extensions/KHR_materials_clearcoat/clearcoatFactor', 'SCALAR', [ 0 ], [ 1 ]],
+		[ 'extensions/KHR_materials_clearcoat/clearcoatRoughnessFactor', 'SCALAR', [ 0.2 ], [ 0.6 ]],
+		[ 'extensions/KHR_materials_clearcoat/clearcoatNormalTexture/scale', 'SCALAR', [ 1 ], [ 3 ]],
+		[ 'extensions/KHR_materials_sheen/sheenColorFactor', 'VEC3', [ 0, 0, 0 ], [ 1, 0.5, 0 ]],
+		[ 'extensions/KHR_materials_sheen/sheenRoughnessFactor', 'SCALAR', [ 0 ], [ 1 ]],
+		[ 'extensions/KHR_materials_specular/specularFactor', 'SCALAR', [ 1 ], [ 0 ]],
+		[ 'extensions/KHR_materials_specular/specularColorFactor', 'VEC3', [ 1, 1, 1 ], [ 0, 1, 0 ]],
+		[ 'extensions/KHR_materials_iridescence/iridescenceFactor', 'SCALAR', [ 0 ], [ 1 ]],
+		[ 'extensions/KHR_materials_iridescence/iridescenceIor', 'SCALAR', [ 1.3 ], [ 1.5 ]],
+		[ 'extensions/KHR_materials_iridescence/iridescenceThicknessMinimum', 'SCALAR', [ 100 ], [ 300 ]],
+		[ 'extensions/KHR_materials_iridescence/iridescenceThicknessMaximum', 'SCALAR', [ 400 ], [ 800 ]],
+		[ 'extensions/KHR_materials_anisotropy/anisotropyStrength', 'SCALAR', [ 0 ], [ 1 ]],
+		[ 'extensions/KHR_materials_anisotropy/anisotropyRotation', 'SCALAR', [ 0 ], [ Math.fround( Math.PI ) ]],
+		[ 'extensions/KHR_materials_dispersion/dispersion', 'SCALAR', [ 0 ], [ 2 ]],
+		[ 'extensions/KHR_materials_diffuse_transmission/diffuseTransmissionFactor', 'SCALAR', [ 0 ], [ 1 ]],
+		[ 'extensions/KHR_materials_diffuse_transmission/diffuseTransmissionColorFactor', 'VEC3', [ 1, 1, 1 ], [ 1, 0, 0 ]],
+	];
+
+	function everyFactorGLTF( alphaMode = 'BLEND' ) {
+
+		const arrays = [[ 0, 0, 0, 1, 0, 0, 0, 1, 0 ], [ 0, 2 ], ...FACTORS.map( ( [ , , a, b ] ) => [ ...a, ...b ] ) ];
+		const bytes = Buffer.from( new Float32Array( arrays.flat() ).buffer );
+		let at = 0;
+		const bufferViews = arrays.map( ( a ) => {
+
+			const view = { buffer: 0, byteOffset: at, byteLength: a.length * 4 };
+			at += a.length * 4;
+			return view;
+
+		} );
+		const extensions = [ 'transmission', 'ior', 'volume', 'clearcoat', 'sheen', 'specular', 'iridescence', 'anisotropy', 'dispersion', 'diffuse_transmission' ];
+		return JSON.stringify( {
+			asset: { version: '2.0' },
+			extensionsUsed: [ 'KHR_animation_pointer', ...extensions.map( ( e ) => `KHR_materials_${e}` ) ],
+			materials: [ {
+				name: 'Everything', alphaMode, pbrMetallicRoughness: { baseColorFactor: [ 1, 0, 0, 0.2 ] },
+				extensions: Object.fromEntries( extensions.map( ( e ) => [ `KHR_materials_${e}`, {} ] ) ),
+			} ],
+			meshes: [ { primitives: [ { attributes: { POSITION: 0 }, material: 0 } ] } ],
+			nodes: [ { name: 'Thing', mesh: 0 } ],
+			scenes: [ { nodes: [ 0 ] } ],
+			scene: 0,
+			buffers: [ { byteLength: bytes.length, uri: `data:application/octet-stream;base64,${bytes.toString( 'base64' )}` } ],
+			bufferViews,
+			accessors: [
+				{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [ 0, 0, 0 ], max: [ 1, 1, 0 ] },
+				{ bufferView: 1, componentType: 5126, count: 2, type: 'SCALAR', min: [ 0 ], max: [ 2 ] },
+				...FACTORS.map( ( [ , type ], i ) => ( { bufferView: i + 2, componentType: 5126, count: 2, type } ) ),
+			],
+			animations: [ {
+				name: 'Everything',
+				samplers: FACTORS.map( ( _, i ) => ( { input: 1, output: i + 2 } ) ),
+				channels: FACTORS.map( ( [ path ], i ) => ( { sampler: i, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: `/materials/0/${path}` } } } } ) ),
+			} ],
+		} );
+
+	}
+
+	const loadEvery = ( alphaMode ) => new GLTFLoader().register( diffuseTransmissionPlugin ).register( animationPointerPlugin ).parseAsync( everyFactorGLTF( alphaMode ), '' );
+	const valueOf = ( v ) => ( v?.toArray ? v.toArray() : v );
+	const rounded = ( v ) => ( Array.isArray( v ) ? v.map( ( x ) => Number( x.toFixed( 5 ) ) ) : Number( v.toFixed( 5 ) ) );
+
+	it( 'keys every factor of a material\'s extensions on three\'s property, its alpha as opacity, its normal maps turned as three turns them', async () => {
+
+		const result = await loadEvery();
+		const [ clip ] = result.animations;
+		const mesh = result.scene.getObjectByName( 'Thing' );
+		expect( mesh.material.normalScale.y ).toBeLessThan( 0 );
+
+		const mixer = new AnimationMixer( result.scene );
+		mixer.clipAction( clip ).play();
+		mixer.setTime( 1 );
+		const m = mesh.material;
+		const at = Object.fromEntries( [ 'color', 'opacity', 'alphaTest', 'normalScale', 'transmission', 'ior', 'thickness', 'attenuationDistance',
+			'attenuationColor', 'clearcoat', 'clearcoatRoughness', 'clearcoatNormalScale', 'sheenColor', 'sheenRoughness', 'specularIntensity',
+			'specularColor', 'iridescence', 'iridescenceIOR', 'iridescenceThicknessMinimum', 'iridescenceThicknessMaximum', 'anisotropy',
+			'anisotropyRotation', 'dispersion', 'diffuseTransmission', 'diffuseTransmissionColor' ].map( ( k ) => [ k, rounded( valueOf( m[ k ] ) ) ] ) );
+
+		// Halfway between each pair of keys.
+		expect( at ).toEqual( {
+			color: [ 0.5, 0, 0.5 ], opacity: 0.4, alphaTest: 0, normalScale: [ 2, - 2 ], transmission: 0.5, ior: 1.5, thickness: 1,
+			attenuationDistance: 2, attenuationColor: [ 0.5, 0.75, 1 ], clearcoat: 0.5, clearcoatRoughness: 0.4, clearcoatNormalScale: [ 2, - 2 ],
+			sheenColor: [ 0.5, 0.25, 0 ], sheenRoughness: 0.5, specularIntensity: 0.5, specularColor: [ 0.5, 1, 0.5 ], iridescence: 0.5,
+			iridescenceIOR: 1.4, iridescenceThicknessMinimum: 200, iridescenceThicknessMaximum: 600, anisotropy: 0.5,
+			anisotropyRotation: rounded( Math.fround( Math.PI ) / 2 ), dispersion: 1, diffuseTransmission: 0.5, diffuseTransmissionColor: [ 1, 0.5, 0.5 ],
+		} );
+
+	} );
+
+	it( 'stores every factor it animates in the engine\'s material block, and sends a vector again when it moves', async () => {
+
+		const result = await loadEvery();
+		const meshes = [];
+		result.scene.traverse( ( o ) => o.isMesh && meshes.push( o ) );
+		const manager = new AnimationManager();
+		const poses = [];
+		manager.applyPoseCallback = ( pose ) => poses.push( pose );
+		manager.init( result.scene, result.scene, meshes, result.animations );
+
+		manager.seekTo( 0.5 );
+		const first = poses.flatMap( ( p ) => p.materials ?? [] );
+		poses.length = 0;
+		manager.seekTo( 1.5 );
+		const second = poses.flatMap( ( p ) => p.materials ?? [] );
+		const sent = ( list, property ) => valueOf( list.find( ( e ) => e.property === property )?.value );
+		expect( rounded( sent( first, 'normalScale' ) ) ).toEqual( [ 1.5, - 1.5 ] );
+		expect( rounded( sent( second, 'normalScale' ) ) ).toEqual( [ 2.5, - 2.5 ] );
+		expect( first.map( ( e ) => e.property ).sort() ).toEqual( second.map( ( e ) => e.property ).sort() );
+
+		// Each one sent changes the block an edit writes: none the engine would drop.
+		const unstored = first.filter( ( { property, value } ) => {
+
+			const block = () => {
+
+				const manager = new MaterialDataManager( { geometryExtractor: new GeometryExtractor() } );
+				manager.setMaterialData( new Float32Array( MATERIAL_DATA_LAYOUT.FLOATS_PER_MATERIAL ) );
+				manager.updateMaterial( 0, new MeshPhysicalMaterial() );
+				return manager;
+
+			};
+
+			const plain = block(), edited = block();
+			edited.updateMaterialProperty( 0, property, value );
+			return edited.materialStorageAttr.array.every( ( v, i ) => v === plain.materialStorageAttr.array[ i ] );
+
+		} ).map( ( e ) => e.property );
+		expect( first.length ).toBe( 24 );
+		expect( unstored ).toEqual( [] );
+
+	} );
+
+	it( 'fades a blended material loaded at alpha 1: an animated opacity or cutoff re-derives the alpha mode the shader reads', async () => {
+
+		const result = await loadEvery();
+		const mesh = result.scene.getObjectByName( 'Thing' );
+		mesh.userData.materialIndex = 0;
+		const sent = [];
+		const app = {
+			_sdf: { instanceTable: {}, spilled: false },
+			stages: { pathTracer: { materialData: { updateMaterialProperty: ( i, property, value, host ) => sent.push( [ property, value, host ] ) } } },
+			reset() {},
+		};
+		mesh.material.opacity = 1;
+		PathTracerApp.prototype._applyAnimationPose.call( app, { meshIndices: [], visibilityChanged: false, cameras: [], lights: [], materials: [ { mesh, property: 'opacity', value: 1 } ] } );
+		mesh.material.opacity = 0.3;
+		PathTracerApp.prototype._applyAnimationPose.call( app, { meshIndices: [], visibilityChanged: false, cameras: [], lights: [], materials: [ { mesh, property: 'opacity', value: 0.3 } ] } );
+		// Opaque at alpha 1 (as loaded), blended once the fade begins; not the host's edits.
+		expect( sent ).toEqual( [[ 'opacity', 1, false ], [ 'alphaMode', 0, false ], [ 'opacity', 0.3, false ], [ 'alphaMode', 2, false ]] );
+
+	} );
+
+	it( 'keeps an animated cutoff above 0, which the engine reads as unset, and reads an IOR of 0 as three.js does', async () => {
+
+		const gltf = JSON.parse( everyFactorGLTF( 'MASK' ) );
+		// The cutoff and IOR keys from 0.
+		const at = ( path ) => FACTORS.findIndex( ( [ p ] ) => p === path ) + 2;
+		gltf.buffers[ 0 ].uri = ( () => {
+
+			const arrays = [[ 0, 0, 0, 1, 0, 0, 0, 1, 0 ], [ 0, 2 ], ...FACTORS.map( ( [ p, , a, b ] ) => ( p === 'alphaCutoff' || p.endsWith( 'KHR_materials_ior/ior' ) ? [ 0, b[ 0 ] ] : [ ...a, ...b ] ) ) ];
+			return `data:application/octet-stream;base64,${Buffer.from( new Float32Array( arrays.flat() ).buffer ).toString( 'base64' )}`;
+
+		} )();
+		const result = await new GLTFLoader().register( diffuseTransmissionPlugin ).register( animationPointerPlugin ).parseAsync( JSON.stringify( gltf ), '' );
+		const tracks = result.animations[ 0 ].tracks;
+		expect( tracks.find( ( t ) => t.name === 'Thing.material.alphaTest' ).values[ 0 ] ).toBeCloseTo( 1e-4, 9 );
+		expect( tracks.find( ( t ) => t.name === 'Thing.material.ior' ).values[ 0 ] ).toBe( 1000 );
+		expect( at( 'alphaCutoff' ) ).toBeGreaterThan( 1 );
+
+	} );
+
+	it( 'keys a cutoff on a masked material only, as glTF reads it only there; an opaque one\'s alpha is no opacity', async () => {
+
+		const masked = await loadEvery( 'MASK' );
+		const opaque = await loadEvery( 'OPAQUE' );
+		const names = ( result ) => result.animations[ 0 ].tracks.map( ( t ) => t.name );
+		expect( names( masked ) ).toEqual( expect.arrayContaining( [ 'Thing.material.alphaTest', 'Thing.material.opacity' ] ) );
+		expect( names( opaque ).filter( ( n ) => /alphaTest|opacity/.test( n ) ) ).toEqual( [] );
+		const mixer = new AnimationMixer( masked.scene );
+		mixer.clipAction( masked.animations[ 0 ] ).play();
+		mixer.setTime( 1 );
+		expect( masked.scene.getObjectByName( 'Thing' ).material.alphaTest ).toBeCloseTo( 0.4, 6 );
 
 	} );
 

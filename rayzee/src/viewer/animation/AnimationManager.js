@@ -428,12 +428,13 @@ export class AnimationManager extends EventDispatcher {
 			const material = mesh.material;
 			const value = material?.[ property ];
 			if ( value === undefined ) continue;
-			const key = value?.isColor ? value.getHexString() + value.toArray().join() : value;
+			// A colour or vector by its components, never by the object a clip keeps writing into.
+			const key = value?.toArray ? value.toArray().join() : value;
 			let sent = this._sentMaterials.get( material );
 			if ( ! sent ) this._sentMaterials.set( material, sent = {} );
 			if ( sent[ property ] === key ) continue;
 			sent[ property ] = key;
-			out.push( { mesh, property, value: value?.isColor ? value.clone() : value } );
+			out.push( { mesh, property, value: value?.clone ? value.clone() : value } );
 
 		}
 

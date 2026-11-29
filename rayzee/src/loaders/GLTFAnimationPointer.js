@@ -1,29 +1,46 @@
 /**
  * KHR_animation_pointer for a glTF's lights (KHR_lights_punctual: intensity, colour, range and the spot cones, as
  * Blender's exporter writes an animated light), nodes' visibility (KHR_node_visibility), a perspective camera's field
- * of view and a material's base colour, metalness, roughness and emission. three.js skips every channel that names no
+ * of view and a material's factors (MATERIAL_PROPERTIES: the core's and its extensions'). three.js skips every channel that names no
  * node, so these tracks are added to their animation's clip here, keyed as three.js keys its own: the object's name,
  * three's property (`mesh.material.x` for a material's). A pointer to anything else is reported and left out. Also
  * KHR_node_visibility itself, which three.js does not read: a node marked not visible is hidden, its descendants with it.
  */
 
-import { AnimationClip, BooleanKeyframeTrack, ColorKeyframeTrack, InterpolateDiscrete, InterpolateLinear, Interpolant, NumberKeyframeTrack } from 'three';
+import { AnimationClip, BooleanKeyframeTrack, ColorKeyframeTrack, InterpolateDiscrete, InterpolateLinear, Interpolant, NumberKeyframeTrack, VectorKeyframeTrack } from 'three';
 import { createLogger } from '../Logger.js';
 
 const log = createLogger( 'gltf' );
 
 const LIGHT_POINTER = /^\/extensions\/KHR_lights_punctual\/lights\/(\d+)\/(intensity|color|range|spot\/innerConeAngle|spot\/outerConeAngle)$/;
 const VISIBILITY_POINTER = /^\/nodes\/(\d+)\/extensions\/KHR_node_visibility\/visible$/;
-const FOV_POINTER = /^\/cameras\/(\d+)\/perspective\/yfov$/;
-const MATERIAL_POINTER = /^\/materials\/(\d+)\/(pbrMetallicRoughness\/baseColorFactor|pbrMetallicRoughness\/metallicFactor|pbrMetallicRoughness\/roughnessFactor|emissiveFactor|extensions\/KHR_materials_emissive_strength\/emissiveStrength)$/;
-// glTF's material property → three's, and its components a key (a base colour's alpha left out).
+const CAMERA_POINTER = /^\/cameras\/(\d+)\/(perspective\/yfov|perspective\/znear|orthographic\/znear)$/;
+// glTF's material property → three's, and its components a key (a base colour's alpha its opacity, where the material
+// is not opaque; a normal map's scale three's two-axis normalScale). A texture's KHR_texture_transform is left out.
+const KHR = ( extension, factors ) => Object.fromEntries( Object.entries( factors ).map( ( [ name, to ] ) => [ `extensions/KHR_materials_${extension}/${name}`, to ] ) );
+const one = ( property ) => ( { property, size: 1 } );
+const rgb = ( property ) => ( { property, size: 3 } );
 const MATERIAL_PROPERTIES = {
 	'pbrMetallicRoughness/baseColorFactor': { property: 'color', size: 4 },
-	'pbrMetallicRoughness/metallicFactor': { property: 'metalness', size: 1 },
-	'pbrMetallicRoughness/roughnessFactor': { property: 'roughness', size: 1 },
-	emissiveFactor: { property: 'emissive', size: 3 },
-	'extensions/KHR_materials_emissive_strength/emissiveStrength': { property: 'emissiveIntensity', size: 1 },
+	'pbrMetallicRoughness/metallicFactor': one( 'metalness' ),
+	'pbrMetallicRoughness/roughnessFactor': one( 'roughness' ),
+	emissiveFactor: rgb( 'emissive' ),
+	alphaCutoff: one( 'alphaTest' ),
+	'normalTexture/scale': { property: 'normalScale', size: 1, vector2: true },
+	...KHR( 'emissive_strength', { emissiveStrength: one( 'emissiveIntensity' ) } ),
+	...KHR( 'transmission', { transmissionFactor: one( 'transmission' ) } ),
+	...KHR( 'ior', { ior: one( 'ior' ) } ),
+	...KHR( 'volume', { thicknessFactor: one( 'thickness' ), attenuationDistance: one( 'attenuationDistance' ), attenuationColor: rgb( 'attenuationColor' ) } ),
+	...KHR( 'clearcoat', { clearcoatFactor: one( 'clearcoat' ), clearcoatRoughnessFactor: one( 'clearcoatRoughness' ), 'clearcoatNormalTexture/scale': { property: 'clearcoatNormalScale', size: 1, vector2: true } } ),
+	...KHR( 'sheen', { sheenColorFactor: rgb( 'sheenColor' ), sheenRoughnessFactor: one( 'sheenRoughness' ) } ),
+	...KHR( 'specular', { specularFactor: one( 'specularIntensity' ), specularColorFactor: rgb( 'specularColor' ) } ),
+	...KHR( 'iridescence', { iridescenceFactor: one( 'iridescence' ), iridescenceIor: one( 'iridescenceIOR' ), iridescenceThicknessMinimum: one( 'iridescenceThicknessMinimum' ), iridescenceThicknessMaximum: one( 'iridescenceThicknessMaximum' ) } ),
+	...KHR( 'anisotropy', { anisotropyStrength: one( 'anisotropy' ), anisotropyRotation: one( 'anisotropyRotation' ) } ),
+	...KHR( 'dispersion', { dispersion: one( 'dispersion' ) } ),
+	...KHR( 'diffuse_transmission', { diffuseTransmissionFactor: one( 'diffuseTransmission' ), diffuseTransmissionColorFactor: rgb( 'diffuseTransmissionColor' ) } ),
 };
+const ALPHA_TEST_FLOOR = 1e-4;
+const MATERIAL_POINTER = new RegExp( `^/materials/(\\d+)/(${Object.keys( MATERIAL_PROPERTIES ).map( ( k ) => k.replace( /\//g, '\\/' ) ).join( '|' )})$` );
 
 // The objects a glTF node became: one, or a group holding a mesh's primitives (each scene a copy of it).
 function nodeObjects( parser, scenes, index ) {
@@ -79,7 +96,7 @@ export function animationPointerPlugin( parser ) {
 
 					const pointer = pointerOf( channel );
 					if ( ! pointer ) continue;
-					const target = VISIBILITY_POINTER.exec( pointer ) ?? FOV_POINTER.exec( pointer ) ?? MATERIAL_POINTER.exec( pointer ) ?? LIGHT_POINTER.exec( pointer );
+					const target = VISIBILITY_POINTER.exec( pointer ) ?? CAMERA_POINTER.exec( pointer ) ?? MATERIAL_POINTER.exec( pointer ) ?? LIGHT_POINTER.exec( pointer );
 					const keys = target && await keysOf( parser, def.samplers[ channel.sampler ] );
 					if ( target && ! keys ) {
 
@@ -104,10 +121,10 @@ export function animationPointerPlugin( parser ) {
 
 					}
 
-					const camera = FOV_POINTER.exec( pointer );
+					const camera = CAMERA_POINTER.exec( pointer );
 					if ( camera ) {
 
-						channels.push( { camera: Number( camera[ 1 ] ), keys } );
+						channels.push( { camera: Number( camera[ 1 ] ), property: camera[ 2 ], keys } );
 						continue;
 
 					}
@@ -129,7 +146,7 @@ export function animationPointerPlugin( parser ) {
 
 					// A boolean a key, stepped (the only interpolation the extension allows).
 					if ( channel.node !== undefined ) return nodeObjects( parser, scenes, channel.node ).map( ( object ) => new BooleanKeyframeTrack( `${object.name || object.uuid}.visible`, channel.keys.times, Array.from( keyValues( channel.keys ), ( v ) => v !== 0 ) ) );
-					if ( channel.camera !== undefined ) return fovTracks( parser, scenes, channel );
+					if ( channel.camera !== undefined ) return cameraTracks( parser, scenes, channel );
 					if ( channel.material !== undefined ) return materialTracks( parser, scenes, channel );
 					return tracksFor( channel, channels, json, lights );
 
@@ -142,7 +159,7 @@ export function animationPointerPlugin( parser ) {
 
 			}
 
-			if ( skipped.size ) log.warn( `KHR_animation_pointer: only lights, node visibility, a camera's field of view and a material's colour, metalness, roughness and emission are animated; left out ${[ ...skipped ].join( ', ' )}` );
+			if ( skipped.size ) log.warn( `KHR_animation_pointer: only lights, node visibility, a camera's field of view and near plane and a material's factors are animated; left out ${[ ...skipped ].join( ', ' )}` );
 
 		},
 	};
@@ -279,11 +296,20 @@ function tracksFor( channel, channels, json, lights ) {
 }
 
 // A material's property on each mesh drawn with it (three.js gives a mesh of several primitives one mesh a primitive).
-function materialTracks( parser, scenes, { material, property, size, keys } ) {
+function materialTracks( parser, scenes, { material, property, size, vector2, keys } ) {
 
 	const { times, interpolation, cubic } = keys;
-	const values = size === 4 ? keys.values.filter( ( _, i ) => i % 4 !== 3 ) : keys.values;
-	const Type = size === 1 ? NumberKeyframeTrack : ColorKeyframeTrack;
+	// The engine reads a cutoff of 0 as unset (0.5): glTF's 0, every texel shown, stays just above it. An IOR of 0 is
+	// glTF's 1000, as three.js reads it at load.
+	const values = size === 4 ? keys.values.filter( ( _, i ) => i % 4 !== 3 )
+		: property === 'alphaTest' ? keys.values.map( ( v ) => Math.max( v, ALPHA_TEST_FLOOR ) )
+			: property === 'ior' ? keys.values.map( ( v ) => ( v === 0 ? 1000 : v ) ) : keys.values;
+	const Type = vector2 ? VectorKeyframeTrack : size === 1 ? NumberKeyframeTrack : ColorKeyframeTrack;
+	// A base colour's alpha is the opacity of a material that is not opaque (three.js reads it so); a cutoff counts only
+	// in a masked one.
+	const alphaMode = parser.json.materials?.[ material ]?.alphaMode ?? 'OPAQUE';
+	if ( property === 'alphaTest' && alphaMode !== 'MASK' ) return [];
+	const alpha = size === 4 && alphaMode !== 'OPAQUE' ? keys.values.filter( ( _, i ) => i % 4 === 3 ) : null;
 	const meshes = [];
 	let lacking = false;
 	for ( const scene of scenes ) scene?.traverse( ( object ) => {
@@ -295,26 +321,38 @@ function materialTracks( parser, scenes, { material, property, size, keys } ) {
 
 	} );
 	if ( lacking ) log.warn( `KHR_animation_pointer: material ${material} has no ${property} (unlit?) — left out there` );
-	return meshes.map( ( mesh ) => {
+	const make = ( mesh, name, Kind, v ) => {
 
-		const track = new Type( `${mesh.name || mesh.uuid}.material.${property}`, times, values, interpolation );
+		const track = new Kind( `${mesh.name || mesh.uuid}.material.${name}`, times, v, interpolation );
 		return cubic ? cubicSpline( track ) : track;
+
+	};
+
+	return meshes.flatMap( ( mesh ) => {
+
+		// three.js turns a normal map's green on a mesh without tangents (y negative): each key keeps that turn.
+		const turn = vector2 && mesh.geometry?.attributes.tangent === undefined ? - 1 : 1;
+		const out = [ make( mesh, property, Type, vector2 ? Array.from( values ).flatMap( ( v ) => [ v, turn * v ] ) : values ) ];
+		if ( alpha && mesh.material.opacity !== undefined ) out.push( make( mesh, 'opacity', NumberKeyframeTrack, alpha ) );
+		return out;
 
 	} );
 
 }
 
-// A camera's vertical field of view, radians in glTF, degrees on three's camera: on each node that shows the camera.
-function fovTracks( parser, scenes, { camera, keys } ) {
+// A camera's vertical field of view (radians in glTF, degrees on three's camera) or near plane (the engine's clip start,
+// as at load): on each node that shows the camera.
+function cameraTracks( parser, scenes, { camera, property, keys } ) {
 
 	const { times, values, interpolation, cubic } = keys;
-	const degrees = values.map( ( v ) => v * 180 / Math.PI );
+	const fov = property === 'perspective/yfov';
+	const perspective = property.startsWith( 'perspective' );
 	return ( parser.json.nodes ?? [] ).flatMap( ( node, index ) => ( node.camera === camera ? nodeObjects( parser, scenes, index ) : [] ) )
 		.flatMap( ( object ) => {
 
 			const target = object.isCamera ? object : object.children.find( ( c ) => c.isCamera );
-			if ( ! target?.isPerspectiveCamera ) return [];
-			const track = new NumberKeyframeTrack( `${target.name || target.uuid}.fov`, times, degrees, interpolation );
+			if ( ! target || ( perspective ? ! target.isPerspectiveCamera : ! target.isOrthographicCamera ) ) return [];
+			const track = new NumberKeyframeTrack( `${target.name || target.uuid}.${fov ? 'fov' : 'near'}`, times, fov ? values.map( ( v ) => v * 180 / Math.PI ) : values, interpolation );
 			return [ cubic ? cubicSpline( track ) : track ];
 
 		} );

@@ -274,9 +274,12 @@ until the clip next changes that one (stopping puts back the light's loaded valu
 clip, whose pose stays until its next play; a session saved mid-clip keeps the values it showed). A glTF's light tracks
 are read from KHR_animation_pointer, as Blender's exporter writes them (intensity, colour, range and the spot cones,
 linear, stepped or cubic), and so are a node's visibility (KHR_node_visibility; a node marked not visible loads hidden,
-what it holds with it), a perspective camera's field of view (followed by the view while that camera is chosen) and a
-material's base colour, metalness, roughness, emissive colour and strength (each change an edit of the material, the
-emitters' light included, restored on stop); pointers to anything else are left out, with a warning. Intensity keys are read
+what it holds with it), a camera's field of view and near plane (followed by the view while that camera is chosen, the
+near plane as its clip start) and every factor of a material and its extensions: base colour and alpha, metalness,
+roughness, emission, alpha cutoff, normal-map strength, transmission, IOR, volume, clear coat, sheen, specular,
+iridescence, anisotropy, dispersion and diffuse transmission (each change an edit of the material, the emitters' light
+included, restored on stop). Pointers to anything else — a texture's transform, occlusion strength, a camera's far
+plane, aspect or orthographic size — are left out, with a warning. Intensity keys are read
 in three.js units (candela, lux, and nits at the light's loaded size), as the light was. A light whose parent is hidden
 gives no light, as three.js draws it: at load, while a clip hides the parent, and after `updateAllMeshVisibility()`.
 

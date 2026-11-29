@@ -880,19 +880,27 @@ export class MaterialDataManager {
 
 		const runs = this._materialRuns( records, flat, triCount ).of( materialIndex );
 		const stride = T.FLOATS_PER_TRIANGLE;
-		for ( const [ start, count ] of runs ) {
+		// Only runs whose bits change are uploaded: an animated fade sends its opacity every frame, the bits seldom.
+		const changed = [];
+		for ( const run of runs ) {
 
-			for ( let i = start, end = start + count; i < end; i ++ ) {
+			let moved = false;
+			for ( let i = run[ 0 ], end = run[ 0 ] + run[ 1 ]; i < end; i ++ ) {
 
 				const triData = records ? records.chunkFor( i ) : flat;
 				const at = ( records ? records.baseOf( i ) : i * stride ) + TRI_FLAGS_OFFSET;
-				triData[ at ] = ( ( triData[ at ] & ~ mask ) | bits ) >>> 0;
+				const next = ( ( triData[ at ] & ~ mask ) | bits ) >>> 0;
+				if ( triData[ at ] === next ) continue;
+				triData[ at ] = next;
+				moved = true;
 
 			}
 
+			if ( moved ) changed.push( run );
+
 		}
 
-		if ( runs.length > 0 ) this.callbacks.onTriangleDataChanged?.( runs );
+		if ( changed.length > 0 ) this.callbacks.onTriangleDataChanged?.( changed );
 
 	}
 

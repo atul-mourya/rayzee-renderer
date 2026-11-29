@@ -24,6 +24,7 @@ import { TransformManager } from './overlays/TransformManager.js';
 import { TransformGizmoHelper } from './overlays/TransformGizmoHelper.js';
 import { captureSceneState, applySceneState } from './SceneState.js';
 import { setMaterialProperties } from '../scene/SceneEdits.js';
+import { deriveAlphaMode } from '../scene/GeometryExtractor.js';
 import { ARCHIVE_FORMATS } from '../loaders/ArchiveFormats.js';
 import { allFormats } from '../addons/formats.js';
 import { BidirectionalIntegrator } from '../addons/bidirectional/BidirectionalIntegrator.js';
@@ -783,7 +784,11 @@ export class PathTracerApp extends RayzeeRenderer {
 		for ( const { mesh, property, value } of materials ) {
 
 			const materialIndex = mesh.userData.materialIndex;
-			if ( materialIndex !== undefined ) edits.push( { materialIndex, property, value } );
+			if ( materialIndex === undefined ) continue;
+			edits.push( { materialIndex, property, value } );
+			// The shader reads alpha through the mode alone, as a host's edit is followed by the app (syncAlphaMode): a
+			// blended material loaded at alpha 1 was opaque, so its fade did nothing.
+			if ( property === 'opacity' || property === 'alphaTest' ) edits.push( { materialIndex, property: 'alphaMode', value: deriveAlphaMode( mesh.material ) } );
 
 		}
 
@@ -882,10 +887,14 @@ export class PathTracerApp extends RayzeeRenderer {
 		const controls = cm.controls;
 		const distance = controls ? controls.target.distanceTo( camera.position ) : 0;
 
+		// A clip start the file gave as its near plane follows that plane (glTF's znear through KHR_animation_pointer).
+		if ( source.userData.clipStart > 0 ) selected.userData.clipStart = Math.max( source.near, 0 );
+
 		camera.position.copy( selected.position );
 		camera.quaternion.copy( selected.quaternion );
 		camera.scale.copy( selected.scale );
 		if ( camera.isPerspectiveCamera && selected.isPerspectiveCamera ) camera.fov = selected.fov;
+		camera.userData.clipStart = selected.userData.clipStart ?? 0;
 		camera.updateProjectionMatrix();
 		camera.updateMatrixWorld( true );
 
