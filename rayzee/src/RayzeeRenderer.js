@@ -2434,9 +2434,12 @@ export class RayzeeRenderer extends EventDispatcher {
 	 *   shows an HDR version, that version, highlights above 1 kept. Extra layers stay as they are
 	 * @param {?string} [options.colorSpace] - exr, hdr: a config colour space to deliver in. Omitted, the colour
 	 *   management's export space; null, the working space. Not with `asShown`
-	 * @param {Array<'albedo'|'normal'|'depth'>} [options.passes] - exr layers beside the picture. Albedo and normal
-	 *   are the denoisers' guides, averaged over the samples, so they exist only while a denoiser is on; depth is
-	 *   measured when asked for. One that cannot be written records `output.pass_unavailable`
+	 * @param {Array<'albedo'|'normal'|'depth'|'variance'>} [options.passes] - exr layers beside the picture. Albedo and
+	 *   normal are the denoisers' guides, averaged over the samples, so they exist only while a denoiser is on; depth is
+	 *   measured when asked for; variance (`variance.Y`) is each pixel's sample variance of luminance (unbiased, as
+	 *   pbrt's estimator; pbrt's film writes it per RGB channel), kept while `stages.pathTracer.requestOutput( 'variance' )`
+	 *   was asked before the render and the pixel freeze is off. One that cannot be written records
+	 *   `output.pass_unavailable`
 	 * @param {'display'|'accumulation'} [options.source='display'] - the denoised picture when there is one, or the
 	 *   raw samples
 	 * @param {boolean} [options.upscaled=true] - png at 8 bits, jpeg, webp: the AI upscaler's picture while one shows
@@ -2456,7 +2459,7 @@ export class RayzeeRenderer extends EventDispatcher {
 	/**
 	 * What {@link exportImage} can write now: the render's size, the upscaled picture's while one shows, whether the
 	 * screen shows HDR (an HDR photo needs it), and which EXR layers exist.
-	 * @returns {{width: number, height: number, upscaled: ?{width: number, height: number}, hdr: boolean, layers: {albedo: boolean, normal: boolean, depth: boolean}}}
+	 * @returns {{width: number, height: number, upscaled: ?{width: number, height: number}, hdr: boolean, layers: {albedo: boolean, normal: boolean, depth: boolean, variance: boolean}}}
 	 */
 	exportInfo() {
 

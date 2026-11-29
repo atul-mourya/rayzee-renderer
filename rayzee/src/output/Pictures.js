@@ -284,7 +284,7 @@ export function exportInfo( app ) {
 		height: stage?.height ?? 0,
 		upscaled: shown ? { width: shown.width, height: shown.height } : null,
 		hdr: !! app.stages?.compositor?.showsCanvasTransform,
-		layers: { albedo: aux, normal: aux, depth: !! ( stage?.bvhStorageAttr && stage.materialData?.materialStorageAttr ) },
+		layers: { albedo: aux, normal: aux, depth: !! ( stage?.bvhStorageAttr && stage.materialData?.materialStorageAttr ), variance: stage?.pixelVarianceState?.() === true },
 	};
 
 }
@@ -362,6 +362,26 @@ async function exportLight( app, encoders, file, { format, precision, asShown, c
 			written.push( 'depth' );
 
 		} else missing( 'depth', 'no scene is built' );
+
+	}
+
+	if ( want.has( 'variance' ) ) {
+
+		const stage = app.stages.pathTracer;
+		const stats = await stage.readPixelVariance?.();
+		if ( ! stats ) {
+
+			missing( 'variance', stage.pixelVarianceState?.() === 'freeze'
+				? 'the pixel freeze stops pixels at different sample counts: render with usePixelFreeze off (deterministic mode is)'
+				: 'the per-pixel statistics were not kept from the first sample: stages.pathTracer.requestOutput( \'variance\' ) before rendering' );
+
+		} else if ( stats.width !== width || stats.height !== height ) missing( 'variance', `the picture is ${width} × ${height}, the render ${stats.width} × ${stats.height}` );
+		else {
+
+			channels.push( { name: 'variance.Y', data: stats.variance, type: 'float' } );
+			written.push( 'variance' );
+
+		}
 
 	}
 

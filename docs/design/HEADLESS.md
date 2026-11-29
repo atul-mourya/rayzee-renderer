@@ -81,7 +81,13 @@ Public renderer methods for offline rendering and reproducible output — on `Ra
   are drawn in, the yaw alone for a lat-long levelling its horizon (`cameraRayDirection`). three's EXRLoader warns
   once per m44f and skips it; the engine's decodes (`EXRDecode`, `EXRWorker`) and the app's drop that warning
   (`withoutWarning`, `Logger.js`). `export-check` projects the ball's centre through the file's matrices onto the
-  depth layer. `exportInfo()` says what can be written now. `bench:node` runs
+  depth layer. The `variance` layer (`readPixelVariance`) is FinalWrite's per-pixel running mean of luminance² less the
+  mean's square, × n / ( n − 1 ): pbrt's estimator, luminance only (pbrt's film keeps one per RGB channel; the buffer
+  holds no per-channel moments). Refused after the pixel freeze ran since the restart (a frozen pixel holds its k
+  samples and m2; n/k off) and in the NaN view (11), which accumulates its marks.
+  `requestOutput( 'variance' )` only turns on the `convergenceOverlay` uniform that keeps those statistics, so it is no
+  rebuild and no pixel changes; against the same 8 samples traced one at a time (`firstSample`) and summed in doubles it
+  is off by 4e-7 of the mean's square at most (`headlessEngine.test.js`). `exportInfo()` says what can be written now. `bench:node` runs
   `bench/tools/export-check.mjs`, which reads every file back. ⚠️ In TSL an arrow `() => Break()` emits `break;` twice.
 - **`await app.renderUntilComplete( { reset, denoise, signal, drainEvery, onProgress } )`** — the
   production counterpart of `renderFrames`: adaptive sampling stays on, the loop stops on the

@@ -632,6 +632,32 @@ describe( 'exportImage as light', () => {
 
 	} );
 
+	it( 'adds each pixel\'s variance as a float layer, and says why not where it cannot', async () => {
+
+		const app = makeApp();
+		const stage = app.stages.pathTracer;
+		const variance = new Float32Array( [ 0.25, 0.5 ] );
+		stage.readPixelVariance = vi.fn( async () => ( { variance, samples: 8, width: 2, height: 1 } ) );
+		const file = await app.exportImage( { format: 'exr', passes: [ 'variance' ] } );
+		expect( file.passes ).toEqual( [ 'variance' ] );
+		expect( last( 'exr' ).channels.at( - 1 ) ).toMatchObject( { name: 'variance.Y', type: 'float', data: variance } );
+
+		const reasons = [];
+		for ( const [ read, state ] of [[ null, 'statistics' ], [ null, 'freeze' ], [ { variance, samples: 8, width: 4, height: 1 }, true ]] ) {
+
+			stage.readPixelVariance = vi.fn( async () => read );
+			stage.pixelVarianceState = () => state;
+			expect( ( await app.exportImage( { format: 'exr', passes: [ 'variance' ] } ) ).passes ).toEqual( [] );
+			reasons.push( app._issues.list.at( - 1 ).message );
+
+		}
+
+		expect( reasons[ 0 ] ).toMatch( /requestOutput\( 'variance' \)/ );
+		expect( reasons[ 1 ] ).toMatch( /pixel freeze/ );
+		expect( reasons[ 2 ] ).toMatch( /2 × 1, the render 4 × 1/ );
+
+	} );
+
 	it( 'records the camera as OpenEXR\'s worldToCamera and worldToNDC; a panorama has no NDC; nothing without metadata', async () => {
 
 		const app = makeApp();
@@ -791,11 +817,14 @@ describe( 'exportInfo', () => {
 		app.stages.pathTracer.materialData = { materialStorageAttr: {} };
 		app._displayCanvas = () => ( { width: 8, height: 4 } );
 		app.stages.compositor = { showsCanvasTransform: true };
+		app.stages.pathTracer.pixelVarianceState = () => true;
 
 		expect( app.exportInfo() ).toEqual( {
 			width: 2, height: 1, upscaled: { width: 8, height: 4 }, hdr: true,
-			layers: { albedo: true, normal: true, depth: true },
+			layers: { albedo: true, normal: true, depth: true, variance: true },
 		} );
+		app.stages.pathTracer.pixelVarianceState = () => 'freeze';
+		expect( app.exportInfo().layers.variance ).toBe( false );
 
 	} );
 
@@ -805,7 +834,7 @@ describe( 'exportInfo', () => {
 		app.stages = {};
 		expect( app.exportInfo() ).toEqual( {
 			width: 0, height: 0, upscaled: null, hdr: false,
-			layers: { albedo: false, normal: false, depth: false },
+			layers: { albedo: false, normal: false, depth: false, variance: false },
 		} );
 
 	} );

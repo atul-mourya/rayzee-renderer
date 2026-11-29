@@ -340,7 +340,7 @@ describeGPU( 'the engine headless on Dawn', () => {
 		expect( exr.passes ).toEqual( [ 'depth' ] );
 		expect( app.issues.map( issue => issue.code ) ).toContain( 'output.pass_unavailable' );
 		expect( new TextDecoder().decode( hdr.subarray( 0, 10 ) ) ).toBe( '#?RADIANCE' );
-		expect( app.exportInfo() ).toEqual( { width: SIZE, height: SIZE, upscaled: null, hdr: false, layers: { albedo: false, normal: false, depth: true } } );
+		expect( app.exportInfo() ).toEqual( { width: SIZE, height: SIZE, upscaled: null, hdr: false, layers: { albedo: false, normal: false, depth: true, variance: false } } );
 
 	} );
 
@@ -357,10 +357,103 @@ describeGPU( 'the engine headless on Dawn', () => {
 		const ball = meshNamed( 'ball' ).material.color;
 		expect( maxDifference( color, baseline ) ).toBe( 0 );
 		expect( exr.passes ).toEqual( [ 'albedo', 'normal', 'depth' ] );
-		expect( layers ).toEqual( { albedo: true, normal: true, depth: true } );
+		expect( layers ).toEqual( { albedo: true, normal: true, depth: true, variance: true } );
 		expect( rgb( aux.albedo, pixelOf( 'ball' ) )[ 0 ] ).toBeCloseTo( ball.r, 1 );
 		expect( rgb( aux.albedo, pixelOf( 'ball' ) )[ 2 ] ).toBeCloseTo( ball.b, 1 );
 		expect( rgb( aux.normal, [ SIZE / 2, SIZE - 1 ] ) ).toEqual( [ 0.5, 1, 0.5 ].map( v => expect.closeTo( v, 2 ) ) );
+
+	} );
+
+	it( 'writes each pixel\'s sample variance as pbrt\'s film does, over exactly the samples traced', async () => {
+
+		const stage = app.stages.pathTracer;
+		const n = 8;
+		const clamp = app.settings.get( 'fireflyThreshold' );
+		// The clamp relaxes with the accumulation's frame: off, a sample traced alone is the one traced in the run.
+		app.settings.set( 'fireflyThreshold', 1e9 );
+		const plain = await render( n );
+		const generation = stage._kernelGeneration;
+		const release = stage.requestOutput( 'variance' );
+		const color = await render( n );
+		const rebuilt = stage._kernelGeneration !== generation;
+		const stats = await stage.readPixelVariance();
+		const exr = await app.exportImage( { format: 'exr', passes: [ 'variance' ] } );
+		const layers = app.exportInfo().layers;
+
+		// The same samples one at a time, and their variance, Welford in doubles.
+		const luminance = ( image, p ) => 0.2126 * image[ p * 4 ] + 0.7152 * image[ p * 4 + 1 ] + 0.0722 * image[ p * 4 + 2 ];
+		const mean = new Float64Array( SIZE * SIZE ), squares = new Float64Array( SIZE * SIZE );
+		for ( let k = 0; k < n; k ++ ) {
+
+			await app.renderFrames( 1, { reset: true, firstSample: k } );
+			const image = ( await app.renderToBuffer( { colorSpace: 'linear' } ) ).data;
+			for ( let p = 0; p < SIZE * SIZE; p ++ ) {
+
+				const l = luminance( image, p ), delta = l - mean[ p ];
+				mean[ p ] += delta / ( k + 1 );
+				squares[ p ] += delta * ( l - mean[ p ] );
+
+			}
+
+		}
+
+		let worst = 0, widest = 0, meanOff = 0;
+		for ( let p = 0; p < SIZE * SIZE; p ++ ) {
+
+			const want = squares[ p ] / ( n - 1 );
+			widest = Math.max( widest, want );
+			worst = Math.max( worst, Math.abs( stats.variance[ p ] - want ) / ( 1e-6 + mean[ p ] ** 2 ) );
+			meanOff = Math.max( meanOff, Math.abs( luminance( color, p ) - mean[ p ] ) );
+
+		}
+
+		release();
+		await render( n );
+		const without = await app.exportImage( { format: 'exr', passes: [ 'variance' ] } );
+		app.settings.set( 'fireflyThreshold', clamp );
+
+		// Asking rebuilds nothing and changes no pixel; the run is the mean of the samples traced alone.
+		expect( rebuilt ).toBe( false );
+		expect( maxDifference( plain, color ) ).toBe( 0 );
+		expect( meanOff ).toBeLessThan( 1e-5 );
+		expect( [ stats.samples, stats.width, stats.height ] ).toEqual( [ n, SIZE, SIZE ] );
+		expect( widest ).toBeGreaterThan( 1e-3 );
+		expect( worst ).toBeLessThan( 1e-5 );
+		expect( exr.passes ).toEqual( [ 'variance' ] );
+		expect( new TextDecoder().decode( new Uint8Array( await exr.blob.arrayBuffer() ).subarray( 0, 400 ) ) ).toContain( 'variance.Y' );
+		expect( layers.variance ).toBe( true );
+		// Withdrawn, the next render keeps none.
+		expect( without.passes ).toEqual( [] );
+		expect( app.issues.some( ( issue ) => issue.code === 'output.pass_unavailable' && /variance/.test( issue.message ) ) ).toBe( true );
+		expect( app.exportInfo().layers.variance ).toBe( false );
+
+	} );
+
+	it( 'refuses the variance layer where one count does not fit every pixel (the freeze) or the light was not traced (the NaN view)', async () => {
+
+		const stage = app.stages.pathTracer;
+		const release = stage.requestOutput( 'variance' );
+		const before = app.issues.length;
+		app.settings.set( 'usePixelFreeze', true );
+		await render( 4 );
+		const frozen = await app.exportImage( { format: 'exr', passes: [ 'variance' ] } );
+		const frozenState = [ stage.pixelVarianceState(), app.exportInfo().layers.variance, await stage.readPixelVariance() ];
+		app.settings.set( 'usePixelFreeze', false );
+		await render( 4 );
+		const thawed = stage.pixelVarianceState();
+		app.settings.set( 'visMode', 11 );
+		await render( 4 );
+		const nanView = stage.pixelVarianceState();
+		app.settings.set( 'visMode', 0 );
+		await render( 4 );
+		const after = stage.pixelVarianceState();
+		release();
+
+		expect( frozen.passes ).toEqual( [] );
+		expect( app.issues.slice( before ).some( ( issue ) => /pixel freeze/.test( issue.message ) ) ).toBe( true );
+		expect( frozenState ).toEqual( [ 'freeze', false, null ] );
+		// A restart without the freeze is whole again; the NaN view keeps no statistics, and leaving it restarts them.
+		expect( [ thawed, nanView, after ] ).toEqual( [ true, 'statistics', true ] );
 
 	} );
 

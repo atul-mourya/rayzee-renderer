@@ -184,7 +184,8 @@ compositor. A stage that needs an extra path-tracer output asks for it with
 `stages.pathTracer.requestOutput( name, options )` — `'gBuffer'` (the normal/depth and albedo a denoiser reads; the
 viewer asks for it itself), `'hitDistance'`, or `'emission'` (the emission the camera sees directly, averaged per pixel
 while `setEmissionOutput( true )`, read with `getEmission()`; path tracing only). Each is compiled into the path tracer
-only while asked for.
+only while asked for. `'variance'` keeps each pixel's luminance statistics from the next restart, without a rebuild:
+`readPixelVariance()` gives every pixel's sample variance, and `exportImage` writes it as an EXR layer.
 
 A stage that compiles a compute of its own in the background sets `this.compiling` to the promise and skips its
 frames meanwhile; giving it `startCompile()` (start that compile now, if the next frame would) lets `renderFrames`,

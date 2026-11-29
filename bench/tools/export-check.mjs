@@ -171,6 +171,14 @@ check( Math.abs( n[ 1 ] - 1 ) < 0.01 && Math.abs( n[ 0 ] ) < 0.01, `the floor's 
 const a = [ 'R', 'G', 'B' ].map( c => layers[ `albedo.${c}` ][ ( height - 1 ) * width + width / 2 ] );
 check( Math.abs( a[ 0 ] - a[ 2 ] ) < 0.02 && a[ 0 ] > 0.3 && a[ 0 ] < 0.6, `the floor's albedo is its grey, linear (${a.map( v => v.toFixed( 3 ) )})` );
 
+// The variance layer (the denoisers' guides keep the statistics): the file holds each pixel's value exactly.
+const varianceEXR = await time( 'exr-variance', { format: 'exr', passes: [ 'variance' ] } );
+const stats = await renderer.stages.pathTracer.readPixelVariance();
+const varianceLayer = readEXRChannels( varianceEXR.bytes )[ 'variance.Y' ];
+check( varianceEXR.file.passes.join() === 'variance' && !! stats && varianceLayer?.length === width * height && varianceLayer.every( ( v, i ) => v === stats.variance[ i ] ), 'exr variance layer holds each pixel\'s sample variance exactly' );
+const largest = stats ? stats.variance.reduce( ( m, v ) => Math.max( m, v ), 0 ) : 0;
+check( largest > 0, `the variance is not all zero (largest ${largest.toExponential( 2 )})` );
+
 // Float precision and Radiance HDR.
 const exrFloat = await time( 'exr-float', { format: 'exr', precision: 'float' } );
 check( readEXRChannels( exrFloat.bytes ).R[ 0 ] === linear[ 0 ], 'float exr keeps the value exactly' );

@@ -81,6 +81,7 @@ export class PathTracer extends PathTracerStage {
 		this._convDebugSource = null; // memoized handle set for the Compositor's convergence overlay
 		this._convergenceOverlayOn = false;
 		this._pixelStatsValid = false; // m2 has followed the colour since its first sample (getPixelVariance)
+		this._frozeSinceRestart = false; // the pixel freeze ran since the restart: pixels' sample counts may differ
 		this._dilateFrozenUniform = uniform( 1, 'int' ); // 1 = dilate (default); 0 = plain per-pixel freeze
 		this._wavefrontReady = false;
 		this._kernelBuildPending = false; // _buildKernelsAtNextFrame
@@ -305,21 +306,23 @@ export class PathTracer extends PathTracerStage {
 	 * written while setAuxGBufferEnabled( true ). `'hitDistance'`: the first bounce's segment plus any alpha-skip run,
 	 * at camera depth 1, as `encode( distance, viewZ )` returns it — a [0, 1] value, in `pathtracer:albedo.w`; it
 	 * brings the G-buffer with it. `'emission'`: the emission the camera sees directly, averaged per pixel like the colour
-	 * while setEmissionOutput( true ) (getEmission); path tracing only.
-	 * @param {'gBuffer'|'hitDistance'|'emission'} name
+	 * while setEmissionOutput( true ) (getEmission); path tracing only. `'variance'`: each pixel's luminance statistics,
+	 * kept from the next restart on (readPixelVariance); a uniform's switch, no rebuild.
+	 * @param {'gBuffer'|'hitDistance'|'emission'|'variance'} name
 	 * @param {{encode?: function(Node, Node): Node}} [options]
 	 * @returns {function(): void} withdraws the request
 	 */
 	requestOutput( name, options = {} ) {
 
+		const changed = () => ( name === 'variance' ? this._syncPixelStats() : ( this._outputsChanged = true ) );
 		this._outputs.set( name, options );
-		this._outputsChanged = true;
+		changed();
 
 		return () => {
 
 			if ( this._outputs.get( name ) !== options ) return;
 			this._outputs.delete( name );
-			this._outputsChanged = true;
+			changed();
 
 		};
 
@@ -718,8 +721,11 @@ export class PathTracer extends PathTracerStage {
 		const auxMixes = this._updateAuxAccumulationUniforms( frameValue );
 		// A debug view (modes 1–10) runs no FinalWrite.
 		const debugView = this.visMode.value > 0 && this.visMode.value !== 11;
-		const statsLive = ( this.useAdaptiveSampling.value > 0 || this.usePixelFreeze.value > 0 || this.convergenceOverlay.value > 0 ) && ! debugView;
+		// The NaN view (11) accumulates its marks, not the light the statistics follow.
+		const statsLive = ( this.useAdaptiveSampling.value > 0 || this.usePixelFreeze.value > 0 || this.convergenceOverlay.value > 0 ) && this.visMode.value === 0;
 		this._pixelStatsValid = statsLive && ( frameValue === 0 || this._pixelStatsValid );
+		// A pixel the freeze stopped holds fewer samples than the frame count (readPixelVariance).
+		this._frozeSinceRestart = this.usePixelFreeze.value > 0 || ( frameValue !== 0 && this._frozeSinceRestart );
 		this._syncEmissionOutput( frameValue, debugView );
 		this.frame.value = frameValue;
 		this.seedFrame.value = this._seedTick ++;
@@ -1009,6 +1015,7 @@ export class PathTracer extends PathTracerStage {
 			convergedGeometryFraction: this._convergedGeometryFraction,
 			isComplete: this.isComplete,
 			pixelStats: this._pixelStatsValid,
+			froze: !! this._frozeSinceRestart,
 		};
 		const reads = [
 			readAttachment( 0 ),
@@ -1075,6 +1082,8 @@ export class PathTracer extends PathTracerStage {
 		this._convergedFraction = state.convergedFraction ?? 0;
 		this._convergedGeometryFraction = state.convergedGeometryFraction ?? 0;
 		this._pixelStatsValid = !! state.pixelStats;
+		// A checkpoint from before this was recorded: froze if the freeze is on now.
+		this._frozeSinceRestart = state.froze ?? this.usePixelFreeze.value > 0;
 		this.isComplete = false;
 		// The survivor curve is not in a checkpoint, so a continuation is not the lockstep render.
 		this._accumulationLockstep = false;
@@ -1274,7 +1283,7 @@ export class PathTracer extends PathTracerStage {
 	// The `convergenceOverlay` uniform keeps FinalWrite's per-pixel statistics live, for the overlay and for a denoiser.
 	_syncPixelStats() {
 
-		this.uniforms.set( 'convergenceOverlay', this._convergenceOverlayOn || this._auxGBufferEnabled );
+		this.uniforms.set( 'convergenceOverlay', this._convergenceOverlayOn || this._auxGBufferEnabled || this._outputs.has( 'variance' ) );
 
 	}
 
@@ -1287,6 +1296,44 @@ export class PathTracer extends PathTracerStage {
 
 		if ( ! this._m2Attr || ! this._pixelStatsValid || this.frameCount < 2 ) return null;
 		return { m2: this._m2Attr, samples: this.frameCount, width: this._wfRenderWidth.value };
+
+	}
+
+	/** Whether readPixelVariance has every pixel's variance now; why not, else. @returns {true|'statistics'|'freeze'} */
+	pixelVarianceState() {
+
+		return ! this.getPixelVariance() ? 'statistics' : this._frozeSinceRestart ? 'freeze' : true;
+
+	}
+
+	/**
+	 * Each pixel's sample variance of luminance (Rec. 709 weights, working space), unbiased over the n samples accumulated
+	 * as pbrt-v4's estimator is (its film's `Variance` is per RGB channel), top row first; the variance of the pixel's
+	 * mean is this ÷ n. Null unless the statistics followed every sample since the restart (requestOutput( 'variance' ),
+	 * adaptive sampling or the denoisers' guides) and no pixel could have stopped early (the pixel freeze off).
+	 * @returns {Promise<{ variance: Float32Array, samples: number, width: number, height: number }|null>}
+	 */
+	async readPixelVariance() {
+
+		const stats = this.getPixelVariance();
+		if ( ! stats || this._frozeSinceRestart ) return null;
+		const pool = this.storageTextures;
+		const width = pool.renderWidth, height = pool.renderHeight, pixels = width * height;
+		const [ color, bytes ] = await Promise.all( [
+			readPixels( this.renderer, pool.readTarget, width, height, 0 ),
+			this.renderer.getArrayBufferAsync( stats.m2, null, 0, pixels * 4 ),
+		] );
+		// m2 is the running mean of luminance²; E[L²] − E[L]² is the population variance, × n / ( n − 1 ) the sample's.
+		const m2 = new Float32Array( bytes );
+		const n = stats.samples, variance = new Float32Array( pixels );
+		for ( let p = 0; p < pixels; p ++ ) {
+
+			const l = 0.2126 * color[ p * 4 ] + 0.7152 * color[ p * 4 + 1 ] + 0.0722 * color[ p * 4 + 2 ];
+			variance[ p ] = Math.max( 0, m2[ p ] - l * l ) * n / ( n - 1 );
+
+		}
+
+		return { variance, samples: n, width, height };
 
 	}
 

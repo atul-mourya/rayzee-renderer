@@ -7,7 +7,7 @@
 -   make bvh an independent library — built as the `rayzee-bvh` package on the night of 2026-11-05 (branch
     `night/bvh-package`), not committed
 - Headless, from the pbrt comparison: a crop window with the pixel offset in the sampler's seed (on
-  `feat/tiled-output`), a variance layer in the EXR. Assessment:
+  `feat/tiled-output`). Assessment:
   ~/RayzeeScratch/night/2026-11-13/headless-api/ASSESSMENT.md
 - Safari: the Moana `pbrt-v4` folder (14,732 files, 32 GB) fails at its first read, `NotReadableError`, handed to the
   page's file input by `bench:load -- --safari`; a 24-file folder loads. Try a drop of the folder in the app
@@ -96,6 +96,9 @@
   `~/RayzeeScratch/night/2026-11-04/rough-glass-furnace/`.
 - [ ] Extension maps (transmission, clearcoat, sheen, …) are read on the base-colour map's UV transform (the coat's normal map on the base normal map's, or its own when there is none) and the first UV set; glTF gives each its own `texCoord` and `KHR_texture_transform`.
 - [ ] Fluted glass (24233846.glb): firefly threshold, bounce counts and LED brightness change nothing — don't retry. The leftover noise is the LED-lit cabinet seen through the glass; it needs ReSTIR DI or a radiance cache (neither built).
+- [ ] FinalWrite's per-pixel luminance² (`m2`) restarts by `mix( prev, x, 1 )`: a NaN that reached it (the NaN view,
+  11, mixes unchecked samples into it) stays through every later restart, in the OIDN blend's variance and the EXR
+  `variance` layer. `select( frame == 0, x, mix( … ) )` would clear it; editing FinalWrite moves goldens by ~1e-4.
 - [ ] Material maps are read through a 2D canvas in the browser, which premultiplies alpha: a data map whose alpha
   carries data (a packed mask) loses its colour channels where alpha is low, and they read 0 where it is 0. AMD's
   Brass Brushed roughness PNG (alpha mean 0.22): green mean 65.6 of 255 against 71.8 decoded exactly (sharp), red 1.1

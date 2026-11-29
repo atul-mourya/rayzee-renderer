@@ -321,7 +321,7 @@ It works on the core too, and headless.
 const { blob, extension } = await engine.exportImage({ format: 'png', bitDepth: 16 });
 const exr = await engine.exportImage({ format: 'exr', passes: ['albedo', 'normal', 'depth'] });
 const photo = await engine.exportImage({ format: 'jpeg', gainMap: true });   // an HDR photo
-engine.exportInfo();   // what can be written now: { width, height, upscaled, hdr, layers: { albedo, normal, depth } }
+engine.exportInfo();   // what can be written now: { width, height, upscaled, hdr, layers: { albedo, normal, depth, variance } }
 ```
 
 - **HDR photos.** `gainMap: true` on `'jpeg'`, `'heic'` or `'avif'` adds a gain map — a second, small picture that
@@ -331,7 +331,12 @@ engine.exportInfo();   // what can be written now: { width, height, upscaled, hd
   the file holds that picture and a gain map at the render's size, which viewers scale to it. `encodeGainMapJPEG` and
   `encodeStill` take the same as `picture: { data, width, height }` beside the render-size `sdr` and `hdr`.
 - **EXR layers.** `albedo` and `normal` are the denoisers' guide images, so they exist only while a denoiser is on;
-  `depth` is measured when asked for. A layer that cannot be written records `output.pass_unavailable`.
+  `depth` is measured when asked for. `variance` (`variance.Y`) is each pixel's sample variance of luminance over the
+  samples taken, unbiased as pbrt's estimator is (pbrt's film writes one per RGB channel); divide by the sample count
+  for the variance of the pixel's value. Ask for it before rendering with
+  `engine.stages.pathTracer.requestOutput('variance')`, which changes no pixel, and render with the pixel freeze off
+  (`usePixelFreeze: false`; deterministic mode turns it off): a frozen pixel holds fewer samples than the rest. A layer
+  that cannot be written records `output.pass_unavailable`.
 - **Where each works.** JPEG, WebP, HEIC and AVIF need a browser (its canvas or video encoder); PNG, EXR and HDR work in
   Node too. `canEncodeStill('heic')` from `rayzee/encoders` says whether this browser can write HEIC or AVIF.
 - Render details (samples, size, view, settings, versions) go into the file, except a WebP, unless `metadata: false`.
