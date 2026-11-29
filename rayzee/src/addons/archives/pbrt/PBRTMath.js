@@ -199,3 +199,110 @@ export function invert( m ) {
 	];
 
 }
+
+// ── pbrt-v4's noise (util/noise.cpp), in its constants ────────────────
+
+const NOISE_PERM_HALF = [
+	151, 160, 137, 91, 90, 15, 131, 13, 201, 95, 96, 53, 194, 233, 7, 225, 140, 36, 103, 30, 69, 142, 8, 99, 37, 240, 21, 10, 23, 190, 6, 148,
+	247, 120, 234, 75, 0, 26, 197, 62, 94, 252, 219, 203, 117, 35, 11, 32, 57, 177, 33, 88, 237, 149, 56, 87, 174, 20, 125, 136, 171, 168, 68, 175,
+	74, 165, 71, 134, 139, 48, 27, 166, 77, 146, 158, 231, 83, 111, 229, 122, 60, 211, 133, 230, 220, 105, 92, 41, 55, 46, 245, 40, 244, 102, 143, 54,
+	65, 25, 63, 161, 1, 216, 80, 73, 209, 76, 132, 187, 208, 89, 18, 169, 200, 196, 135, 130, 116, 188, 159, 86, 164, 100, 109, 198, 173, 186, 3, 64,
+	52, 217, 226, 250, 124, 123, 5, 202, 38, 147, 118, 126, 255, 82, 85, 212, 207, 206, 59, 227, 47, 16, 58, 17, 182, 189, 28, 42, 223, 183, 170, 213,
+	119, 248, 152, 2, 44, 154, 163, 70, 221, 153, 101, 155, 167, 43, 172, 9, 129, 22, 39, 253, 19, 98, 108, 110, 79, 113, 224, 232, 178, 185, 112, 104,
+	218, 246, 97, 228, 251, 34, 242, 193, 238, 210, 144, 12, 191, 179, 162, 241, 81, 51, 145, 235, 249, 14, 239, 107, 49, 192, 214, 31, 181, 199, 106, 157,
+	184, 84, 204, 176, 115, 121, 50, 45, 127, 4, 150, 254, 138, 236, 205, 93, 222, 114, 67, 29, 24, 72, 243, 141, 128, 195, 78, 66, 215, 61, 156, 180,
+];
+// Twice over, as pbrt keeps it: an index plus a coordinate stays inside.
+const NOISE_PERM = Int32Array.from( [ ...NOISE_PERM_HALF, ...NOISE_PERM_HALF ] );
+const NOISE_WRAP = 2 ** 30;
+const F_199 = Math.fround( 1.99 ), F_DELTA = Math.fround( 0.01 ), F_005 = Math.fround( 0.05 );
+
+function grad( x, y, z, dx, dy, dz ) {
+
+	const h = NOISE_PERM[ NOISE_PERM[ NOISE_PERM[ x ] + y ] + z ] & 15;
+	const u = h < 8 || h === 12 || h === 13 ? dx : dy;
+	const v = h < 4 || h === 12 || h === 13 ? dy : dz;
+	return ( h & 1 ? - u : u ) + ( h & 2 ? - v : v );
+
+}
+
+const noiseWeight = ( t ) => t * t * t * ( t * ( t * 6 - 15 ) + 10 );
+const lerp = ( t, a, b ) => ( 1 - t ) * a + t * b;
+
+/** pbrt's Perlin noise at a point, in [−1, 1]. */
+export function noise( x, y, z ) {
+
+	x %= NOISE_WRAP; y %= NOISE_WRAP; z %= NOISE_WRAP;
+	const fx = Math.floor( x ), fy = Math.floor( y ), fz = Math.floor( z );
+	const dx = x - fx, dy = y - fy, dz = z - fz;
+	const ix = fx & 255, iy = fy & 255, iz = fz & 255;
+	const wx = noiseWeight( dx ), wy = noiseWeight( dy ), wz = noiseWeight( dz );
+	const x00 = lerp( wx, grad( ix, iy, iz, dx, dy, dz ), grad( ix + 1, iy, iz, dx - 1, dy, dz ) );
+	const x10 = lerp( wx, grad( ix, iy + 1, iz, dx, dy - 1, dz ), grad( ix + 1, iy + 1, iz, dx - 1, dy - 1, dz ) );
+	const x01 = lerp( wx, grad( ix, iy, iz + 1, dx, dy, dz - 1 ), grad( ix + 1, iy, iz + 1, dx - 1, dy, dz - 1 ) );
+	const x11 = lerp( wx, grad( ix, iy + 1, iz + 1, dx, dy - 1, dz - 1 ), grad( ix + 1, iy + 1, iz + 1, dx - 1, dy - 1, dz - 1 ) );
+	return lerp( wz, lerp( wy, x00, x10 ), lerp( wy, x01, x11 ) );
+
+}
+
+/** pbrt's DNoise: the noise's gradient by forward differences of 0.01, into `out`. */
+function dNoise( x, y, z, out = [ 0, 0, 0 ] ) {
+
+	const n = noise( x, y, z );
+	out[ 0 ] = ( noise( x + F_DELTA, y, z ) - n ) / F_DELTA;
+	out[ 1 ] = ( noise( x, y + F_DELTA, z ) - n ) / F_DELTA;
+	out[ 2 ] = ( noise( x, y, z + F_DELTA ) - n ) / F_DELTA;
+	return out;
+
+}
+
+const clamp01 = ( v ) => Math.min( 1, Math.max( 0, v ) );
+const gradient = [ 0, 0, 0 ];
+
+/**
+ * pbrt-v4's CloudMedium density at a point in the medium's space (media.h `Density`): five octaves of noise, the point
+ * first moved by two of its gradient (`wispiness`), thinning with height and filled below y = ½.
+ */
+export function cloudDensity( x, y, z, { density = 1, wispiness = 1, frequency = 5 } = {} ) {
+
+	let px = frequency * x, py = frequency * y, pz = frequency * z;
+	if ( wispiness > 0 ) {
+
+		let vomega = F_005 * wispiness, vlambda = 10;
+		for ( let i = 0; i < 2; i ++ ) {
+
+			dNoise( vlambda * px, vlambda * py, vlambda * pz, gradient );
+			px += vomega * gradient[ 0 ]; py += vomega * gradient[ 1 ]; pz += vomega * gradient[ 2 ];
+			vomega *= 0.5;
+			vlambda *= F_199;
+
+		}
+
+	}
+
+	let d = 0, omega = 0.5, lambda = 1;
+	for ( let i = 0; i < 5; i ++ ) {
+
+		d += omega * noise( lambda * px, lambda * py, lambda * pz );
+		omega *= 0.5;
+		lambda *= F_199;
+
+	}
+
+	d = clamp01( ( 1 - y ) * 4.5 * density * d );
+	d += 2 * Math.max( 0, 0.5 - y );
+	return clamp01( d );
+
+}
+
+/** pbrt-v4's InsidePolkaDot (textures.cpp): whether ( s, t ) is in the dot its cell may hold, the cell and dot by noise. */
+export function insidePolkaDot( s, t ) {
+
+	const sCell = Math.floor( s + 0.5 ), tCell = Math.floor( t + 0.5 );
+	if ( noise( sCell + 0.5, tCell + 0.5, 0.5 ) <= 0 ) return false;
+	const radius = Math.fround( 0.35 ), maxShift = 0.5 - radius;
+	const ds = s - ( sCell + maxShift * noise( sCell + 1.5, tCell + 2.8, 0.5 ) );
+	const dt = t - ( tCell + maxShift * noise( sCell + 4.5, tCell + 9.8, 0.5 ) );
+	return ds * ds + dt * dt < radius * radius;
+
+}

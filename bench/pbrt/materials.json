@@ -11,6 +11,8 @@
 		{ "id": "diffuse-a05-sky", "path": "diffuse-a05-sky", "entry": "scene.pbrt" },
 		{ "id": "diffuse-a05-sun", "path": "diffuse-a05-sun", "entry": "scene.pbrt" },
 		{ "id": "uniformgrid-glow", "path": "uniformgrid-glow", "entry": "scene.pbrt" },
+		{ "id": "cloud-puff", "path": "cloud-puff", "entry": "scene.pbrt" },
+		{ "id": "dots-floor", "path": "dots-floor", "entry": "scene.pbrt" },
 		{ "id": "film-iso-wb", "path": "film-iso-wb", "entry": "scene.pbrt" },
 		{ "id": "film-sensor-canon", "path": "film-sensor-canon", "entry": "scene.pbrt" },
 		{ "id": "film-sensor-nikon-wb", "path": "film-sensor-nikon-wb", "entry": "scene.pbrt" },

@@ -81,7 +81,11 @@ async function lightRGB( params, name, ctx ) {
 const FLIP_Z = [ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, - 1, 0, 0, 0, 0, 1 ];
 const MAX_SKY_READBACK = 4096;
 // Media read as volumes, and the surfaces that only bound a medium (not built round one).
-const GRID_MEDIA = new Set( [ 'nanovdb', 'uniformgrid' ] );
+const GRID_MEDIA = new Set( [ 'nanovdb', 'uniformgrid', 'cloud' ] );
+// A cloud medium's density sampled at voxel centres: ~24 a unit of its noise's base frequency (its finer octaves ~2 a
+// lattice cell), at most 128 an axis (docs/design/VOLUMES.md).
+const CLOUD_VOXELS_PER_UNIT = 24;
+const CLOUD_MAX_AXIS = 128;
 const BOUNDARY_MATERIALS = new Set( [ 'interface', 'none', '' ] );
 
 // pbrt's grid emission from a temperature: Le × its normalised blackbody at ( value − offset ) × scale, none to 100 K.
@@ -184,7 +188,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 53;
+export const PBRT_BUILD_REVISION = 54;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -617,6 +621,14 @@ function channelStride( pixels ) {
 
 }
 
+// Voxel i's centre at p0 + ( i + ½ ) / n × ( p1 − p0 ) in the medium's space, as pbrt's SampledGrid, placed by `world`.
+function voxelCentres( world, p0, p1, n ) {
+
+	return world.clone().multiply( new Matrix4().makeTranslation( ...p0 ) )
+		.multiply( new Matrix4().makeScale( ...n.map( ( k, a ) => ( p1[ a ] - p0[ a ] ) / k ) ) ).multiply( new Matrix4().makeTranslation( 0.5, 0.5, 0.5 ) );
+
+}
+
 // A baked image as a texture: bytes bottom row first, sRGB unless a data map, in the uv mapping it was baked in.
 function bakedTexture( { data, width, height, mapping }, { srgb = true } = {} ) {
 
@@ -847,6 +859,9 @@ function shapeArea( shape, geometry ) {
 
 const CHECK_TEXELS = 64; // a baked checkerboard's texels along one check
 const BILERP_TEXELS = 64;
+// A baked dots texture's texels along one of its cells, and at most along a side: its pattern repeats only every 256 cells.
+const DOT_TEXELS = 32;
+const DOTS_MAX_TEXELS = 2048;
 
 // `colorAt( s, t )` (linear RGB) over a w × h grid as sRGB bytes, bottom row first, clamped as pbrt clamps an albedo.
 function rasterize( width, height, colorAt ) {
@@ -3382,7 +3397,7 @@ export class PBRTSceneBuilder {
 	}
 
 	/**
-	 * pbrt's grid media (`nanovdb`, `uniformgrid`) inside a shape, as volumes in its group: extinction σa + σs, the
+	 * pbrt's grid media (`nanovdb`, `uniformgrid`, and `cloud`, its noise baked to a grid) inside a shape, as volumes in its group: extinction σa + σs, the
 	 * albedo σs over it, Henyey–Greenstein `g`, and emission σa × Le as pbrt's media emit. A shape that only bounds one
 	 * (an `interface`) is then not built.
 	 * @private
@@ -3549,11 +3564,13 @@ export class PBRTSceneBuilder {
 
 		const world = new Matrix4().fromArray( this.convertHandedness ? M.multiply( FLIP_Z, ctm ) : ctm );
 		const ctx = this._materialContext();
-		const scale = pFloat( params, 'scale', 1 );
+		// A cloud has no scale or temperature (CloudMedium::Create): read, they would hide from the ignored-parameter report.
+		const cloud = type === 'cloud';
+		const scale = cloud ? 1 : pFloat( params, 'scale', 1 );
 		const absorb = ( await resolveSpectrum( params, 'sigma_a', ctx, [ 1, 1, 1 ], { bounded: false } ) ).rgb.map( ( v ) => v * scale );
 		const scatter = ( await resolveSpectrum( params, 'sigma_s', ctx, [ 1, 1, 1 ], { bounded: false } ) ).rgb.map( ( v ) => v * scale );
-		const offset = pFloat( params, 'temperatureoffset', pFloat( params, 'temperaturecutoff', 0 ) );
-		const temperatureScale = pFloat( params, 'temperaturescale', 1 );
+		const offset = cloud ? 0 : pFloat( params, 'temperatureoffset', pFloat( params, 'temperaturecutoff', 0 ) );
+		const temperatureScale = cloud ? 1 : pFloat( params, 'temperaturescale', 1 );
 		let density, emission = null, ramp = null;
 		if ( type === 'nanovdb' ) {
 
@@ -3603,15 +3620,33 @@ export class PBRTSceneBuilder {
 
 			}
 
+		} else if ( cloud ) {
+
+			const p0 = param( params, 'p0' )?.value ?? [ 0, 0, 0 ], p1 = param( params, 'p1' )?.value ?? [ 1, 1, 1 ];
+			const cloud = { density: pFloat( params, 'density', 1 ), wispiness: pFloat( params, 'wispiness', 1 ), frequency: pFloat( params, 'frequency', 5 ) };
+			const wanted = p0.map( ( a, i ) => Math.abs( p1[ i ] - a ) * Math.abs( cloud.frequency ) * CLOUD_VOXELS_PER_UNIT );
+			// Past the cap every axis shrinks alike, voxels kept cubic; the finest noise is then lost (reported).
+			const fit = Math.min( 1, CLOUD_MAX_AXIS / Math.max( ...wanted ) );
+			if ( fit < 1 ) approximated( params, 'frequency' );
+			const n = wanted.map( ( k ) => Math.min( CLOUD_MAX_AXIS, Math.max( 8, Math.round( k * fit ) ) ) );
+			const data = new Float32Array( n[ 0 ] * n[ 1 ] * n[ 2 ] );
+			const at = ( a, i ) => p0[ a ] + ( i + 0.5 ) / n[ a ] * ( p1[ a ] - p0[ a ] );
+			for ( let k = 0, v = 0; k < n[ 2 ]; k ++ ) {
+
+				await this._tick();
+				for ( let j = 0; j < n[ 1 ]; j ++ ) for ( let i = 0; i < n[ 0 ]; i ++ ) data[ v ++ ] = M.cloudDensity( at( 0, i ), at( 1, j ), at( 2, k ), cloud );
+
+			}
+
+			density = new VolumeGrid( { width: n[ 0 ], height: n[ 1 ], depth: n[ 2 ], data, transform: voxelCentres( world, p0, p1, n ), name: 'density' } );
+
 		} else {
 
 			const n = [ 'nx', 'ny', 'nz' ].map( ( k ) => pFloat( params, k, 1 ) );
 			const values = param( params, 'density' )?.value;
 			if ( ! values || values.length !== n[ 0 ] * n[ 1 ] * n[ 2 ] ) throw new Error( `${values?.length ?? 0} density values for ${n.join( ' × ' )}` );
 			const p0 = param( params, 'p0' )?.value ?? [ 0, 0, 0 ], p1 = param( params, 'p1' )?.value ?? [ 1, 1, 1 ];
-			// Voxel i's centre at p0 + ( i + ½ ) / n × ( p1 − p0 ), pbrt's SampledGrid.
-			const transform = world.clone().multiply( new Matrix4().makeTranslation( ...p0 ) )
-				.multiply( new Matrix4().makeScale( ...n.map( ( k, a ) => ( p1[ a ] - p0[ a ] ) / k ) ) ).multiply( new Matrix4().makeTranslation( 0.5, 0.5, 0.5 ) );
+			const transform = voxelCentres( world, p0, p1, n );
 			const grid = ( data, gridName ) => new VolumeGrid( { width: n[ 0 ], height: n[ 1 ], depth: n[ 2 ], data: Float32Array.from( data ), transform: transform.clone(), name: gridName } );
 			density = grid( values, 'density' );
 			const temperature = param( params, 'temperature' )?.value;
@@ -3844,7 +3879,7 @@ export class PBRTSceneBuilder {
 			// Unclamped: a constant may feed σa, σs, η or k as well as a colour.
 			result = { constant: ( await resolveSpectrum( def.params, 'value', this._materialContext(), [ 1, 1, 1 ], { bounded: false } ) ).rgb ?? [ 1, 1, 1 ] };
 
-		} else if ( def.class === 'checkerboard' || def.class === 'bilerp' ) {
+		} else if ( def.class === 'checkerboard' || def.class === 'bilerp' || def.class === 'dots' ) {
 
 			result = await this._proceduralTexture( name, def );
 
@@ -3878,8 +3913,9 @@ export class PBRTSceneBuilder {
 	}
 
 	/**
-	 * pbrt's 2D `checkerboard` and `bilerp`, baked: one period of the checks (two each way), or the bilerp over the unit
-	 * square, in the texture's uv mapping. A textured input counts as its mean.
+	 * pbrt's 2D `checkerboard`, `bilerp` and `dots`, baked: one period of the checks (two each way), the bilerp over the
+	 * unit square in the texture's uv mapping, or the dots over the uv tile [0, 1]² mapped (they repeat past it). A
+	 * textured input counts as its mean.
 	 * @private
 	 */
 	async _proceduralTexture( name, def ) {
@@ -3915,6 +3951,19 @@ export class PBRTSceneBuilder {
 			const n = 2 * CHECK_TEXELS;
 			const data = rasterize( n, n, ( s, t ) => ( ( Math.floor( 2 * s ) + Math.floor( 2 * t ) ) % 2 ? b : a ) );
 			return { texture: bakedTexture( { data, width: n, height: n, mapping: { su: su / 2, sv: sv / 2, du: du / 2, dv: dv / 2, uv } } ) };
+
+		}
+
+		if ( def.class === 'dots' ) {
+
+			const [ inside, outside ] = await Promise.all( [ value( 'inside', [ 1, 1, 1 ] ), value( 'outside', [ 0, 0, 0 ] ) ] );
+			const side = ( scale ) => Math.min( DOTS_MAX_TEXELS, Math.max( DOT_TEXELS, Math.ceil( Math.abs( scale ) ) * DOT_TEXELS ) );
+			const w = side( su ), h = side( sv );
+			if ( uv ) this.warn( `texture "${name}": dots in a ${uv.type} mapping are baked over one uv tile` );
+			// pbrt-v4's Create hands `inside` to the constructor's outsideDot and `outside` to its insideDot: its dots take
+			// `outside`, and files are set by what pbrt draws.
+			const data = rasterize( w, h, ( u, v ) => ( M.insidePolkaDot( su * u + du, sv * v + dv ) ? outside : inside ) );
+			return { texture: bakedTexture( { data, width: w, height: h, mapping: { su: 1, sv: 1, du: 0, dv: 0, uv } } ) };
 
 		}
 

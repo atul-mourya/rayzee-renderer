@@ -124,7 +124,7 @@ pruned interior costs as many steps as coarse voxels (OpenVDB.js still adds tile
 
 ## pbrt's grid media
 
-pbrt-v4's `nanovdb` and `uniformgrid` media inside a shape (`MediumInterface "smoke" ""`) become volumes
+pbrt-v4's `nanovdb`, `uniformgrid` and `cloud` media inside a shape (`MediumInterface "smoke" ""`) become volumes
 (`_gridMediumVolumes`, `addons/archives/pbrt/PBRTSceneBuilder.js`), placed by the transform where the medium was made:
 - **NanoVDB**: read as a `.nvdb` file is (above, `readVDB`, imported on first use: an add-on may not import a core
   loader statically), each grid placed where the medium was made. pbrt reads float grids only; the other types are read
@@ -138,7 +138,11 @@ pbrt-v4's `nanovdb` and `uniformgrid` media inside a shape (`MediumInterface "sm
   grown over its own: σa × Le is zero where there is no density (a pyro file's temperature often fills its domain). A
   `uniformgrid` voxel i sits at p0 + ( i + ½ ) / n × ( p1 − p0 ); its `Le` spectrum takes the `Lescale` grid, and
   without one pbrt's default, a 1³ grid read trilinearly against zeros outside: 1 at the centre, ⅛ at the corners
-  (`tentField`). A temperature there drops `Lescale` (one grid carries the temperature; reported approximated).
+  (`tentField`). A temperature there drops `Lescale` (one grid carries the temperature; reported approximated). A
+  `cloud`'s density (pbrt's `CloudMedium::Density`: five octaves of pbrt's Perlin noise, `noise` / `cloudDensity` in
+  `PBRTMath.js`, within 2e-6 and 2e-4 of pbrt's float code) is baked at voxel centres on its p0–p1 box, 24 voxels a unit
+  of its `frequency`, all axes shrunk alike past 128 (`CLOUD_VOXELS_PER_UNIT`; `frequency` reported approximated):
+  voxel centres sample it without bias, a point ~0.02 off on average for a unit box at 128, which takes 1.8 s. `bench:pbrt` scene `cloud-puff`: 1.004–1.005 of pbrt, FLIP 0.013.
 - **Clipped to the shape**: pbrt's medium is only inside its shape, and the explosion's sphere cuts the smoke's top
   off. Voxels outside are cleared (`_clipToShapes`): each column of voxels is inside between alternate crossings of
   the shapes' triangles, those with the medium outside (`"" "smoke"`) carving holes; where every shape has it outside

@@ -130,8 +130,8 @@
 
 ### Rendering
 - [ ] Explore neural textures: example <https://cornell-neural.utsubo.io/>
-- [ ] Volumes, what is left (docs/design/VOLUMES.md): USD `OpenVDBAsset` (Moana ocean); pbrt's `rgbgrid` and `cloud`
-  media, its camera medium; scenes with a volume stored as graphs; inside glass and subsurface; coloured extinction; NEE
+- [ ] Volumes, what is left (docs/design/VOLUMES.md): USD `OpenVDBAsset` (Moana ocean); pbrt's `rgbgrid` medium, its
+  camera medium; scenes with a volume stored as graphs; inside glass and subsurface; coloured extinction; NEE
   toward glowing volumes; NRD guides; picking; sparse bricks.
 - [ ] Introduce Sequenced HRDIs - https://mattepaint.com/gallery/hdri/skies/
 - [ ] **Fog and light shafts** ROADMAP: "Fog and homogeneous participating media", "Volumetric lighting and shadows";
@@ -206,9 +206,10 @@
 - [ ] **Displacement past the cap**: a `plymesh`'s displacement is diced at load as pbrt does (2026-11-20), but kroken's
   ten meshes each pass `displacementTriangles` (1M; pbrt makes 4–54M) and are diced coarser: the carpet at 0.89 cm for
   pbrt's 0.1. The detail lost could go back as a bump map from the same texture.
-- [ ] **Texture classes**: `dots` (needs pbrt's Perlin noise); `fbm`, `wrinkled`, `windy`, `marble` (3D procedural);
+- [ ] **Texture classes**: `fbm`, `wrinkled`, `windy`, `marble` (3D procedural);
   `directionmix` on shapes other than triangle meshes (plymesh, bilinear patches, quadrics) and nested in `scale` /
-  `mix` textures. 2D `checkerboard` and `bilerp` are baked since 2026-10-05.
+  `mix` textures. 2D `checkerboard` and `bilerp` are baked since 2026-10-05, `dots` since
+  2026-11-27 (over one uv tile; pbrt's Perlin noise is in `PBRTMath.js` now, for the 3D ones too).
 - [ ] **Mix material**: colours, clear coat, roughness and metalness follow the amount texture (baked per texel); the
   surface stays the mean where either material has a roughness, metalness or coat map of its own, and IOR,
   transmission and the rest always do. pbrt's own per-hit choice between the two materials would cover all of it.

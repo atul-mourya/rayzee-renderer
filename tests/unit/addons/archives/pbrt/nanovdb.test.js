@@ -4,6 +4,7 @@ import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three';
 import { readNanoVDB } from '@/core/loaders/NanoVDB.js';
 import { loadPBRTScene } from '@/core/addons/archives/pbrt/index.js';
 import { peakBlackbodyRGB } from '@/core/addons/archives/pbrt/PBRTMaterials.js';
+import { noise, cloudDensity } from '@/core/addons/archives/pbrt/PBRTMath.js';
 import { encodeSceneGraph, SceneGraphUnsupported } from '@/core/addons/archives/SceneGraphCodec.js';
 
 // Written by nanovdb itself (tests/unit/loaders/fixtures/nanovdb/make-pbrt.cpp): a fog sphere and a temperature box, Zip.
@@ -306,6 +307,75 @@ describe( 'pbrt grid media as volumes', () => {
 		expect( volume.emissionRamp( 0.5 ) ).toEqual( [ 0.5, 0.25, 0.125 ] );
 		expect( volume.color.r ).toBe( 0 );
 		expect( parameters.unused ).toEqual( {} );
+
+	} );
+
+} );
+
+// pbrt-v4's own util/noise.cpp and CloudMedium::Density, compiled in float: x y z, Noise( nx, ny, nz ), nx ny nz, the
+// density at ( x, y, z ) with the defaults (1, 1, 5) and with density 2.5, wispiness 0, frequency 3.
+const PBRT_NOISE = [
+	[ 0.0958999991, 0.143299997, 0.511700034, 0.456188411, - 7.42293024, 8.31023026, - 21.3378925, 0.713400006, 0.713400006 ],
+	[ 0.575900078, 0.00330147147, 0.751699448, - 0.287340224, 10.4810724, 5.0762639, - 31.3458672, 0.993397057, 0.993397057 ],
+	[ 0.0558996201, - 0.13669768, 0.991699219, 0.486376226, - 8.91494465, 1.84228349, - 41.3538589, 1, 1 ],
+	[ 0.535900116, 1.02330506, 0.231697083, - 0.0559130646, 8.98907375, 28.6383476, - 9.66176891, 0, 0 ],
+	[ 0.0158996582, 0.883307815, 0.471702576, - 0.384848475, - 10.4069424, 25.4044113, - 19.6699982, 0, 0.0176312812 ],
+	[ 0.4958992, 0.743302941, 0.711700439, - 0.477330476, 7.49703979, 22.1702976, - 29.6779079, 0.201681435, 0.091948241 ],
+	[ 0.975898743, 0.603305697, 0.951705933, 0.221101314, 25.401022, 18.9363613, - 39.6861382, 0, 0 ],
+	[ 0.455898285, 0.463308424, 0.191696167, 0.358036369, 6.00500584, 15.702425, - 7.99373055, 0.506055951, 0.0733831525 ],
+	[ 0.935901642, 0.32331118, 0.43170166, - 0.144237027, 23.9091301, 12.4684887, - 18.0019588, 0.822312474, 1 ],
+	[ 0.415901184, 0.183306307, 0.671691895, - 0.138764217, 4.51311398, 9.23437595, - 28.009552, 1, 0.633387387 ]
+];
+
+describe( 'pbrt cloud medium', () => {
+
+	it( 'evaluates pbrt\'s noise and cloud density as pbrt\'s own code does', () => {
+
+		for ( const [ x, y, z, n, nx, ny, nz, d, d2 ] of PBRT_NOISE ) {
+
+			expect( noise( nx, ny, nz ) ).toBeCloseTo( n, 5 );
+			// pbrt takes the wisps' gradient by float differences of 0.01: 2e-4 apart at most over 4,000 points.
+			expect( Math.abs( cloudDensity( x, y, z ) - d ) ).toBeLessThan( 3e-4 );
+			expect( cloudDensity( x, y, z, { density: 2.5, wispiness: 0, frequency: 3 } ) ).toBeCloseTo( d2, 5 );
+
+		}
+
+	} );
+
+	it( 'bakes a cloud medium into a volume on its box, sampled at voxel centres', async () => {
+
+		const media = 'Translate 1 0 0\nMakeNamedMedium "smoke" "string type" "cloud" "float frequency" 1 "float wispiness" 0 "float density" 2 ' +
+			'"point3 p0" [ 0 0 0 ] "point3 p1" [ 2 1 1 ] "rgb sigma_a" [ 1 1 1 ] "rgb sigma_s" [ 3 3 3 ] "float g" 0.4\nIdentity';
+		const { group, parameters } = await load( scene( media, inSphere( 40 ) ) );
+		const [ volume ] = volumesOf( group );
+		// 24 voxels a unit of the base frequency: 48 × 24 × 24.
+		expect( [ volume.grid.width, volume.grid.height, volume.grid.depth ] ).toEqual( [ 48, 24, 24 ] );
+		const centre = ( i, j, k ) => new Vector3( i, j, k ).applyMatrix4( volume.grid.transform );
+		expect( centre( 0, 0, 0 ).toArray().map( ( v ) => Number( v.toFixed( 9 ) ) ) ).toEqual( [ 1 + 1 / 48, 1 / 48, 1 / 48 ].map( ( v ) => Number( v.toFixed( 9 ) ) ) );
+		for ( const [ i, j, k ] of [[ 0, 0, 0 ], [ 17, 5, 9 ], [ 47, 23, 23 ], [ 30, 20, 2 ]] ) {
+
+			// The grid holds the density at the voxel's centre in the medium's own space (before the Translate).
+			const p = centre( i, j, k ).sub( new Vector3( 1, 0, 0 ) );
+			expect( volume.grid.data[ i + 48 * ( j + 24 * k ) ] ).toBeCloseTo( cloudDensity( p.x, p.y, p.z, { density: 2, wispiness: 0, frequency: 1 } ), 6 );
+
+		}
+
+		expect( volume.density ).toBeCloseTo( 4, 6 );
+		expect( volume.color.r ).toBeCloseTo( 0.75, 6 );
+		expect( volume.anisotropy ).toBeCloseTo( 0.4, 6 );
+		expect( parameters.unused ).toEqual( {} );
+
+	} );
+
+	it( 'caps a fine cloud at 128 voxels an axis, every axis shrunk alike, and says so; reads no scale or temperature', async () => {
+
+		const media = 'MakeNamedMedium "smoke" "string type" "cloud" "float frequency" 20 "point3 p1" [ 4 1 1 ] "float scale" 3 "float temperaturescale" 2';
+		const { group, parameters } = await load( scene( media, inSphere( 40 ) ) );
+		const [ volume ] = volumesOf( group );
+		expect( [ volume.grid.width, volume.grid.height, volume.grid.depth ] ).toEqual( [ 128, 32, 32 ] );
+		expect( parameters.approximated[ 'MakeNamedMedium cloud: frequency' ] ).toBe( 1 );
+		expect( Object.keys( parameters.unused ) ).toEqual( expect.arrayContaining( [ 'MakeNamedMedium cloud: scale', 'MakeNamedMedium cloud: temperaturescale' ] ) );
+		expect( volume.density ).toBeCloseTo( 2, 6 );
 
 	} );
 

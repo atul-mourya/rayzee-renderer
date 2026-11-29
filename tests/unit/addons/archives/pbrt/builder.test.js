@@ -4,6 +4,7 @@ import { loadPBRTScene, pickEntryPath, PBRTParser, PBRTSceneBuilder, sceneText }
 import { deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
 import { viewMatrixOf } from '@/core/scene/ViewCamera.js';
 import { srgbToLinear, linearToSRGB } from '@/core/addons/archives/pbrt/PBRTTextureBake.js';
+import { insidePolkaDot } from '@/core/addons/archives/pbrt/PBRTMath.js';
 
 const enc = new TextEncoder();
 
@@ -2091,6 +2092,39 @@ describe( 'PBRT scene builder: pbrt-v4 fidelity', () => {
 		const ramp = meshes[ 1 ].material.map;
 		expect( texel( ramp, 0, 10 )[ 0 ] ).toBeLessThan( 40 );
 		expect( texel( ramp, ramp.image.width - 1, 50 )[ 0 ] ).toBeGreaterThan( 250 );
+
+	} );
+
+	it( 'places pbrt\'s polka dots as its own InsidePolkaDot does', () => {
+
+		// ( s, t, inside ) from pbrt-v4's textures.cpp compiled in float; the port agrees at all of 200,000 such points.
+		for ( const [ s, t, inside ] of [[ - 30, - 20, 1 ], [ 43.9467163, 34.0101929, 1 ], [ - 1.92114258, 32.7567139, 1 ], [ 61.9511719, 62.3635254, 1 ], [ 23.8554688, - 3.06323242, 1 ], [ - 22.7567139, - 6.11962891, 1 ], [ - 29.8442097, - 19.6226292, 0 ], [ - 15.836792, 41.159729, 0 ], [ 6.92950439, 40.1586914, 0 ], [ 23.8796387, 25.0690918, 0 ], [ 45.2611084, 20.713623, 0 ], [ 63.769043, 9.39794922, 0 ]] ) expect( insidePolkaDot( s, t ) ).toBe( inside === 1 );
+
+	} );
+
+	it( 'bakes a dots texture over its uv tile, pbrt\'s inside and outside as pbrt draws them', async () => {
+
+		const { meshes, warnings } = await meshesOf( `
+			Texture "spots" "spectrum" "dots" "float uscale" 6 "float vscale" 3 "float udelta" 0.3 "rgb inside" [ 1 0 0 ] "rgb outside" [ 0 0 1 ]
+			Material "diffuse" "texture reflectance" "spots"
+			Shape "trianglemesh" ${TRI} "point2 uv" [ 0 0 1 0 0 1 ]
+		` );
+		expect( warnings.filter( ( w ) => /not supported/.test( w ) ) ).toEqual( [] );
+		const map = meshes[ 0 ].material.map;
+		// 32 texels a cell, the tile mapped whole: 6 × 3 cells.
+		expect( [ map.image.width, map.image.height, map.repeat.x, map.repeat.y ] ).toEqual( [ 192, 96, 1, 1 ] );
+		const texel = ( x, y ) => Array.from( map.image.data.slice( ( y * map.image.width + x ) * 4, ( y * map.image.width + x ) * 4 + 3 ) );
+		let dots = 0;
+		for ( let y = 0; y < 96; y += 7 ) for ( let x = 0; x < 192; x += 7 ) {
+
+			const inside = insidePolkaDot( 6 * ( x + 0.5 ) / 192 + 0.3, 3 * ( y + 0.5 ) / 96 );
+			// pbrt-v4 hands `inside` to the constructor's outside: its dots are `outside`'s colour.
+			expect( texel( x, y ) ).toEqual( inside ? [ 0, 0, 255 ] : [ 255, 0, 0 ] );
+			dots += inside;
+
+		}
+
+		expect( dots ).toBeGreaterThan( 20 );
 
 	} );
 

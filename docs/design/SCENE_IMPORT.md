@@ -234,7 +234,7 @@ subtree per element, and the whole thing rarely fits: Moana is 29 GB unpacked.
   (no scattering inside). Glass with its medium outside only (Teapot (full)'s glass–tea wall, `"" "Tea"`) is turned
   over — normals negated, triangles rewound (`turnedOver`), eta inverted — so the medium is its inside and every
   crossing bends as before (`_shapeMedium`). A medium on both sides keeps the inside one; the same medium on both sides
-  (a medium filling space) is not supported, reported once. A grid medium (`nanovdb`, `uniformgrid`) inside a shape is
+  (a medium filling space) is not supported, reported once. A grid medium (`nanovdb`, `uniformgrid`, `cloud`) inside a shape is
   a volume (docs/design/VOLUMES.md → pbrt's grid media); its `interface` shape is not built. `hair` (`applyHair`) is a
   dielectric surface (`eta`, roughness ( 2v )^¼ from βm's longitudinal variance v) of the colour a deep layer of the
   fibres shows: pbrt's c = exp( −√σa · f( βn ) ), the inverse of its SigmaAFromReflectance, σa from `sigma_a`, else
@@ -287,7 +287,8 @@ subtree per element, and the whole thing rarely fits: Moana is 29 GB unpacked.
   coat each side brings; a mix of a mix reads the inner one's own values (`userData.pbrtSurface`), not the 1s under its
   map; and a surface on another uv set is left at each channel's mean (`_inOneUVSet`). Each colour
   input is clamped to [0, 1] before mixing, as pbrt clamps an albedo. A float texture reads an image's alpha where it has
-  one, else the mean of its colour, as pbrt does. 2D `checkerboard` and `bilerp` are baked too (`_proceduralTexture`).
+  one, else the mean of its colour, as pbrt does. 2D `checkerboard`, `bilerp` and `dots` are baked too (`_proceduralTexture`; dots over
+  the uv tile [0, 1]², 32 texels a cell, `inside` and `outside` as pbrt-v4 draws them: its Create swaps the two).
   The baker is half the pbrt build on texture-heavy scenes, so its loops avoid per-texel work that changes nothing: at
   its own size the driving image is read at its texels (no bilinear blend, no wrap), sRGB bytes come from a table exact
   to `Math.round( 255 · linearToSRGB( v ) )` (`srgbByte`), layers read bytes through their table in plain loops, and
