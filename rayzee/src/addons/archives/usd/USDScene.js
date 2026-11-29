@@ -79,6 +79,13 @@ function zip( a, b, f ) {
 
 const mean = v => ( isNum( v ) ? v : v.slice( 0, 3 ).reduce( ( s, x ) => s + x, 0 ) / Math.min( v.length, 3 ) );
 
+// A one-channel texture term (a MaterialX float) and its `shape`: each value v becomes clamp( gain · v + offset, low, high ).
+const isScalarTexture = t => !! t?.texture && ( t.mono || /^[rgba]$/.test( t.channel ) );
+// The component of a texture's per-channel scale (UsdUVTexture's float4) that its channel takes.
+const scaleOf = t => t.texture.scale?.[ t.mono ? 0 : Math.max( 0, 'rgba'.indexOf( t.channel ) ) ] ?? t.texture.scale?.[ 0 ] ?? 1;
+const SHAPE_IDENTITY = { gain: 1, offset: 0, low: - Infinity, high: Infinity };
+const SCALAR_NODE = /_float$/;
+
 // Placements composed after `m`: scale the result, move it, or turn it as MaterialX's rotate2d does (clockwise).
 const uvScale = ( m, [ sx, sy ] ) => [ m[ 0 ] * sx, m[ 1 ] * sx, m[ 2 ] * sx, m[ 3 ] * sy, m[ 4 ] * sy, m[ 5 ] * sy ];
 const uvTranslate = ( m, [ tx, ty ] ) => [ m[ 0 ], m[ 1 ], m[ 2 ] + tx, m[ 3 ], m[ 4 ], m[ 5 ] + ty ];
@@ -1607,11 +1614,11 @@ export class USDSceneReader {
 		} else if ( term.primvar && slot === 'color' ) surface.perMesh = { primvar: term.primvar, exponent: term.exponent ?? null };
 		else if ( term.texture && mapSlot ) {
 
-			const map = await this.image( term.texture, term.texture.colorSpace !== 'raw' );
+			const map = await this.termMap( term, term.texture.colorSpace !== 'raw' );
 			if ( map ) {
 
 				mat[ mapSlot ] = this.transformTexture( map, term.transform );
-				const scale = term.texture.scale;
+				const scale = this.termTint( term );
 				mat[ slot ].setRGB( scale?.[ 0 ] ?? 1, scale?.[ 1 ] ?? 1, scale?.[ 2 ] ?? 1 );
 				surface.uvSet = term.texture.uvSet;
 
@@ -1628,8 +1635,8 @@ export class USDSceneReader {
 
 			if ( isValue( term?.value ) ) return { rgb: isNum( term.value ) ? [ term.value, term.value, term.value ] : term.value.slice( 0, 3 ) };
 			if ( ! term?.texture ) return null;
-			const map = await this.image( term.texture, srgb && term.texture.colorSpace !== 'raw' );
-			return map && { texture: this.transformTexture( map, term.transform ), tint: term.texture.scale ?? null };
+			const map = await this.termMap( term, srgb && term.texture.colorSpace !== 'raw' );
+			return map && { texture: this.transformTexture( map, term.transform ), tint: this.termTint( term ) };
 
 		};
 
@@ -1649,26 +1656,50 @@ export class USDSceneReader {
 
 	}
 
-	/** A scalar slot from a term; a texture lands in `mapSlot` only from the channel the engine reads there. */
+	/**
+	 * A scalar slot from a term; a texture lands in `mapSlot`, another channel than the engine reads there (`channel`)
+	 * copied into it.
+	 */
 	async applyScalar( mat, slot, term, surface, mapSlot = null, channel = null ) {
 
 		if ( ! term ) return;
 		if ( typeof term.value === 'number' ) mat[ slot ] = term.value;
 		else if ( term.texture && mapSlot ) {
 
-			// A MaterialX float image of a grey map reads the same from any channel.
-			if ( term.channel !== channel && ! term.mono ) {
+			let map = await this.image( term.texture, false );
+			let factor = scaleOf( term );
+			// A MaterialX float image of a grey map reads the same from any channel; a colour (rgb) is not read as one.
+			const elsewhere = term.channel !== channel && ! term.mono;
+			if ( map && ( elsewhere || term.shape ) ) {
 
-				this.warnOnce( `chan:${mapSlot}:${term.channel}`, `USD ${slot} from a texture's "${term.channel}" channel is not supported (the engine reads "${channel}") — constant used` );
+				const shape = term.shape && { ...term.shape, gain: term.shape.gain * factor };
+				const copy = isScalarTexture( term ) ? await this.bakes?.bakeChannel( map, term.mono ? 'r' : term.channel, shape ) : null;
+				if ( copy ) {
+
+					map = copy;
+					if ( shape ) factor = 1;
+
+				} else if ( elsewhere ) {
+
+					this.warnOnce( `chan:${mapSlot}:${term.channel}`, `USD ${slot} from a texture's "${term.channel}" channel could not be read here (the engine reads "${channel}") — constant used` );
+					return;
+
+				} else this.warnOnce( 'mtlx:shape', 'MaterialX float graphs over a texture whose pixels cannot be read here are read as the texture alone' );
+
+			}
+
+			// An image a bake could not decode stands in as 1 × 1 white: the constant, not that.
+			if ( map && this.bakes?.imageFailed( map ) ) {
+
+				this.warnOnce( `img:${term.texture.path}`, `USD texture "${term.texture.path}" could not be decoded — constant used` );
 				return;
 
 			}
 
-			const map = await this.image( term.texture, false );
 			if ( map ) {
 
 				mat[ mapSlot ] = this.transformTexture( map, term.transform );
-				mat[ slot ] = term.texture.scale?.[ 0 ] ?? 1;
+				mat[ slot ] = factor;
 				surface.uvSet = term.texture.uvSet;
 
 			}
@@ -1992,6 +2023,8 @@ export class USDSceneReader {
 
 				const [ fg, bg, mix ] = await Promise.all( [ input( 'fg' ), input( 'bg' ), input( 'mix' ) ] );
 				if ( isValue( fg?.value ) && isValue( bg?.value ) && isNum( mix?.value ) ) return { value: zip( bg.value, fg.value, ( b, f ) => b + ( f - b ) * mix.value ) };
+				const folded = SCALAR_NODE.test( id ) && await this.mtlxScalarMix( fg ?? { value: 0 }, bg ?? { value: 0 }, mix ?? { value: 0 } );
+				if ( folded ) return folded;
 				// A colour slot bakes the mix (applyColor); anything else reads its larger part.
 				const front = ! isNum( mix?.value ) || mix.value >= 0.5;
 				const larger = ( front ? fg : bg ) ?? ( front ? bg : fg );
@@ -2006,12 +2039,18 @@ export class USDSceneReader {
 			case 'min':
 			case 'max':
 			case 'power':
-			case 'modulo':
-				return this.mtlxArithmetic( node, await input( 'in1' ), await input( 'in2' ) );
+			case 'modulo': {
+
+				const [ a, b ] = await Promise.all( [ input( 'in1' ), input( 'in2' ) ] );
+				return ( SCALAR_NODE.test( id ) && await this.mtlxScalarArithmetic( node, a, b ) ) || this.mtlxArithmetic( node, a, b );
+
+			}
+
 			case 'invert': {
 
 				const t = await input( 'in' );
 				const amount = await value( 'amount', 1 );
+				if ( SCALAR_NODE.test( id ) && isScalarTexture( t ) && isNum( amount ) ) return this.shaped( t, - 1, amount );
 				return isValue( t?.value ) ? { value: zip( amount, t.value, ( a, v ) => a - v ) } : t;
 
 			}
@@ -2019,8 +2058,9 @@ export class USDSceneReader {
 			case 'clamp': {
 
 				const t = await input( 'in' );
-				if ( ! isValue( t?.value ) ) return t;
 				const [ low, high ] = [ await value( 'low', 0 ), await value( 'high', 1 ) ];
+				if ( SCALAR_NODE.test( id ) && isScalarTexture( t ) && isNum( low ) && isNum( high ) ) return this.clamped( t, low, high );
+				if ( ! isValue( t?.value ) ) return t;
 				return { value: zip( zip( t.value, low, Math.max ), high, Math.min ) };
 
 			}
@@ -2170,6 +2210,131 @@ export class USDSceneReader {
 		if ( isValue( term?.value ) ) return { value: isNum( term.value ) ? term.value : term.value[ index ] ?? 0 };
 		if ( term?.texture ) return { ...term, channel: 'rgba'[ index ] ?? 'r', mono: false };
 		return term;
+
+	}
+
+	/** A one-channel texture term after `k · x + c`; a constant where k is 0. */
+	shaped( t, k, c ) {
+
+		if ( k === 0 ) return { value: c };
+		// A gain alone stays the texture's scale, which every reader of a texture term honours.
+		if ( c === 0 && ! t.shape && k > 0 ) return { ...t, mixOf: undefined, texture: { ...t.texture, scale: each( t.texture.scale ?? [ 1, 1, 1, 1 ], ( x ) => x * k ) } };
+		const s = t.shape ?? SHAPE_IDENTITY;
+		const a = k * s.low + c, b = k * s.high + c;
+		return this.withShape( t, { gain: k * s.gain, offset: k * s.offset + c, low: Math.min( a, b ), high: Math.max( a, b ) } );
+
+	}
+
+	/** A one-channel texture term clamped as MaterialX's clamp does, min( max( x, low ), high ): a constant where it can only be one. */
+	clamped( t, low, high ) {
+
+		const s = t.shape ?? SHAPE_IDENTITY;
+		const lo = Math.max( s.low, low ), hi = Math.min( s.high, high );
+		if ( lo > hi ) return { value: low > s.high ? Math.min( low, high ) : high };
+		return this.withShape( t, { ...s, low: lo, high: hi } );
+
+	}
+
+	/** `t` with `shape`, none where it changes no value the texture can give (0 to its scale). */
+	withShape( t, shape ) {
+
+		const noop = shape.gain === 1 && shape.offset === 0 && shape.low <= 0 && shape.high >= scaleOf( t );
+		return { ...t, mixOf: undefined, shape: noop ? undefined : shape };
+
+	}
+
+	/** A term's texture as a map: a shaped one-channel term's shaped copy (grey, as MaterialX converts a float). */
+	async termMap( term, srgb ) {
+
+		const map = await this.image( term.texture, srgb && ! term.shape && term.texture.colorSpace !== 'raw' );
+		if ( ! map || ! term.shape ) return map;
+		const copy = await this.bakes?.bakeChannel( map, term.mono ? 'r' : term.channel, { ...term.shape, gain: term.shape.gain * scaleOf( term ) } );
+		if ( ! copy ) this.warnOnce( 'mtlx:shape', 'MaterialX float graphs over a texture whose pixels cannot be read here are read as the texture alone' );
+		return copy ?? map;
+
+	}
+
+	/** The tint a texture term's map takes: its scale, or none for a shaped one (its copy holds it). */
+	termTint( term ) {
+
+		return term.shape ? null : term.texture.scale ?? null;
+
+	}
+
+	/** A term's mean value: a constant's, or a one-channel texture's over its texels; null where it cannot be read. */
+	async termMean( t ) {
+
+		if ( isNum( t?.value ) ) return t.value;
+		if ( ! isScalarTexture( t ) || ! this.bakes ) return null;
+		const map = await this.image( t.texture, false );
+		const s = t.shape ?? SHAPE_IDENTITY;
+		const mean = map && await this.bakes.channelMean( map, t.mono ? 'r' : t.channel, { ...s, gain: s.gain * scaleOf( t ) } );
+		return isNum( mean ) ? mean : null;
+
+	}
+
+	/**
+	 * A MaterialX float node of a texture and a constant as the texture's shape, exactly; of two textures, the one that
+	 * decides more (the brighter for max, the darker for min, else the larger mean) with the other as its mean. Null
+	 * where it is neither.
+	 */
+	async mtlxScalarArithmetic( node, a, b ) {
+
+		const ta = isScalarTexture( a ), tb = isScalarTexture( b );
+		if ( ta && tb ) {
+
+			if ( ! [ 'add', 'subtract', 'multiply', 'divide', 'max', 'min' ].includes( node ) ) return null;
+			const [ ma, mb ] = await Promise.all( [ this.termMean( a ), this.termMean( b ) ] );
+			if ( ma === null || mb === null ) return null;
+			const keepA = node === 'min' ? ma <= mb : ma >= mb;
+			// A constant over a texture is no texture's shape.
+			if ( node === 'divide' && ! keepA ) return null;
+			const [ x, y ] = keepA ? [ a, { value: mb } ] : [ { value: ma }, b ];
+			this.warnOnce( `mtlx:${node}:2`, `MaterialX ${node} of two textures is read as one of them and the other's mean` );
+			return await this.mtlxScalarArithmetic( node, x, y ) ?? this.mtlxArithmetic( node, x, y );
+
+		}
+
+		if ( ! ( ta && isNum( b?.value ) ) && ! ( tb && isNum( a?.value ) ) ) return null;
+		const t = ta ? a : b, c = ta ? b.value : a.value;
+		switch ( node ) {
+
+			case 'add': return this.shaped( t, 1, c );
+			case 'subtract': return ta ? this.shaped( t, 1, - c ) : this.shaped( t, - 1, c );
+			case 'multiply': return this.shaped( t, c, 0 );
+			case 'divide': return ta && c ? this.shaped( t, 1 / c, 0 ) : null;
+			case 'max': return this.clamped( t, c, Infinity );
+			case 'min': return this.clamped( t, - Infinity, c );
+			default: return null;
+
+		}
+
+	}
+
+	/**
+	 * A MaterialX float mix: by a constant, the texture weighed more as its shape with the other side as its mean (exact
+	 * where that side is a constant); by a texture, that texture's shape between the two sides' means (exact where they
+	 * are constants). Null where it is neither.
+	 */
+	async mtlxScalarMix( fg, bg, mix ) {
+
+		// A colour slot (through a convert) still bakes the mix itself, exactly (applyColor).
+		const mixOf = ( term ) => ( term.texture ? { ...term, mixOf: { fg, bg, mix } } : term );
+		if ( isScalarTexture( mix ) ) {
+
+			const [ mf, mb ] = await Promise.all( [ this.termMean( fg ), this.termMean( bg ) ] );
+			if ( mf === null || mb === null ) return null;
+			if ( ! isNum( fg.value ) || ! isNum( bg.value ) ) this.warnOnce( 'mtlx:mix:mask', 'MaterialX mixes of a texture by a texture are read as the mask between the sides\' means' );
+			return mixOf( this.shaped( mix, mf - mb, mb ) );
+
+		}
+
+		const w = mix.value, tf = isScalarTexture( fg ), tb = isScalarTexture( bg );
+		if ( ! isNum( w ) || ! ( tf || tb ) ) return null;
+		const [ mf, mb ] = await Promise.all( [ this.termMean( fg ), this.termMean( bg ) ] );
+		if ( mf === null || mb === null ) return null;
+		if ( tf && tb ) this.warnOnce( 'mtlx:mix:2', 'MaterialX mixes of two textures are read as the larger part and the other\'s mean' );
+		return mixOf( tf && ( ! tb || w >= 0.5 ) ? this.shaped( fg, w, mb * ( 1 - w ) ) : this.shaped( bg, 1 - w, mf * w ) );
 
 	}
 
@@ -2344,7 +2509,7 @@ export class USDSceneReader {
 		let baked = null;
 		if ( amount?.texture ) {
 
-			const mask = await this.image( amount.texture, false );
+			const mask = await this.termMap( amount, false );
 			baked = mask && await this.bakes?.bakeMaterialMix( bg.material, fg.material, this.transformTexture( mask, amount.transform ), 'MaterialX mix of surfaces' );
 			if ( baked ) t = baked.mean;
 			else this.warnOnce( 'mtlx:mixsurface', 'MaterialX mixes of surfaces driven by a texture are read as an even split' );
@@ -2619,7 +2784,7 @@ export class USDSceneReader {
 		if ( top && mtlxNode( top.prim.value( 'info:id' ) ?? 'ND_' ) === 'mix_bsdf' ) {
 
 			const amount = await this.term( top.prim, 'mix' );
-			const mask = amount?.texture && await this.image( amount.texture, false );
+			const mask = amount?.texture && await this.termMap( amount, false );
 			if ( mask ) {
 
 				const [ fg, bg ] = await Promise.all( [ this.lobeSurface( shader, top.prim, 'inputs:fg' ), this.lobeSurface( shader, top.prim, 'inputs:bg' ) ] );

@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { Vector3, Matrix4, Texture, DataTexture, SRGBColorSpace, MirroredRepeatWrapping, ClampToEdgeWrapping } from 'three';
+import { Vector3, Matrix4, Texture, DataTexture, SRGBColorSpace, LinearSRGBColorSpace, MirroredRepeatWrapping, ClampToEdgeWrapping, RepeatWrapping, RGBFormat, FloatType } from 'three';
 import { USDFiles, loadUSDScene } from '@/core/addons/archives/usd/index.js';
+import { setImageReader } from '@/core/materials/TextureCreator.js';
 import { blackbodyToLinearRGB } from '@/core/color/WhiteBalance.js';
 
 const usda = body => `#usda 1.0\n${body}\n`;
@@ -849,31 +850,407 @@ ${nodes}` );
 
 	} );
 
-	it( 'takes a texture\'s channel for roughness only where it is the one the engine reads (green)', async () => {
-
-		const rough = async ( index ) => materialOf( scene( `    token outputs:mtlx:surface.connect = </mat/pbr.outputs:surface>
+	// Roughness and metalness from channels of one image (MaterialX extract nodes), and the image's own texels.
+	const packed = ( roughIndex, metalIndex, uv = '', node = 'image' ) => scene( `    token outputs:mtlx:surface.connect = </mat/pbr.outputs:surface>
     def Shader "pbr"
     {
         uniform token info:id = "ND_open_pbr_surface_surfaceshader"
-        float inputs:specular_roughness.connect = </mat/n.outputs:out>
+        float inputs:specular_roughness.connect = </mat/rough.outputs:out>
+        float inputs:base_metalness.connect = </mat/metal.outputs:out>
     }
-    def Shader "n"
+    def Shader "rough"
     {
-        uniform token info:id = "ND_extract_color3"
-        color3f inputs:in.connect = </mat/img.outputs:out>
+        uniform token info:id = "ND_extract_color4"
+        color4f inputs:in.connect = </mat/img.outputs:out>
+        int inputs:index = ${roughIndex}
+    }
+    def Shader "metal"
+    {
+        uniform token info:id = "ND_extract_color4"
+        color4f inputs:in.connect = </mat/img.outputs:out>
+        int inputs:index = ${metalIndex}
+    }
+    def Shader "img"
+    {
+        uniform token info:id = "ND_${node}_color4"
+        asset inputs:file = @rough.png@
+        string inputs:uaddressmode = "mirror"
+        ${uv}
+    }` );
+	// 2 × 2 texels, each channel its own values: R 10 20 30 40, G 50…, B 90…, A 130…
+	const texels = () => Uint8Array.from( { length: 16 }, ( _, i ) => 10 + 10 * ( i >> 2 ) + 40 * ( i & 3 ) );
+	const packedImage = { resolveImage: async ( path ) => {
+
+		const texture = new DataTexture( texels(), 2, 2 );
+		texture.name = path;
+		texture.flipY = true;
+		texture.needsUpdate = true;
+		return texture;
+
+	} };
+	const channelOf = ( texture, c ) => Array.from( { length: 4 }, ( _, i ) => texture.image.data[ i * 4 + c ] );
+
+	it( 'copies a roughness or metalness packed in another channel into the one the engine reads', async () => {
+
+		// Roughness from red (the engine reads green), metalness from alpha (it reads blue).
+		const { material, result } = await materialOf( packed( 0, 3 ), packedImage );
+		expect( channelOf( material.roughnessMap, 1 ) ).toEqual( [ 10, 20, 30, 40 ] );
+		expect( channelOf( material.metalnessMap, 2 ) ).toEqual( [ 130, 140, 150, 160 ] );
+		// A data map, rows, wrap and flip as the image's; the factor 1 so the map is the value.
+		expect( [ material.roughnessMap.colorSpace, material.roughnessMap.flipY, material.roughnessMap.wrapS, material.roughnessMap.wrapT ] )
+			.toEqual( [ LinearSRGBColorSpace, true, MirroredRepeatWrapping, RepeatWrapping ] );
+		expect( [ material.roughness, material.metalness ] ).toEqual( [ 1, 1 ] );
+		expect( result.warnings.some( ( w ) => /channel/.test( w ) ) ).toBe( false );
+
+		// Green and blue are read where they are: the image itself, no copy.
+		const direct = await materialOf( packed( 1, 2 ), packedImage );
+		expect( direct.material.roughnessMap ).toBe( direct.material.metalnessMap );
+		expect( direct.material.roughnessMap.image.data ).toEqual( texels() );
+
+	} );
+
+	it( 'copies one channel once however many slots read it, and keeps the uv placement', async () => {
+
+		const { material } = await materialOf( packed( 0, 0, 'float2 inputs:uvtiling = (2, 3)', 'tiledimage' ), packedImage );
+		expect( material.roughnessMap.image ).toBe( material.metalnessMap.image );
+		expect( channelOf( material.metalnessMap, 2 ) ).toEqual( [ 10, 20, 30, 40 ] );
+		expect( material.roughnessMap.matrixAutoUpdate ).toBe( false );
+		expect( [ material.roughnessMap.matrix.elements[ 0 ], material.roughnessMap.matrix.elements[ 4 ] ] ).toEqual( [ 2, 3 ] );
+
+	} );
+
+	it( 'copies a preview surface\'s roughness read from a UsdUVTexture\'s red output, as exporters connect a grey map', async () => {
+
+		const { material } = await materialOf( scene( `    token outputs:surface.connect = </mat/preview.outputs:surface>
+    def Shader "preview"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        float inputs:roughness.connect = </mat/tex.outputs:r>
+        float inputs:metallic.connect = </mat/tex.outputs:b>
+    }
+    def Shader "tex"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @rough.png@
+    }` ), packedImage );
+		expect( channelOf( material.roughnessMap, 1 ) ).toEqual( [ 10, 20, 30, 40 ] );
+		expect( channelOf( material.metalnessMap, 2 ) ).toEqual( [ 90, 100, 110, 120 ] );
+
+	} );
+
+	it( 'copies a float image\'s channel as 8-bit data, clamped to 0–1, and reads no alpha from an RGB one', async () => {
+
+		// RGB floats: red 0.5, 2, −1, 0.25 over the four texels.
+		const floats = { resolveImage: async () => {
+
+			const texture = new DataTexture( Float32Array.from( [ 0.5, 0, 0, 2, 0, 0, - 1, 0, 0, 0.25, 0, 0 ] ), 2, 2, RGBFormat, FloatType );
+			texture.needsUpdate = true;
+			return texture;
+
+		} };
+		const { material, result } = await materialOf( packed( 0, 3 ), floats );
+		expect( channelOf( material.roughnessMap, 1 ) ).toEqual( [ 128, 255, 0, 64 ] );
+		expect( material.metalnessMap ).toBeNull();
+		expect( result.warnings.some( ( w ) => /metalness from a texture's "a" channel could not be read here/.test( w ) ) ).toBe( true );
+
+	} );
+
+	it( 'keeps a packed channel as a constant only where the image\'s pixels cannot be read', async () => {
+
+		const { material, result } = await materialOf( packed( 0, 1 ), images );
+		expect( material.roughnessMap ).toBeNull();
+		expect( result.warnings.some( ( w ) => /roughness from a texture's "r" channel could not be read here/.test( w ) ) ).toBe( true );
+
+	} );
+
+	// OpenPBR roughness from node "out" of a float graph over the packed image's channels, nodes r, g, b and a.
+	const roughGraph = ( nodes ) => scene( `    token outputs:mtlx:surface.connect = </mat/pbr.outputs:surface>
+    def Shader "pbr"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        float inputs:specular_roughness.connect = </mat/out.outputs:out>
+    }
+    def Shader "img"
+    {
+        uniform token info:id = "ND_image_color4"
+        asset inputs:file = @rough.png@
+    }
+${[ 'r', 'g', 'b', 'a' ].map( ( c, i ) => `    def Shader "${c}"
+    {
+        uniform token info:id = "ND_extract_color4"
+        color4f inputs:in.connect = </mat/img.outputs:out>
+        int inputs:index = ${i}
+    }` ).join( '\n' )}
+${nodes}` );
+	const node = ( name, id, inputs ) => `    def Shader "${name}"
+    {
+        uniform token info:id = "${id}"
+${inputs.map( ( line ) => `        ${line}` ).join( '\n' )}
+    }`;
+	const link = ( input, to ) => `float inputs:${input}.connect = </mat/${to}.outputs:out>`;
+	const roughnessBytes = async ( nodes, options = packedImage ) => {
+
+		const { material, result } = await materialOf( roughGraph( nodes ), options );
+		return { bytes: material.roughnessMap && channelOf( material.roughnessMap, 1 ), factor: material.roughness, result };
+
+	};
+
+	it( 'folds a float graph of one texture and constants into the copy, texel for texel', async () => {
+
+		// R is 10 20 30 40 (of 255). A mix with a constant: 0.5 · R + 0.5 · 0.4.
+		const mixed = await roughnessBytes( node( 'out', 'ND_mix_float', [ link( 'fg', 'r' ), 'float inputs:bg = 0.4', 'float inputs:mix = 0.5' ] ) );
+		expect( [ mixed.bytes, mixed.factor ] ).toEqual( [[ 56, 61, 66, 71 ], 1 ] );
+		// A mask between two constants: 0.2 + 0.6 · R.
+		const masked = await roughnessBytes( node( 'out', 'ND_mix_float', [ 'float inputs:fg = 0.8', 'float inputs:bg = 0.2', link( 'mix', 'r' ) ] ) );
+		expect( masked.bytes ).toEqual( [ 57, 63, 69, 75 ] );
+		// A floor, an inversion, an offset and a clamp.
+		expect( ( await roughnessBytes( node( 'out', 'ND_max_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 0.098' ] ) ) ).bytes ).toEqual( [ 25, 25, 30, 40 ] );
+		expect( ( await roughnessBytes( node( 'out', 'ND_invert_float', [ link( 'in', 'r' ) ] ) ) ).bytes ).toEqual( [ 245, 235, 225, 215 ] );
+		expect( ( await roughnessBytes( node( 'out', 'ND_add_float', [ 'float inputs:in1 = 0.2', link( 'in2', 'r' ) ] ) ) ).bytes ).toEqual( [ 61, 71, 81, 91 ] );
+		expect( ( await roughnessBytes( `${node( 'x4', 'ND_multiply_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 4' ] )}
+${node( 'out', 'ND_clamp_float', [ link( 'in', 'x4' ), 'float inputs:high = 0.5' ] )}` ) ).bytes ).toEqual( [ 40, 80, 120, 128 ] );
+
+	} );
+
+	it( 'composes float nodes in order: each step on the values the one before it gave', async () => {
+
+		// ( R + 0.1 ) · 2: the offset doubles too.
+		expect( ( await roughnessBytes( `${node( 'plus', 'ND_add_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 0.1' ] )}
+${node( 'out', 'ND_multiply_float', [ link( 'in1', 'plus' ), 'float inputs:in2 = 2' ] )}` ) ).bytes ).toEqual( [ 71, 91, 111, 131 ] );
+		// A clamp after a floor keeps the floor.
+		expect( ( await roughnessBytes( `${node( 'floor', 'ND_max_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 0.098' ] )}
+${node( 'out', 'ND_clamp_float', [ link( 'in', 'floor' ) ] )}` ) ).bytes ).toEqual( [ 25, 25, 30, 40 ] );
+		// A clamp above every value the texture can give is its low end, a constant.
+		const above = await roughnessBytes( `${node( 'cap', 'ND_min_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 0.1' ] )}
+${node( 'out', 'ND_clamp_float', [ link( 'in', 'cap' ), 'float inputs:low = 0.5' ] )}` );
+		expect( [ above.bytes, above.factor ] ).toEqual( [ null, 0.5 ] );
+		// A constant less a texture turns it over.
+		expect( ( await roughnessBytes( node( 'out', 'ND_subtract_float', [ 'float inputs:in1 = 0.6', link( 'in2', 'r' ) ] ) ) ).bytes ).toEqual( [ 143, 133, 123, 113 ] );
+
+	} );
+
+	it( 'leaves a float graph that changes nothing to the image itself, and reads a clamp whose ends cross as its high end', async () => {
+
+		const plain = await materialOf( roughGraph( node( 'out', 'ND_clamp_float', [ link( 'in', 'g' ) ] ) ), packedImage );
+		expect( plain.material.roughnessMap.image.data ).toEqual( texels() );
+		const crossed = await roughnessBytes( node( 'out', 'ND_clamp_float', [ link( 'in', 'g' ), 'float inputs:low = 0.8', 'float inputs:high = 0.2' ] ) );
+		expect( [ crossed.bytes, crossed.factor ] ).toEqual( [ null, 0.2 ] );
+
+	} );
+
+	it( 'weighs two textures by the mean of their values as shaped, not the shape of their mean', async () => {
+
+		// max( B, 0.42 ) averages 0.4355; 4.386 R averages 0.43. Clamping B's mean (0.412) instead would keep R.
+		const bytes = ( await roughnessBytes( `${node( 'floored', 'ND_max_float', [ link( 'in1', 'b' ), 'float inputs:in2 = 0.42' ] )}
+${node( 'scaled', 'ND_multiply_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 4.386' ] )}
+${node( 'out', 'ND_max_float', [ link( 'in1', 'floored' ), link( 'in2', 'scaled' ) ] )}` ) ).bytes;
+		expect( bytes ).toEqual( [ 110, 110, 110, 120 ] );
+
+	} );
+
+	it( 'keeps a float graph\'s effect where a colour reads it: a gain as the colour, a mix baked', async () => {
+
+		const colour = ( nodes ) => scene( `    token outputs:mtlx:surface.connect = </mat/pbr.outputs:surface>
+    def Shader "pbr"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </mat/grey.outputs:out>
+    }
+    def Shader "img"
+    {
+        uniform token info:id = "ND_image_float"
+        asset inputs:file = @rough.png@
+    }
+${nodes}
+    def Shader "grey"
+    {
+        uniform token info:id = "ND_convert_float_color3"
+        float inputs:in.connect = </mat/out.outputs:out>
+    }` );
+		const gained = await materialOf( colour( node( 'out', 'ND_multiply_float', [ 'float inputs:in1.connect = </mat/img.outputs:out>', 'float inputs:in2 = 0.5' ] ) ), packedImage );
+		expect( gained.material.color.toArray() ).toEqual( [ 0.5, 0.5, 0.5 ] );
+		expect( gained.material.map.image.data ).toEqual( texels() );
+		// The mix baked as a colour mix is (sRGB, 8 bits a level of colour), not the float copy.
+		const mixed = await materialOf( colour( node( 'out', 'ND_mix_float', [ 'float inputs:fg = 0.9', 'float inputs:bg = 0.1', 'float inputs:mix.connect = </mat/img.outputs:out>' ] ) ), packedImage );
+		expect( mixed.material.map.colorSpace ).toBe( SRGBColorSpace );
+		expect( mixed.result.warnings.some( ( w ) => /mixes of a texture are read/.test( w ) ) ).toBe( false );
+		// Any other shape is the float's copy, linear, holding the gain: no tint on top.
+		const shaped = await materialOf( colour( `${node( 'half', 'ND_multiply_float', [ 'float inputs:in1.connect = </mat/img.outputs:out>', 'float inputs:in2 = 0.5' ] )}
+${node( 'out', 'ND_add_float', [ 'float inputs:in1.connect = </mat/half.outputs:out>', 'float inputs:in2 = 0.2' ] )}` ), packedImage );
+		expect( shaped.material.color.toArray() ).toEqual( [ 1, 1, 1 ] );
+		expect( [ shaped.material.map.colorSpace, channelOf( shaped.material.map, 0 ) ] ).toEqual( [ LinearSRGBColorSpace, [ 56, 61, 66, 71 ]] );
+
+	} );
+
+	it( 'copies one channel once a shape: two slots reading it shaped differently get their own', async () => {
+
+		const { material } = await materialOf( scene( `    token outputs:mtlx:surface.connect = </mat/pbr.outputs:surface>
+    def Shader "pbr"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        float inputs:specular_roughness.connect = </mat/plus.outputs:out>
+        float inputs:base_metalness.connect = </mat/r.outputs:out>
+    }
+    def Shader "img"
+    {
+        uniform token info:id = "ND_image_color4"
+        asset inputs:file = @rough.png@
+    }
+    def Shader "r"
+    {
+        uniform token info:id = "ND_extract_color4"
+        color4f inputs:in.connect = </mat/img.outputs:out>
+        int inputs:index = 0
+    }
+    def Shader "plus"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </mat/r.outputs:out>
+        float inputs:in2 = 0.2
+    }` ), packedImage );
+		expect( channelOf( material.roughnessMap, 1 ) ).toEqual( [ 61, 71, 81, 91 ] );
+		expect( channelOf( material.metalnessMap, 2 ) ).toEqual( [ 10, 20, 30, 40 ] );
+
+	} );
+
+	it( 'reads a float node of two textures as the one that decides it, the other at its mean', async () => {
+
+		// max: B (90…120) is brighter than R (mean 25), which then floors nothing.
+		expect( ( await roughnessBytes( node( 'out', 'ND_max_float', [ link( 'in1', 'r' ), link( 'in2', 'b' ) ] ) ) ).bytes ).toEqual( [ 90, 100, 110, 120 ] );
+		// Decided by the values as shaped: 10 R (mean 250) beats B (105), floored at B's mean.
+		expect( ( await roughnessBytes( `${node( 'x10', 'ND_multiply_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 10' ] )}
+${node( 'out', 'ND_max_float', [ link( 'in1', 'x10' ), link( 'in2', 'b' ) ] )}` ) ).bytes ).toEqual( [ 105, 200, 255, 255 ] );
+		// min: R is darker; B's mean (105) caps nothing.
+		expect( ( await roughnessBytes( node( 'out', 'ND_min_float', [ link( 'in1', 'b' ), link( 'in2', 'r' ) ] ) ) ).bytes ).toEqual( [ 10, 20, 30, 40 ] );
+		// A mix by a constant keeps the side weighed more: 0.75 · R + 0.25 · mean( G ) (65).
+		const mixed = await roughnessBytes( node( 'out', 'ND_mix_float', [ link( 'fg', 'r' ), link( 'bg', 'g' ), 'float inputs:mix = 0.75' ] ) );
+		expect( mixed.bytes ).toEqual( [ 24, 31, 39, 46 ] );
+		expect( mixed.result.warnings.some( ( w ) => /mixes of two textures/.test( w ) ) ).toBe( true );
+		// A mix by a texture keeps the mask between the sides' means: mean( B ) + ( 1 − mean( B ) ) · R, in bytes 105 + 150 R / 255.
+		const masked = await roughnessBytes( node( 'out', 'ND_mix_float', [ 'float inputs:fg = 1', link( 'bg', 'b' ), link( 'mix', 'r' ) ] ) );
+		expect( masked.bytes ).toEqual( [ 111, 117, 123, 129 ] );
+
+	} );
+
+	it( 'leaves a float graph of textures to the first texture where their pixels cannot be read', async () => {
+
+		const { material, result } = await materialOf( roughGraph( node( 'out', 'ND_max_float', [ link( 'in1', 'g' ), link( 'in2', 'b' ) ] ) ), images );
+		expect( material.roughnessMap.name ).toBe( 'rough.png' );
+		expect( result.warnings.some( ( w ) => /max of a texture is read as the texture alone/.test( w ) ) ).toBe( true );
+
+	} );
+
+	it( 'keeps the constant where the image cannot be decoded, not the stand-in a failed decode leaves', async () => {
+
+		const failing = { resolveImage: async ( path ) => {
+
+			const texture = new Texture( { width: 2, height: 2, data: null } );
+			texture.name = path;
+			setImageReader( texture, async () => {
+
+				throw new Error( 'corrupt' );
+
+			}, { resident: false } );
+			return texture;
+
+		} };
+		// Green is where the engine reads roughness: no copy needed, but the shape is; the decode fails.
+		const shaped = await roughnessBytes( node( 'out', 'ND_mix_float', [ link( 'fg', 'g' ), 'float inputs:bg = 0.4', 'float inputs:mix = 0.5' ] ), failing );
+		expect( shaped.bytes ).toBeNull();
+		expect( shaped.result.warnings.some( ( w ) => /could not be decoded/.test( w ) ) ).toBe( true );
+		const copied = await roughnessBytes( node( 'out', 'ND_dot_float', [ link( 'in', 'r' ) ] ), failing );
+		expect( copied.bytes ).toBeNull();
+
+	} );
+
+	it( 'does not read a colour output as one channel', async () => {
+
+		const { material, result } = await materialOf( scene( `    token outputs:surface.connect = </mat/preview.outputs:surface>
+    def Shader "preview"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        float inputs:roughness.connect = </mat/tex.outputs:rgb>
+    }
+    def Shader "tex"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @rough.png@
+    }` ), packedImage );
+		expect( material.roughnessMap ).toBeNull();
+		expect( result.warnings.some( ( w ) => /"rgb" channel could not be read here/.test( w ) ) ).toBe( true );
+
+	} );
+
+	it( 'keeps two materials apart that differ only in their metalness map', async () => {
+
+		const material = ( name, index ) => `def Material "${name}"
+{
+    token outputs:mtlx:surface.connect = </${name}/pbr.outputs:surface>
+    def Shader "pbr"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        float inputs:base_metalness.connect = </${name}/m.outputs:out>
+    }
+    def Shader "m"
+    {
+        uniform token info:id = "ND_extract_color4"
+        color4f inputs:in.connect = </${name}/img.outputs:out>
         int inputs:index = ${index}
     }
     def Shader "img"
     {
-        uniform token info:id = "ND_image_color3"
+        uniform token info:id = "ND_image_color4"
         asset inputs:file = @rough.png@
-    }` ), images );
+    }
+}`;
+		const mesh = ( name, bound, x ) => `def Mesh "${name}" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(${x}, 0, 0), (${x + 1}, 0, 0), (${x}, 1, 0)]
+    rel material:binding = </${bound}>
+}`;
+		const result = await load( { 'root.usda': usda( [ material( 'red', 0 ), material( 'alpha', 3 ), mesh( 'a', 'red', 0 ), mesh( 'b', 'alpha', 2 ) ].join( '\n' ) ), 'rough.png': '' }, 'root.usda', packedImage );
+		const [ a, b ] = meshes( result.group ).map( ( m ) => m.material );
+		expect( a ).not.toBe( b );
+		expect( [ channelOf( a.metalnessMap, 2 ), channelOf( b.metalnessMap, 2 ) ] ).toEqual( [[ 10, 20, 30, 40 ], [ 130, 140, 150, 160 ]] );
 
-		const green = await rough( 1 );
-		expect( green.material.roughnessMap?.name ).toBe( 'rough.png' );
-		const red = await rough( 0 );
-		expect( red.material.roughnessMap ).toBeNull();
-		expect( red.result.warnings.some( ( w ) => /"r" channel is not supported/.test( w ) ) ).toBe( true );
+	} );
+
+	it( 'refuses a half-float image\'s raw bits rather than read them as values', async () => {
+
+		const half = { resolveImage: async () => {
+
+			const texture = new DataTexture( new Uint16Array( 16 ).fill( 0x3800 ), 2, 2 );
+			texture.needsUpdate = true;
+			return texture;
+
+		} };
+		const { material, result } = await materialOf( packed( 0, 1 ), half );
+		expect( material.roughnessMap ).toBeNull();
+		expect( result.warnings.some( ( w ) => /"r" channel could not be read here/.test( w ) ) ).toBe( true );
+
+	} );
+
+	it( 'takes the scale of the channel it reads (UsdUVTexture\'s scale is per channel)', async () => {
+
+		const { material } = await materialOf( scene( `    token outputs:surface.connect = </mat/preview.outputs:surface>
+    def Shader "preview"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        float inputs:roughness.connect = </mat/tex.outputs:g>
+        float inputs:metallic.connect = </mat/tex.outputs:a>
+    }
+    def Shader "tex"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @rough.png@
+        float4 inputs:scale = (0.1, 0.5, 0.2, 0.25)
+    }` ), packedImage );
+		expect( [ material.roughness, material.metalness ] ).toEqual( [ 0.5, 0.25 ] );
+		expect( channelOf( material.metalnessMap, 2 ) ).toEqual( [ 130, 140, 150, 160 ] );
 
 	} );
 

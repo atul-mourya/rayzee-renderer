@@ -433,7 +433,15 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   whose heights are scene units);
   under a coat, its own normal map (`geometry_coat_normal`, `coat_normal`, `clearcoat_normal`; a coat height map is dropped).
   A `mix` a texture takes part in is baked into one colour map by the pbrt builder's baker (`bakeTextureMix`), elsewhere
-  read as its larger part. A `mix` of two surfaces is pbrt's mix material (`mixMaterials`): factors lerped, sheen,
+  read as its larger part. A float graph (`mix`, `max`, `min`, `add`, `subtract`, `multiply`, `divide`, `clamp`,
+  `invert` of one texture channel and constants) folds into that channel's shape, clamp( gain · v + offset, low, high ),
+  exactly; of two textures, the one deciding it (the brighter for `max`, the darker for `min`, the heavier side of a
+  mix, a mask between its sides) is kept and the other read as its mean (`mtlxScalarArithmetic`, `mtlxScalarMix`). A
+  roughness or metalness from another channel than the engine reads (green, blue) — an `extract` of a packed map, a
+  UsdUVTexture's `outputs:r` — or with a shape is that channel copied into all three, shaped, texel for texel
+  (`bakeChannel`); kept as a constant only where the pixels cannot be read. Against each AMD library material's graph
+  evaluated texel by texel, roughness and metalness are off by 0.001 on average (were 0.15): 4 of 908 by more than
+  0.05, two textures at different tilings or a file missing from the package. A `mix` of two surfaces is pbrt's mix material (`mixMaterials`): factors lerped, sheen,
   iridescence, anisotropy and subsurface from the side bringing more; driven by a texture, the colours and finish are
   baked by it (`bakeMaterialMix`) and the rest weighed by its mean. Blender (5.1) writes its Mix Shader as a `mix_bsdf`
   under a `surface`: a constant one weighs the lobes; one a texture drives at the top makes each side a material and

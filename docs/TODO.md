@@ -52,8 +52,6 @@
 ### MaterialX documents (`.mtlx`)
 - [ ] App: dropping a `.mtlx` with several materials on an object takes the first; a way to choose
 - [ ] Looks (`materialassign` by geometry path)
-- [ ] A roughness or metalness texture packed in another channel than glTF's (roughness G, metalness B) is dropped to a
-  constant: 19 of AMD's 454 library materials (`USDScene`, "channel is not supported")
 
 ### pbrt: read but not used (audit of the 26 catalog scenes, 2026-11-01)
 - [ ] PixelFilter: box, triangle and Gaussian are drawn (`pixelFilter`, 2026-11-10; a file naming none gets pbrt's
@@ -98,6 +96,10 @@
   `~/RayzeeScratch/night/2026-11-04/rough-glass-furnace/`.
 - [ ] Extension maps (transmission, clearcoat, sheen, …) are read on the base-colour map's UV transform (the coat's normal map on the base normal map's, or its own when there is none) and the first UV set; glTF gives each its own `texCoord` and `KHR_texture_transform`.
 - [ ] Fluted glass (24233846.glb): firefly threshold, bounce counts and LED brightness change nothing — don't retry. The leftover noise is the LED-lit cabinet seen through the glass; it needs ReSTIR DI or a radiance cache (neither built).
+- [ ] Material maps are read through a 2D canvas in the browser, which premultiplies alpha: a data map whose alpha
+  carries data (a packed mask) loses its colour channels where alpha is low, and they read 0 where it is 0. AMD's
+  Brass Brushed roughness PNG (alpha mean 0.22): green mean 65.6 of 255 against 71.8 decoded exactly (sharp), red 1.1
+  against 2.0. Every packing path (`TextureCreator`, `TexturesWorker`) and `texturePixels` share it.
 - [ ] Same glass at `normalScale` 100 loses half its light: steep normals send samples under the surface and the leak guard kills them. Cycles' fix (`ensure_valid_specular_reflection`) on the shared normal brightened diffuse +17.6 % (2026-09), so it needs a separate normal for the glossy lobe.
 
 

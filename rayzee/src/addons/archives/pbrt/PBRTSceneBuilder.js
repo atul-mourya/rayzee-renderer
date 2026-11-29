@@ -19,7 +19,7 @@ import {
 	Group, Mesh, InstancedMesh, PerspectiveCamera, OrthographicCamera, Matrix4, Vector3, Quaternion,
 	BufferGeometry, BufferAttribute, Float32BufferAttribute, Uint32BufferAttribute,
 	DataTexture, FloatType, RGBAFormat, LinearFilter, EquirectangularReflectionMapping,
-	SRGBColorSpace, NoColorSpace, AnimationClip, VectorKeyframeTrack, QuaternionKeyframeTrack,
+	SRGBColorSpace, NoColorSpace, LinearSRGBColorSpace, AnimationClip, VectorKeyframeTrack, QuaternionKeyframeTrack,
 	NumberKeyframeTrack, BooleanKeyframeTrack, DirectionalLight, PointLight, SpotLight, FrontSide, DoubleSide,
 	RepeatWrapping, UnsignedByteType, DataUtils, Color
 } from 'three';
@@ -184,7 +184,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 51;
+export const PBRT_BUILD_REVISION = 52;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -605,6 +605,15 @@ function eightBit( texture, { srgb } ) {
 	// No archive path: a stored scene keeps these bytes rather than decoding the float file again.
 	out.needsUpdate = true;
 	return out;
+
+}
+
+// Values a texel in pixels a channel copy reads: 8-bit or 32-bit float only (half floats are raw bits); else 0.
+function channelStride( pixels ) {
+
+	if ( ! pixels || pixels.data instanceof Uint16Array ) return 0;
+	const stride = pixels.data.length / ( pixels.width * pixels.height );
+	return Number.isInteger( stride ) ? stride : 0;
 
 }
 
@@ -1099,10 +1108,12 @@ export class PBRTSceneBuilder {
 		this._plyCache = new Map(); // filename -> Promise<BufferGeometry|null>
 		this._imageCache = new Map(); // filename -> Promise<Texture|null>, decoded once for every named texture
 		this._heldImages = new Map(); // source -> its hold: images a bake read, held until the build ends
+		this._failedImages = new WeakSet(); // sources whose image could not be decoded for a bake
 		this._termCache = new Map(); // texture name + channels -> Promise<{rgb}|{layer, tint?}|null>
 		this._layers = new Map(); // an image map's file, encoding, scale, invert and mapping -> its layer
 		this._layerIds = new Map(); // layer -> its number in the keys below
 		this._floatMaps = new Map(); // what a float map computes from which layers and values -> Promise<DataTexture|null>
+		this._channelCopies = new WeakMap(); // texture -> Map(channel and shape -> Promise<DataTexture|null>, or its mean)
 		this._emissionMeans = new WeakMap(); // an area light's image map -> its mean linear value, for `power`
 		this._mediumMaterials = new Map(); // material -> Map(medium name -> material with its attenuation)
 		this._mediumWarnings = new Set();
@@ -3724,6 +3735,7 @@ export class PBRTSceneBuilder {
 		const c = material.color, e = material.emissive;
 		const key = `${c.r},${c.g},${c.b}|${e.r},${e.g},${e.b}|${material.emissiveIntensity}|${material.emissiveMap?.uuid ?? '-'}|` +
 			`${material.map ? material.map.uuid : '-'}|${material.roughness}|${material.roughnessMap?.uuid ?? '-'}|${material.metalness}|` +
+			`${material.metalnessMap?.uuid ?? '-'}|` +
 			`${material.transmission}|${material.ior}|${material.thickness}|` +
 			`${material.clearcoat}|${material.clearcoatRoughness}|${material.clearcoatRoughnessMap?.uuid ?? '-'}|${material.opacity}|${material.side}|${material.emissiveSide ?? '-'}|` +
 			`${material.normalMap ? material.normalMap.uuid : '-'}|${material.bumpMap?.uuid ?? '-'}|${material.attenuationDistance}|${material.attenuationColor.toArray()}|` +
@@ -4314,13 +4326,20 @@ export class PBRTSceneBuilder {
 
 	}
 
-	/** texturePixels, the image held (decoded once) until the build ends. @private */
+	/** texturePixels, the image held (decoded once) until the build ends; null where it could not be decoded. @private */
 	async _readPixels( texture ) {
 
 		if ( ! texture ) return null;
-		if ( ! this._heldImages.has( texture.source ) ) this._heldImages.set( texture.source, holdImages( [ texture ] ) );
+		if ( ! this._heldImages.has( texture.source ) ) this._heldImages.set( texture.source, holdImages( [ texture ], () => this._failedImages.add( texture.source ) ) );
 		await this._heldImages.get( texture.source );
-		return texturePixels( texture );
+		return this._failedImages.has( texture.source ) ? null : texturePixels( texture );
+
+	}
+
+	/** Whether a bake found `texture`'s image undecodable: its source then holds a 1 × 1 white stand-in. */
+	imageFailed( texture ) {
+
+		return this._failedImages.has( texture?.source );
 
 	}
 
@@ -4367,6 +4386,96 @@ export class PBRTSceneBuilder {
 		if ( terms.some( ( t ) => ! t ) || ! terms.some( ( t ) => t.layer ) ) return null;
 		const baked = await this._bake( label, [ { ...terms[ 0 ], clamp: true }, { ...terms[ 1 ], clamp: true }, terms[ 2 ] ], { op: 'mix' }, { perChannel: ! terms[ 2 ].layer } );
 		return baked && bakedTexture( baked );
+
+	}
+
+	/**
+	 * One channel of a data map ('r', 'g', 'b' or 'a') copied into R, G and B, texel for texel, at the map's size, rows,
+	 * wrap and placement: a roughness or metalness packed where the engine does not read it. `shape` maps each value v
+	 * (0–1) to clamp( gain · v + offset, low, high ) first. Null where it cannot be read here.
+	 * @param {{gain: number, offset: number, low: number, high: number}} [shape]
+	 */
+	bakeChannel( texture, channel, shape = null ) {
+
+		const key = shape ? `${channel} ${shape.gain} ${shape.offset} ${shape.low} ${shape.high}` : channel;
+		const copies = this._channelWork( texture );
+		if ( ! copies.has( key ) ) copies.set( key, this._copyChannel( texture, 'rgba'.indexOf( channel ), shape ) );
+		return copies.get( key );
+
+	}
+
+	/** A data map's mean in one channel, 0–1, each value shaped first (bakeChannel); null where it cannot be read here. */
+	channelMean( texture, channel, shape = null ) {
+
+		const work = this._channelWork( texture );
+		const key = shape ? `mean ${channel} ${shape.gain} ${shape.offset} ${shape.low} ${shape.high}` : `mean ${channel}`;
+		if ( ! work.has( key ) ) work.set( key, this._readPixels( texture ).then( ( pixels ) => {
+
+			const c = 'rgba'.indexOf( channel );
+			const stride = channelStride( pixels );
+			if ( ! stride || c < 0 || c >= stride ) return null;
+			const { data, width, height, float } = pixels;
+			const unit = float ? 1 : 1 / 255;
+			let sum = 0;
+			for ( let i = c; i < data.length; i += stride ) sum += shape ? Math.min( shape.high, Math.max( shape.low, shape.gain * data[ i ] * unit + shape.offset ) ) : data[ i ] * unit;
+			return sum / ( width * height );
+
+		} ) );
+		return work.get( key );
+
+	}
+
+	/** @private */
+	_channelWork( texture ) {
+
+		let work = this._channelCopies.get( texture );
+		if ( ! work ) this._channelCopies.set( texture, work = new Map() );
+		return work;
+
+	}
+
+	/** @private */
+	async _copyChannel( texture, c, shape ) {
+
+		const pixels = c < 0 ? null : await this._readPixels( texture );
+		const stride = channelStride( pixels );
+		if ( ! stride || c >= stride ) return null;
+		const { data, width, height, float } = pixels;
+		const unit = float ? 1 : 1 / 255;
+		const out = new Uint8Array( width * height * 4 );
+		for ( let i = 0, from = c, to = 0; i < width * height; i ++, from += stride, to += 4 ) {
+
+			let v = data[ from ];
+			if ( shape || float ) {
+
+				v *= unit;
+				if ( shape ) v = Math.min( shape.high, Math.max( shape.low, shape.gain * v + shape.offset ) );
+				v = Math.round( 255 * Math.min( 1, Math.max( 0, v ) ) );
+
+			}
+
+			out[ to ] = out[ to + 1 ] = out[ to + 2 ] = v;
+			out[ to + 3 ] = 255;
+
+		}
+
+		// Rows in the order read, so the source's flip reads them alike; no archive path: the bytes are the image.
+		const copy = new DataTexture( out, width, height, RGBAFormat );
+		copy.name = texture.name;
+		// Linear said outright: a colour map's pool is sRGB, and an untagged map would be decoded as if it were.
+		copy.colorSpace = LinearSRGBColorSpace;
+		copy.flipY = texture.flipY;
+		copy.wrapS = texture.wrapS;
+		copy.wrapT = texture.wrapT;
+		copy.repeat.copy( texture.repeat );
+		copy.offset.copy( texture.offset );
+		copy.center.copy( texture.center );
+		copy.rotation = texture.rotation;
+		copy.matrixAutoUpdate = texture.matrixAutoUpdate;
+		copy.matrix.copy( texture.matrix );
+		copy.channel = texture.channel;
+		copy.needsUpdate = true;
+		return copy;
 
 	}
 
