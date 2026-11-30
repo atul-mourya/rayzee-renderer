@@ -15,7 +15,7 @@ const log = createLogger( 'gltf' );
 
 const LIGHT_POINTER = /^\/extensions\/KHR_lights_punctual\/lights\/(\d+)\/(intensity|color|range|spot\/innerConeAngle|spot\/outerConeAngle)$/;
 const VISIBILITY_POINTER = /^\/nodes\/(\d+)\/extensions\/KHR_node_visibility\/visible$/;
-const CAMERA_POINTER = /^\/cameras\/(\d+)\/(perspective\/yfov|perspective\/znear|orthographic\/znear)$/;
+const CAMERA_POINTER = /^\/cameras\/(\d+)\/(perspective\/yfov|perspective\/znear|orthographic\/znear|orthographic\/ymag)$/;
 // glTF's material property → three's, and its components a key (a base colour's alpha its opacity, where the material
 // is not opaque; a normal map's scale three's two-axis normalScale).
 const KHR = ( extension, factors ) => Object.fromEntries( Object.entries( factors ).map( ( [ name, to ] ) => [ `extensions/KHR_materials_${extension}/${name}`, to ] ) );
@@ -173,7 +173,7 @@ export function animationPointerPlugin( parser ) {
 
 			}
 
-			if ( skipped.size ) log.warn( `KHR_animation_pointer: only lights, node visibility, a camera's field of view and near plane, a material's factors and its maps' transforms are animated; left out ${[ ...skipped ].join( ', ' )}` );
+			if ( skipped.size ) log.warn( `KHR_animation_pointer: only lights, node visibility, a camera's field of view, near plane and orthographic height, a material's factors and its maps' transforms are animated; left out ${[ ...skipped ].join( ', ' )}` );
 
 		},
 	};
@@ -445,8 +445,9 @@ function ownTexture( materials, material, slot ) {
 
 }
 
-// A camera's vertical field of view (radians in glTF, degrees on three's camera) or near plane (the engine's clip start,
-// as at load): on each node that shows the camera.
+// A camera's vertical field of view (radians in glTF, degrees on three's camera), near plane (the engine's clip start,
+// as at load) or orthographic half height (three's top, and bottom below it): on each node that shows the camera.
+// The view's width follows the canvas, as at load, so xmag is left out.
 function cameraTracks( parser, scenes, { camera, property, keys } ) {
 
 	const { times, values, interpolation, cubic } = keys;
@@ -457,8 +458,15 @@ function cameraTracks( parser, scenes, { camera, property, keys } ) {
 
 			const target = object.isCamera ? object : object.children.find( ( c ) => c.isCamera );
 			if ( ! target || ( perspective ? ! target.isPerspectiveCamera : ! target.isOrthographicCamera ) ) return [];
-			const track = new NumberKeyframeTrack( `${target.name || target.uuid}.${fov ? 'fov' : 'near'}`, times, fov ? values.map( ( v ) => v * 180 / Math.PI ) : values, interpolation );
-			return [ cubic ? cubicSpline( track ) : track ];
+			const make = ( name, v ) => {
+
+				const track = new NumberKeyframeTrack( `${target.name || target.uuid}.${name}`, times, v, interpolation );
+				return cubic ? cubicSpline( track ) : track;
+
+			};
+
+			if ( property === 'orthographic/ymag' ) return [ make( 'top', values ), make( 'bottom', values.map( ( v ) => - v ) ) ];
+			return [ make( fov ? 'fov' : 'near', fov ? values.map( ( v ) => v * 180 / Math.PI ) : values ) ];
 
 		} );
 

@@ -274,15 +274,15 @@ until the clip next changes that one (stopping puts back the light's loaded valu
 clip, whose pose stays until its next play; a session saved mid-clip keeps the values it showed). A glTF's light tracks
 are read from KHR_animation_pointer, as Blender's exporter writes them (intensity, colour, range and the spot cones,
 linear, stepped or cubic), and so are a node's visibility (KHR_node_visibility; a node marked not visible loads hidden,
-what it holds with it), a camera's field of view and near plane (followed by the view while that camera is chosen, the
-near plane as its clip start) and every factor of a material and its extensions: base colour and alpha, metalness,
-roughness, emission, alpha cutoff, normal-map strength, transmission, IOR, volume, clear coat, sheen, specular,
-iridescence, anisotropy, dispersion and diffuse transmission (each change an edit of the material, the emitters' light
-included, restored on stop), and the KHR_texture_transform (offset, rotation, scale) of the base colour,
-metallic-roughness, normal and emission maps — the maps whose transform the engine keeps (it reads the extensions' maps
-on the base colour's, the coat's normal map on the normal map's). Pointers to anything else — another map's transform, occlusion strength, a camera's far plane,
-aspect or orthographic size — are left out, with a warning. Intensity keys are read
-in three.js units (candela, lux, and nits at the light's loaded size), as the light was. A light whose parent is hidden
+what it holds with it), a camera's field of view, near plane and orthographic height (followed by the view while that
+camera is chosen, the near plane as its clip start) and every factor of a material and its extensions: base colour and
+alpha, metalness, roughness, emission, alpha cutoff, normal-map strength, transmission, IOR, volume, clear coat, sheen,
+specular, iridescence, anisotropy, dispersion and diffuse transmission (each change an edit of the material, the
+emitters' light included, restored on stop), and the KHR_texture_transform (offset, rotation, scale) of the base
+colour, metallic-roughness, normal and emission maps — the maps whose transform the engine keeps (it reads the
+extensions' maps on the base colour's, the coat's normal map on the normal map's). Pointers to anything else — another
+map's transform, occlusion strength, a camera's far plane or aspect (an orthographic view's width follows the canvas) —
+are left out, with a warning. Intensity keys are read in three.js units (candela, lux, and nits at the light's loaded size), as the light was. A light whose parent is hidden
 gives no light, as three.js draws it: at load, while a clip hides the parent, and after `updateAllMeshVisibility()`.
 
 Light `intensity` follows Blender: radiant power in watts for point, spot and area lights, irradiance in W/m² for directional. Dividing power by area only means something in metres, so the engine assumes **one world unit is one metre**; scenes authored in cm or mm must carry that scale in their node transforms, as glTF exporters do. glTF `RectAreaLightPlaceholder` nodes author `intensity` as three.js radiance (their `power` field is `intensity · width · height · π`); the importer converts it to power through the light's world area so the authored radiance is reproduced exactly, then applies the profile's `areaLightIntensityScale`.

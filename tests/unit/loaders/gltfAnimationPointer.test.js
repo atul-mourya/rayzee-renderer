@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { AnimationClip, AnimationMixer, InterpolateDiscrete, MeshBasicMaterial, MeshPhysicalMaterial, PerspectiveCamera, Scene, Texture, Vector3, VectorKeyframeTrack } from 'three';
+import { AnimationClip, AnimationMixer, InterpolateDiscrete, MeshBasicMaterial, MeshPhysicalMaterial, OrthographicCamera, PerspectiveCamera, Scene, Texture, Vector3, VectorKeyframeTrack } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from '@/core/loaders/GLTFAnimationPointer.js';
 import { AssetLoader } from '@/core/loaders/AssetLoader.js';
@@ -472,6 +472,40 @@ describe( 'glTF camera field of view through KHR_animation_pointer', () => {
 		mixer.setTime( 2 );
 		PathTracerApp.prototype._followAnimatedCamera.call( app, [ source ] );
 		expect( live.userData.clipStart ).toBeCloseTo( 0.8, 6 );
+
+	} );
+
+	it( 'keys an orthographic camera\'s height on three\'s top and bottom, which the view follows only when the clip moves it', async () => {
+
+		const result = await load( cameraGLTF( 'LINEAR', [ '/cameras/1/orthographic/ymag' ] ) );
+		const [ clip ] = result.animations;
+		expect( clip.tracks.map( ( t ) => t.name ) ).toEqual( [ 'Ortho.top', 'Ortho.bottom' ] );
+		const source = result.scene.getObjectByName( 'Ortho' );
+		const mixer = new AnimationMixer( result.scene );
+		mixer.clipAction( clip ).play();
+		mixer.setTime( 1 );
+		expect( [ source.top, source.bottom ].map( ( v ) => Number( v.toFixed( 6 ) ) ) ).toEqual( [ 0.8, - 0.8 ] );
+
+		const selected = new OrthographicCamera( - 1, 1, 1, - 1 );
+		selected.userData = { __rayzeeSourceUuid: source.uuid };
+		const live = new PerspectiveCamera();
+		live.orthographic = true;
+		const heights = [];
+		const app = { cameraManager: { currentCameraIndex: 1, cameras: [ null, selected ], camera: live, controls: null, setOrthoHeight: ( h ) => heights.push( Number( h.toFixed( 6 ) ) ) } };
+		PathTracerApp.prototype._followAnimatedCamera.call( app, [ source ] );
+		expect( heights ).toEqual( [ 1.6 ] );
+		expect( selected.top ).toBe( source.top );
+		// A pose that leaves the height (the camera only moving) leaves the view's zoom alone.
+		PathTracerApp.prototype._followAnimatedCamera.call( app, [ source ] );
+		expect( heights ).toEqual( [ 1.6 ] );
+		mixer.setTime( 1.5 );
+		PathTracerApp.prototype._followAnimatedCamera.call( app, [ source ] );
+		expect( heights ).toEqual( [ 1.6, 2 ] );
+		// A perspective view showing it is not given a height.
+		live.orthographic = false;
+		mixer.setTime( 0.5 );
+		PathTracerApp.prototype._followAnimatedCamera.call( app, [ source ] );
+		expect( heights ).toEqual( [ 1.6, 2 ] );
 
 	} );
 

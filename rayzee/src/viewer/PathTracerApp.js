@@ -893,6 +893,10 @@ export class PathTracerApp extends RayzeeRenderer {
 		// Only the mirror survives.
 		selected.scale.set( Math.sign( worldScale.x ) || 1, Math.sign( worldScale.y ) || 1, Math.sign( worldScale.z ) || 1 );
 		if ( source.isPerspectiveCamera ) selected.fov = source.fov;
+		// An orthographic height the clip changed (glTF's ymag) becomes the view's; otherwise the wheel's zoom stays.
+		const heightOf = ( c ) => c.top - c.bottom;
+		const height = source.isOrthographicCamera && selected.isOrthographicCamera && heightOf( source ) !== heightOf( selected ) ? heightOf( source ) : 0;
+		if ( height ) Object.assign( selected, { top: source.top, bottom: source.bottom } );
 
 		const camera = cm.camera;
 		const controls = cm.controls;
@@ -908,6 +912,7 @@ export class PathTracerApp extends RayzeeRenderer {
 		camera.userData.clipStart = selected.userData.clipStart ?? 0;
 		camera.updateProjectionMatrix();
 		camera.updateMatrixWorld( true );
+		if ( height && camera.orthographic ) cm.setOrthoHeight( height );
 
 		// Pivot ahead at the same distance, so controls.update() keeps the pose.
 		if ( controls ) {

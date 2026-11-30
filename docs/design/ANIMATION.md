@@ -22,9 +22,10 @@ model replaced Zero-Day's 6,177 animated meshes. ⚠️ Never refit a mesh that 
 outer over both cones' keys, sampled 8 times between them as it is not linear in the cones, stepped where both step);
 a node's visibility (`/nodes/n/extensions/KHR_node_visibility/visible`) becomes three's `visible` track, which the rigid
 path already follows, and `nodeVisibilityPlugin` hides a node the file marks not visible (three.js reads neither); a
-perspective camera's `yfov` becomes three's `fov` (degrees) and a camera's `znear` its `near`, which
-`_followAnimatedCamera` hands the view (the near plane as the clip start, where the clip start was the near plane at
-load); every factor of a material and its extensions (`MATERIAL_PROPERTIES`: base colour, its alpha as `opacity` unless
+perspective camera's `yfov` becomes three's `fov` (degrees), a camera's `znear` its `near` and an orthographic one's
+`ymag` its `top` and `bottom`, which `_followAnimatedCamera` hands the view (the near plane as the clip start, where the
+clip start was the near plane at load; a height the clip changed through `setOrthoHeight`, so the wheel's zoom stays
+otherwise); every factor of a material and its extensions (`MATERIAL_PROPERTIES`: base colour, its alpha as `opacity` unless
 opaque, metallic, roughness, emission and its strength, `alphaCutoff` on a masked material, normal and clear-coat normal
 scale as three's two-axis scale with the green turn three gave the mesh, transmission, IOR, volume, clear coat, sheen,
 specular, iridescence, anisotropy, dispersion, diffuse transmission) become `mesh.material.x` tracks on every mesh drawn
