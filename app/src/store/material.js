@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import * as THREE from 'three';
 import { translucencyToScale, SSS_PRESETS, presetRadius } from '@/Constants';
-import { deriveAlphaMode } from 'rayzee';
+import { deriveAlphaMode, textureTransformSlots } from 'rayzee';
 import { getApp } from '@/lib/appProxy';
 import { MaterialService } from '@/services/MaterialService';
 import { useStore } from './ui.js';
@@ -142,35 +142,21 @@ export const useMaterialStore = create( ( set, get ) => ( {
 
 		}
 
-		// Create transform matrix from texture properties
-		const transform = new Float32Array( 9 ); // 3x3 matrix
-		const sx = texture.repeat.x;
-		const sy = texture.repeat.y;
-		const ox = texture.offset.x;
-		const oy = texture.offset.y;
-		const rotation = texture.rotation ?? 0; // rotation in radians
+		// The engine reads three's matrix (column-major: the offset is elements 6 and 7). A map glTF rotated keeps glTF's
+		// order, T·R·S, which GLTFLoader writes with three's updates off.
+		if ( texture.matrixAutoUpdate ) {
 
-		// Calculate rotation matrix components
-		const cos = Math.cos( rotation );
-		const sin = Math.sin( rotation );
+			texture.updateMatrix();
 
-		// Combined transform matrix with rotation, scale, and offset
-		// T * R * S where T = translation, R = rotation, S = scale
-		// [sx*cos  -sx*sin  ox]
-		// [sy*sin   sy*cos  oy]
-		// [0        0       1 ]
-		transform[ 0 ] = sx * cos; // m00
-		transform[ 1 ] = - sx * sin; // m01
-		transform[ 2 ] = ox; // m02
-		transform[ 3 ] = sy * sin; // m10
-		transform[ 4 ] = sy * cos; // m11
-		transform[ 5 ] = oy; // m12
-		transform[ 6 ] = 0; // m20
-		transform[ 7 ] = 0; // m21
-		transform[ 8 ] = 1; // m22
+		} else {
 
-		// Update the appropriate transform in material data texture
-		app.setTextureTransform( materialIndex, textureName, transform );
+			const c = Math.cos( texture.rotation ), s = Math.sin( texture.rotation );
+			texture.matrix.set( texture.repeat.x * c, texture.repeat.y * s, texture.offset.x, - texture.repeat.x * s, texture.repeat.y * c, texture.offset.y, 0, 0, 1 );
+
+		}
+
+		// Every slot reading it: glTF's metallic-roughness texture is both maps, an unlit map its emission too.
+		for ( const slot of textureTransformSlots( obj.material, texture ) ) app.setTextureTransform( materialIndex, slot, texture.matrix.elements );
 
 	},
 

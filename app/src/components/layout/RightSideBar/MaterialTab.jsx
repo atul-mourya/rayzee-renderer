@@ -370,7 +370,8 @@ const MaterialTab = () => {
 				newTextureStates[ textureName ] = {
 					offset: { x: texture.offset?.x ?? 0, y: texture.offset?.y ?? 0 },
 					repeat: { x: texture.repeat?.x ?? 1, y: texture.repeat?.y ?? 1 },
-					rotation: texture.rotation ?? 0,
+					// The slider is in degrees, three's rotation in radians.
+					rotation: ( ( ( texture.rotation ?? 0 ) * 180 / Math.PI ) % 360 + 360 ) % 360,
 					normalScale: textureName === 'normalMap' ? (
 						typeof material.normalScale === 'number' ? material.normalScale :
 							material.normalScale?.x ?? 1
