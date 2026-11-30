@@ -25,6 +25,33 @@ const convertedBuffers = new WeakSet();
 
 const log = createLogger( 'material' );
 
+// Each map's transform in the material block, by three's slot.
+const TRANSFORM_OFFSETS = {
+	map: M.ALBEDO_TRANSFORM,
+	normalMap: M.NORMAL_TRANSFORM,
+	roughnessMap: M.ROUGHNESS_TRANSFORM,
+	metalnessMap: M.METALNESS_TRANSFORM,
+	emissiveMap: M.EMISSIVE_TRANSFORM,
+	bumpMap: M.BUMP_TRANSFORM,
+	displacementMap: M.DISPLACEMENT_TRANSFORM,
+};
+/** The slots whose transform the engine keeps (`updateTextureTransform`'s names). */
+const TEXTURE_TRANSFORM_SLOTS = Object.keys( TRANSFORM_OFFSETS );
+
+/**
+ * The transform slots that read `texture` on `material`, as a load fills them: an unlit material's map is its emission
+ * too, and the coat's normal map takes the normal slot where there is no base one.
+ * @param {import('three').Material} material
+ * @param {import('three').Texture} texture
+ * @returns {string[]} `updateTextureTransform` / `setTextureTransform` names
+ */
+export function textureTransformSlots( material, texture ) {
+
+	const t = resolveMaterialTextures( material );
+	return TEXTURE_TRANSFORM_SLOTS.filter( ( slot ) => ( slot === 'normalMap' ? t.normalMap ?? t.clearcoatNormalMap : t[ slot ] ) === texture );
+
+}
+
 const PIXELS_PER_MATERIAL = M.SLOTS_PER_MATERIAL;
 
 // A new normal scale keeps the packed one's sign, which says which way the map's green runs (-0 included).
@@ -776,17 +803,7 @@ export class MaterialDataManager {
 		const data = this.materialStorageAttr.array;
 		const stride = materialIndex * M.FLOATS_PER_MATERIAL;
 
-		const transformOffsets = {
-			'map': M.ALBEDO_TRANSFORM,
-			'normalMap': M.NORMAL_TRANSFORM,
-			'roughnessMap': M.ROUGHNESS_TRANSFORM,
-			'metalnessMap': M.METALNESS_TRANSFORM,
-			'emissiveMap': M.EMISSIVE_TRANSFORM,
-			'bumpMap': M.BUMP_TRANSFORM,
-			'displacementMap': M.DISPLACEMENT_TRANSFORM
-		};
-
-		const offset = transformOffsets[ textureName ];
+		const offset = TRANSFORM_OFFSETS[ textureName ];
 		if ( offset === undefined ) {
 
 			log.warn( `unknown texture name for transform update: ${textureName}` );

@@ -34,7 +34,7 @@ import {
 import { packMaterial } from '@/core/materials/MaterialPacking.js';
 import { GeometryExtractor, MATERIAL_VALUE_SOURCE } from '@/core/scene/GeometryExtractor.js';
 import { TextureCreator } from '@/core/materials/TextureCreator.js';
-import { MaterialDataManager } from '@/core/materials/MaterialDataManager.js';
+import { MaterialDataManager, textureTransformSlots } from '@/core/materials/MaterialDataManager.js';
 import { ChunkedRecords } from '@/core/memory/ChunkedRecords.js';
 import { SceneProcessor } from '@/core/scene/SceneProcessor.js';
 import { setWorkingMatrix } from '@/core/color/WorkingMatrix.js';
@@ -828,6 +828,22 @@ describe( 'SceneProcessor.rebuildMaterials', () => {
 			expect( data[ slot ] ).toBeGreaterThanOrEqual( 0 );
 
 		}
+
+	} );
+
+} );
+
+describe( 'textureTransformSlots', () => {
+
+	it( 'names every slot a load fills from the texture: shared maps, an unlit map\'s emission, the coat\'s normal map', () => {
+
+		const t = new Texture(), other = new Texture();
+		expect( textureTransformSlots( new MeshStandardMaterial( { map: t, emissiveMap: t, roughnessMap: other } ), t ) ).toEqual( [ 'map', 'emissiveMap' ] );
+		expect( textureTransformSlots( new MeshStandardMaterial( { roughnessMap: t, metalnessMap: t } ), t ) ).toEqual( [ 'roughnessMap', 'metalnessMap' ] );
+		expect( textureTransformSlots( new MeshBasicMaterial( { map: t } ), t ) ).toEqual( [ 'map', 'emissiveMap' ] );
+		expect( textureTransformSlots( new MeshPhysicalMaterial( { clearcoatNormalMap: t } ), t ) ).toEqual( [ 'normalMap' ] );
+		expect( textureTransformSlots( new MeshPhysicalMaterial( { normalMap: other, clearcoatNormalMap: t } ), t ) ).toEqual( [] );
+		expect( textureTransformSlots( new MeshStandardMaterial( { aoMap: t } ), t ) ).toEqual( [] );
 
 	} );
 

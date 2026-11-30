@@ -36,8 +36,12 @@ makes them one batch of edits (`setMaterialProperties`: one rebuild of the emitt
 measured into at its placement; `host: false`, so they are not saved as the host's edits). Every clip's materials are
 compared, not the active one's: stop (deforming clips too) and a switch to another clip send the restored values. The
 first pose of a clip hands over every clip's lights for the same reason (`_lightsFor`), then only its own. A
-screen's strength keyed 1 → 9 lit its floor 5.000× at mid-clip in a Node render. A pointer to
-anything else is warned and left out, and so is a cubic spline whose values are not three a key (its interpolant's loops
+screen's strength keyed 1 → 9 lit its floor 5.000× at mid-clip in a Node render. A map's KHR_texture_transform
+(base colour, metallic-roughness, normal, emission: `TEXTURE_SLOTS`) is keyed on `mesh.material.<slot>_<component>`, a
+non-enumerable channel the loader puts on the material: three writes it as a vector (`fromArray`), and it sets the
+texture's matrix in glTF's order (T·R·S); the pose step writes that matrix into each slot the texture fills
+(`updateTextureTransform`). The map is made that material's own first, as three shares an untransformed texture between
+materials. A pointer to anything else is warned and left out, and so is a cubic spline whose values are not three a key (its interpolant's loops
 would never end). A cubic spline plays as glTF defines it (the Hermite interpolant three's
 GLTFLoader keeps to itself, rewritten there; the spot's penumbra samples the curve), held to the spec's formula in the
 tests. A clip-dimmed lamp renders byte for

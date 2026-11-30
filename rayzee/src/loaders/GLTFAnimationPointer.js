@@ -1,7 +1,8 @@
 /**
  * KHR_animation_pointer for a glTF's lights (KHR_lights_punctual: intensity, colour, range and the spot cones, as
  * Blender's exporter writes an animated light), nodes' visibility (KHR_node_visibility), a perspective camera's field
- * of view and a material's factors (MATERIAL_PROPERTIES: the core's and its extensions'). three.js skips every channel that names no
+ * of view, a material's factors (MATERIAL_PROPERTIES: the core's and its extensions') and its maps' KHR_texture_transform
+ * (TEXTURE_SLOTS). three.js skips every channel that names no
  * node, so these tracks are added to their animation's clip here, keyed as three.js keys its own: the object's name,
  * three's property (`mesh.material.x` for a material's). A pointer to anything else is reported and left out. Also
  * KHR_node_visibility itself, which three.js does not read: a node marked not visible is hidden, its descendants with it.
@@ -16,7 +17,7 @@ const LIGHT_POINTER = /^\/extensions\/KHR_lights_punctual\/lights\/(\d+)\/(inten
 const VISIBILITY_POINTER = /^\/nodes\/(\d+)\/extensions\/KHR_node_visibility\/visible$/;
 const CAMERA_POINTER = /^\/cameras\/(\d+)\/(perspective\/yfov|perspective\/znear|orthographic\/znear)$/;
 // glTF's material property → three's, and its components a key (a base colour's alpha its opacity, where the material
-// is not opaque; a normal map's scale three's two-axis normalScale). A texture's KHR_texture_transform is left out.
+// is not opaque; a normal map's scale three's two-axis normalScale).
 const KHR = ( extension, factors ) => Object.fromEntries( Object.entries( factors ).map( ( [ name, to ] ) => [ `extensions/KHR_materials_${extension}/${name}`, to ] ) );
 const one = ( property ) => ( { property, size: 1 } );
 const rgb = ( property ) => ( { property, size: 3 } );
@@ -40,6 +41,10 @@ const MATERIAL_PROPERTIES = {
 	...KHR( 'diffuse_transmission', { diffuseTransmissionFactor: one( 'diffuseTransmission' ), diffuseTransmissionColorFactor: rgb( 'diffuseTransmissionColor' ) } ),
 };
 const ALPHA_TEST_FLOOR = 1e-4;
+// A map's KHR_texture_transform, on the maps whose transform the engine keeps (it reads the extensions' maps on the base
+// colour's): three's slot a map. glTF's metallic-roughness texture is three's roughness and metalness maps, one texture.
+const TEXTURE_SLOTS = { 'pbrMetallicRoughness/baseColorTexture': 'map', 'pbrMetallicRoughness/metallicRoughnessTexture': 'roughnessMap', normalTexture: 'normalMap', emissiveTexture: 'emissiveMap' };
+const TEXTURE_POINTER = new RegExp( `^/materials/(\\d+)/(${Object.keys( TEXTURE_SLOTS ).map( ( k ) => k.replace( /\//g, '\\/' ) ).join( '|' )})/extensions/KHR_texture_transform/(offset|rotation|scale)$` );
 const MATERIAL_POINTER = new RegExp( `^/materials/(\\d+)/(${Object.keys( MATERIAL_PROPERTIES ).map( ( k ) => k.replace( /\//g, '\\/' ) ).join( '|' )})$` );
 
 // The objects a glTF node became: one, or a group holding a mesh's primitives (each scene a copy of it).
@@ -96,7 +101,7 @@ export function animationPointerPlugin( parser ) {
 
 					const pointer = pointerOf( channel );
 					if ( ! pointer ) continue;
-					const target = VISIBILITY_POINTER.exec( pointer ) ?? CAMERA_POINTER.exec( pointer ) ?? MATERIAL_POINTER.exec( pointer ) ?? LIGHT_POINTER.exec( pointer );
+					const target = VISIBILITY_POINTER.exec( pointer ) ?? CAMERA_POINTER.exec( pointer ) ?? MATERIAL_POINTER.exec( pointer ) ?? TEXTURE_POINTER.exec( pointer ) ?? LIGHT_POINTER.exec( pointer );
 					const keys = target && await keysOf( parser, def.samplers[ channel.sampler ] );
 					if ( target && ! keys ) {
 
@@ -117,6 +122,14 @@ export function animationPointerPlugin( parser ) {
 					if ( material ) {
 
 						channels.push( { material: Number( material[ 1 ] ), ...MATERIAL_PROPERTIES[ material[ 2 ] ], keys } );
+						continue;
+
+					}
+
+					const texture = TEXTURE_POINTER.exec( pointer );
+					if ( texture ) {
+
+						channels.push( { material: Number( texture[ 1 ] ), slot: TEXTURE_SLOTS[ texture[ 2 ] ], component: texture[ 3 ], keys } );
 						continue;
 
 					}
@@ -147,6 +160,7 @@ export function animationPointerPlugin( parser ) {
 					// A boolean a key, stepped (the only interpolation the extension allows).
 					if ( channel.node !== undefined ) return nodeObjects( parser, scenes, channel.node ).map( ( object ) => new BooleanKeyframeTrack( `${object.name || object.uuid}.visible`, channel.keys.times, Array.from( keyValues( channel.keys ), ( v ) => v !== 0 ) ) );
 					if ( channel.camera !== undefined ) return cameraTracks( parser, scenes, channel );
+					if ( channel.slot !== undefined ) return textureTracks( parser, scenes, channel );
 					if ( channel.material !== undefined ) return materialTracks( parser, scenes, channel );
 					return tracksFor( channel, channels, json, lights );
 
@@ -159,7 +173,7 @@ export function animationPointerPlugin( parser ) {
 
 			}
 
-			if ( skipped.size ) log.warn( `KHR_animation_pointer: only lights, node visibility, a camera's field of view and near plane and a material's factors are animated; left out ${[ ...skipped ].join( ', ' )}` );
+			if ( skipped.size ) log.warn( `KHR_animation_pointer: only lights, node visibility, a camera's field of view and near plane, a material's factors and its maps' transforms are animated; left out ${[ ...skipped ].join( ', ' )}` );
 
 		},
 	};
@@ -337,6 +351,97 @@ function materialTracks( parser, scenes, { material, property, size, vector2, ke
 		return out;
 
 	} );
+
+}
+
+/**
+ * One KHR_texture_transform component of a map (offset, rotation or scale), played as three plays a vector
+ * (`fromArray` / `toArray`): each write sets the texture's matrix as glTF composes it, T·R·S (three's is T·S·R), as
+ * GLTFLoader sets a rotated one. `isTextureTransform` tells the pose step to send the matrix.
+ */
+class TextureTransformChannel {
+
+	constructor( texture, component ) {
+
+		this.texture = texture;
+		this.component = component;
+		this.isTextureTransform = true;
+
+	}
+
+	fromArray( array, offset = 0 ) {
+
+		const t = this.texture;
+		if ( this.component === 'rotation' ) t.rotation = array[ offset ];
+		else ( this.component === 'offset' ? t.offset : t.repeat ).fromArray( array, offset );
+		const c = Math.cos( t.rotation ), s = Math.sin( t.rotation );
+		t.matrix.set( t.repeat.x * c, t.repeat.y * s, t.offset.x, - t.repeat.x * s, t.repeat.y * c, t.offset.y, 0, 0, 1 );
+		t.matrixAutoUpdate = false;
+		return this;
+
+	}
+
+	toArray( array = [], offset = 0 ) {
+
+		const t = this.texture;
+		if ( this.component === 'rotation' ) array[ offset ] = t.rotation;
+		else ( this.component === 'offset' ? t.offset : t.repeat ).toArray( array, offset );
+		return array;
+
+	}
+
+}
+
+// A map's transform keyed on each mesh drawn with the material, as `material.<slot>_<component>`: a channel the
+// material holds (not enumerable, so not copied or saved). The map is made the slot's own first: three shares a texture
+// a glTF transform does not change between materials, and the animation is one material's.
+function textureTracks( parser, scenes, { material, slot, component, keys } ) {
+
+	const { times, values, interpolation, cubic } = keys;
+	const all = new Set(), meshes = [];
+	for ( const scene of scenes ) scene?.traverse( ( object ) => {
+
+		if ( ! object.isMesh ) return;
+		for ( const m of [ object.material ].flat() ) all.add( m );
+		if ( ! Array.isArray( object.material ) && parser.associations.get( object.material )?.materials === material ) meshes.push( object );
+
+	} );
+
+	const name = `${slot}_${component}`;
+	let lacking = false;
+	const tracks = meshes.flatMap( ( mesh ) => {
+
+		const m = mesh.material;
+		if ( ! m[ slot ] ) {
+
+			lacking = true;
+			return [];
+
+		}
+
+		if ( ! Object.hasOwn( m, name ) ) Object.defineProperty( m, name, { value: new TextureTransformChannel( ownTexture( all, m, slot ), component ), configurable: true } );
+		const Kind = component === 'rotation' ? NumberKeyframeTrack : VectorKeyframeTrack;
+		const track = new Kind( `${mesh.name || mesh.uuid}.material.${name}`, times, values, interpolation );
+		return [ cubic ? cubicSpline( track ) : track ];
+
+	} );
+	if ( lacking ) log.warn( `KHR_animation_pointer: material ${material} has no ${slot} — its transform left out` );
+	return tracks;
+
+}
+
+// `material[ slot ]`, a copy if any other material or slot holds it (the metalness map beside a roughness map is the same
+// glTF texture).
+function ownTexture( materials, material, slot ) {
+
+	const texture = material[ slot ];
+	const pair = slot === 'roughnessMap' ? 'metalnessMap' : null;
+	const shared = [ ...materials ].some( ( m ) => Object.entries( m ).some( ( [ key, value ] ) => value === texture && ! ( m === material && ( key === slot || key === pair ) ) ) );
+	if ( ! shared ) return texture;
+	const copy = texture.clone();
+	material[ slot ] = copy;
+	if ( pair && material[ pair ] === texture ) material[ pair ] = copy;
+	return copy;
 
 }
 

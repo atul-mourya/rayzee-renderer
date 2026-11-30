@@ -2833,8 +2833,8 @@ export class RayzeeRenderer extends EventDispatcher {
 	/**
 	 * Updates a material's texture transform (offset, repeat, rotation).
 	 * @param {number} materialIndex
-	 * @param {string} textureName
-	 * @param {Object} transform
+	 * @param {string} textureName - three's slot: map, normalMap, roughnessMap, metalnessMap, emissiveMap, bumpMap or displacementMap
+	 * @param {ArrayLike<number>} transform - three's `texture.matrix.elements` (column-major: the offset is elements 6 and 7)
 	 */
 	setTextureTransform( materialIndex, textureName, transform ) {
 

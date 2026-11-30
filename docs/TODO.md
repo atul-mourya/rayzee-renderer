@@ -193,8 +193,9 @@
 
 ### Animation
 
-- [ ] glTF KHR_animation_pointer on a texture's KHR_texture_transform, occlusion strength, and a camera's far plane,
-  aspect or orthographic size is left out, warned once (`loaders/GLTFAnimationPointer.js`)
+- [ ] glTF KHR_animation_pointer on an extension map's KHR_texture_transform (read on the base colour's or the normal
+  map's), occlusion strength, and a camera's far plane, aspect or orthographic size is left out, warned once
+  (`loaders/GLTFAnimationPointer.js`)
 - [ ] Timeline scrubber for animation control
 - [ ] Multi-clip blending - cross-fade between animation clips with configurable transition duration
 - [ ] sequence caching for smooth playback / scrubbing

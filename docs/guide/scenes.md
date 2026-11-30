@@ -278,8 +278,10 @@ what it holds with it), a camera's field of view and near plane (followed by the
 near plane as its clip start) and every factor of a material and its extensions: base colour and alpha, metalness,
 roughness, emission, alpha cutoff, normal-map strength, transmission, IOR, volume, clear coat, sheen, specular,
 iridescence, anisotropy, dispersion and diffuse transmission (each change an edit of the material, the emitters' light
-included, restored on stop). Pointers to anything else — a texture's transform, occlusion strength, a camera's far
-plane, aspect or orthographic size — are left out, with a warning. Intensity keys are read
+included, restored on stop), and the KHR_texture_transform (offset, rotation, scale) of the base colour,
+metallic-roughness, normal and emission maps — the maps whose transform the engine keeps (it reads the extensions' maps
+on the base colour's, the coat's normal map on the normal map's). Pointers to anything else — another map's transform, occlusion strength, a camera's far plane,
+aspect or orthographic size — are left out, with a warning. Intensity keys are read
 in three.js units (candela, lux, and nits at the light's loaded size), as the light was. A light whose parent is hidden
 gives no light, as three.js draws it: at load, while a clip hides the parent, and after `updateAllMeshVisibility()`.
 
@@ -333,7 +335,9 @@ Material property updates and texture transforms — accessed as direct methods 
 
 ```js
 engine.setMaterialProperty(index, property, value)  // Update a material property
-engine.setTextureTransform(index, name, transform)   // Update texture transform
+// A map's transform: three's matrix (texture.updateMatrix() first, unless matrixAutoUpdate is off, as for a
+// glTF-rotated map), into every slot reading that texture
+for (const slot of textureTransformSlots(material, texture)) engine.setTextureTransform(index, slot, texture.matrix.elements)
 engine.reset()                        // Re-upload all material data to GPU
 engine.stages.pathTracer.materialData.updateMaterial(index, mat)  // Replace a material
 await engine.rebuildMaterials(scene)  // Full rebuild (after texture changes)

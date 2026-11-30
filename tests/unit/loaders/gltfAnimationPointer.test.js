@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { AnimationClip, AnimationMixer, InterpolateDiscrete, MeshBasicMaterial, MeshPhysicalMaterial, PerspectiveCamera, Scene, Vector3, VectorKeyframeTrack } from 'three';
+import { AnimationClip, AnimationMixer, InterpolateDiscrete, MeshBasicMaterial, MeshPhysicalMaterial, PerspectiveCamera, Scene, Texture, Vector3, VectorKeyframeTrack } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from '@/core/loaders/GLTFAnimationPointer.js';
 import { AssetLoader } from '@/core/loaders/AssetLoader.js';
@@ -265,7 +265,7 @@ describe( 'glTF KHR_animation_pointer on lights', () => {
 		const warn = vi.spyOn( console, 'warn' ).mockImplementation( () => {} );
 		const { animations: [ clip ] } = await load( lightsGLTF( { extraChannels: [ '/materials/0/occlusionTexture/strength', '/materials/3/occlusionTexture/strength' ] } ) );
 		expect( clip.tracks.some( ( t ) => /aoMap|occlusion/i.test( t.name ) ) ).toBe( false );
-		expect( warn.mock.calls.flat().join( ' ' ) ).toMatch( /a material's factors are animated; left out \/materials\/n\/occlusionTexture\/strength(?!,)/ );
+		expect( warn.mock.calls.flat().join( ' ' ) ).toMatch( /a material's factors and its maps' transforms are animated; left out \/materials\/n\/occlusionTexture\/strength(?!,)/ );
 		warn.mockRestore();
 
 	} );
@@ -917,6 +917,243 @@ describe( 'glTF material properties through KHR_animation_pointer', () => {
 			[ 'emitters', [ 'emissiveIntensity', 'emissive' ]],
 			[ 'reset' ],
 		] );
+
+	} );
+
+} );
+
+describe( 'glTF map transforms through KHR_animation_pointer', () => {
+
+	beforeAll( () => {
+
+		if ( typeof ProgressEvent === 'undefined' ) vi.stubGlobal( 'ProgressEvent', class extends Event {} );
+
+	} );
+	afterAll( () => vi.unstubAllGlobals() );
+
+	// One texture three loads once: Panel's base colour and metallic-roughness, and Other's base colour. Over 2 s Panel's
+	// base colour moves (0, 0) → (1, 0.5) and turns 0 → 1 rad, its metallic-roughness scales (1, 1) → (3, 2).
+	function mapsGLTF( { extraChannels = [] } = {} ) {
+
+		const arrays = { positions: [ 0, 0, 0, 1, 0, 0, 0, 1, 0 ], times: [ 0, 2 ], offset: [ 0, 0, 1, 0.5 ], rotation: [ 0, 1 ], scale: [ 1, 1, 3, 2 ] };
+		const bytes = Buffer.from( new Float32Array( Object.values( arrays ).flat() ).buffer );
+		let at = 0;
+		const bufferViews = Object.values( arrays ).map( ( a ) => {
+
+			const view = { buffer: 0, byteOffset: at, byteLength: a.length * 4 };
+			at += a.length * 4;
+			return view;
+
+		} );
+		const pointer = ( sampler, path ) => ( { sampler, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: path } } } } );
+		const map = ( name ) => `/materials/0/${name}/extensions/KHR_texture_transform`;
+		return JSON.stringify( {
+			asset: { version: '2.0' },
+			extensionsUsed: [ 'KHR_animation_pointer', 'KHR_texture_transform' ],
+			images: [ { uri: 'grid.png' } ],
+			textures: [ { source: 0 } ],
+			materials: [
+				{ name: 'Panel', pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicRoughnessTexture: { index: 0 } }, normalTexture: { index: 0 }, emissiveTexture: { index: 0 } },
+				{ name: 'Other', pbrMetallicRoughness: { baseColorTexture: { index: 0 } } },
+			],
+			meshes: [ { primitives: [ { attributes: { POSITION: 0 }, material: 0 } ] }, { primitives: [ { attributes: { POSITION: 0 }, material: 1 } ] } ],
+			nodes: [ { name: 'Panel', mesh: 0 }, { name: 'Other', mesh: 1 } ],
+			scenes: [ { nodes: [ 0, 1 ] } ],
+			scene: 0,
+			buffers: [ { byteLength: bytes.length, uri: `data:application/octet-stream;base64,${bytes.toString( 'base64' )}` } ],
+			bufferViews,
+			accessors: [
+				{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [ 0, 0, 0 ], max: [ 1, 1, 0 ] },
+				{ bufferView: 1, componentType: 5126, count: 2, type: 'SCALAR', min: [ 0 ], max: [ 2 ] },
+				{ bufferView: 2, componentType: 5126, count: 2, type: 'VEC2' },
+				{ bufferView: 3, componentType: 5126, count: 2, type: 'SCALAR' },
+				{ bufferView: 4, componentType: 5126, count: 2, type: 'VEC2' },
+			],
+			animations: [ {
+				name: 'Scroll',
+				samplers: [ { input: 1, output: 2 }, { input: 1, output: 3 }, { input: 1, output: 4 } ],
+				channels: [
+					pointer( 0, `${map( 'pbrMetallicRoughness/baseColorTexture' )}/offset` ),
+					pointer( 1, `${map( 'pbrMetallicRoughness/baseColorTexture' )}/rotation` ),
+					pointer( 2, `${map( 'pbrMetallicRoughness/metallicRoughnessTexture' )}/scale` ),
+					...extraChannels.map( ( path ) => pointer( 1, path ) ),
+				],
+			} ],
+		} );
+
+	}
+
+	// Images are not what is tested: each texture a blank one.
+	const blankTextures = () => ( { name: 'blank', loadTexture: () => Promise.resolve( new Texture() ) } );
+	const load = ( gltf ) => new GLTFLoader().register( animationPointerPlugin ).register( blankTextures ).parseAsync( gltf, '' );
+	const round = ( a ) => Array.from( a, ( v ) => Number( v.toFixed( 6 ) ) );
+	// glTF's T·R·S, as a uv is moved by it.
+	const gltfUV = ( [ ox, oy ], r, [ sx, sy ], [ u, v ] ) => [ Math.cos( r ) * sx * u + Math.sin( r ) * sy * v + ox, - Math.sin( r ) * sx * u + Math.cos( r ) * sy * v + oy ];
+	// The shader's getTransformedUV over the 8 floats the engine keeps.
+	const shaderUV = ( e, [ u, v ] ) => [ e[ 0 ] * u + e[ 3 ] * v + e[ 6 ], e[ 1 ] * u + e[ 4 ] * v + e[ 7 ] ];
+
+	it( 'keys each map\'s offset, rotation and scale on the material, each map its material\'s own', async () => {
+
+		const result = await load( mapsGLTF() );
+		const [ clip ] = result.animations;
+		expect( clip.tracks.map( ( t ) => t.name ).sort() ).toEqual( [ 'Panel.material.map_offset', 'Panel.material.map_rotation', 'Panel.material.roughnessMap_scale' ] );
+		const panel = result.scene.getObjectByName( 'Panel' ).material, other = result.scene.getObjectByName( 'Other' ).material;
+		// three loaded one texture for all three slots; Panel's moving maps are copies, its metalness map its roughness map.
+		expect( panel.map ).not.toBe( other.map );
+		expect( panel.roughnessMap ).not.toBe( other.map );
+		expect( panel.roughnessMap ).not.toBe( panel.map );
+		expect( panel.metalnessMap ).toBe( panel.roughnessMap );
+		expect( panel.map.source ).toBe( other.map.source );
+		// The channels are the material's own and not copied with it, nor saved.
+		expect( Object.keys( panel ) ).not.toContain( 'map_offset' );
+		expect( panel.clone().map_offset ).toBeUndefined();
+
+		const mixer = new AnimationMixer( result.scene );
+		mixer.clipAction( clip ).play();
+		mixer.setTime( 1 );
+		expect( round( panel.map.offset.toArray() ) ).toEqual( [ 0.5, 0.25 ] );
+		expect( panel.map.rotation ).toBeCloseTo( 0.5, 6 );
+		expect( round( panel.roughnessMap.repeat.toArray() ) ).toEqual( [ 2, 1.5 ] );
+		// Every uv moves as glTF's transform moves it, read as the shader reads the matrix.
+		for ( const uv of [[ 0, 0 ], [ 1, 0 ], [ 0.3, 0.8 ]] ) {
+
+			expect( round( shaderUV( panel.map.matrix.elements, uv ) ) ).toEqual( round( gltfUV( [ 0.5, 0.25 ], 0.5, [ 1, 1 ], uv ) ) );
+			expect( round( shaderUV( panel.roughnessMap.matrix.elements, uv ) ) ).toEqual( round( gltfUV( [ 0, 0 ], 0, [ 2, 1.5 ], uv ) ) );
+
+		}
+
+		expect( other.map.offset.toArray() ).toEqual( [ 0, 0 ] );
+		expect( other.map.matrix.elements ).toEqual( [ 1, 0, 0, 0, 1, 0, 0, 0, 1 ] );
+
+	} );
+
+	it( 'composes a rotated, unevenly scaled map as glTF does, which three\'s own order would not', async () => {
+
+		const result = await load( mapsGLTF() );
+		const panel = result.scene.getObjectByName( 'Panel' ).material;
+		const mixer = new AnimationMixer( result.scene );
+		mixer.clipAction( result.animations[ 0 ] ).play();
+		mixer.setTime( 1 );
+		// An uneven scale under the keyed offset, then the next rotation key written as a pose writes it.
+		panel.map.repeat.set( 3, 1 );
+		panel.map_rotation.fromArray( [ 1 ] );
+		const uv = [ 0.3, 0.8 ];
+		expect( round( shaderUV( panel.map.matrix.elements, uv ) ) ).toEqual( round( gltfUV( [ 0.5, 0.25 ], 1, [ 3, 1 ], uv ) ) );
+		const three = panel.map.clone();
+		three.matrixAutoUpdate = true;
+		three.updateMatrix();
+		expect( round( shaderUV( three.matrix.elements, uv ) ) ).not.toEqual( round( gltfUV( [ 0.5, 0.25 ], 1, [ 3, 1 ], uv ) ) );
+
+	} );
+
+	it( 'keys the normal and emission maps\' transforms on their own slots', async () => {
+
+		const result = await load( mapsGLTF( { extraChannels: [
+			'/materials/0/normalTexture/extensions/KHR_texture_transform/rotation',
+			'/materials/0/emissiveTexture/extensions/KHR_texture_transform/rotation',
+		] } ) );
+		const names = result.animations[ 0 ].tracks.map( ( t ) => t.name );
+		expect( names ).toContain( 'Panel.material.normalMap_rotation' );
+		expect( names ).toContain( 'Panel.material.emissiveMap_rotation' );
+		const panel = result.scene.getObjectByName( 'Panel' ).material;
+		expect( panel.normalMap_rotation.texture ).toBe( panel.normalMap );
+		expect( panel.emissiveMap_rotation.texture ).toBe( panel.emissiveMap );
+		expect( new Set( [ panel.map, panel.normalMap, panel.emissiveMap, panel.roughnessMap ] ).size ).toBe( 4 );
+
+	} );
+
+	it( 'leaves out the transform of a map the engine reads on another\'s, and of a map the material lacks', async () => {
+
+		const warn = vi.spyOn( console, 'warn' ).mockImplementation( () => {} );
+		const result = await load( mapsGLTF( { extraChannels: [
+			'/materials/0/occlusionTexture/extensions/KHR_texture_transform/rotation',
+			'/materials/1/normalTexture/extensions/KHR_texture_transform/rotation',
+		] } ) );
+		expect( result.animations[ 0 ].tracks.map( ( t ) => t.name ) ).not.toContain( 'Other.material.normalMap_rotation' );
+		expect( result.animations[ 0 ].tracks ).toHaveLength( 3 );
+		const said = warn.mock.calls.flat().join( ' ' );
+		expect( said ).toContain( '/materials/n/occlusionTexture/extensions/KHR_texture_transform/rotation' );
+		expect( said ).toContain( 'material 1 has no normalMap' );
+		warn.mockRestore();
+
+	} );
+
+	it( 'sends a moved map once a change and puts it back on stop', async () => {
+
+		const result = await load( mapsGLTF() );
+		const meshes = [];
+		result.scene.traverse( ( o ) => o.isMesh && meshes.push( o ) );
+		const manager = new AnimationManager();
+		const poses = [];
+		manager.applyPoseCallback = ( pose ) => poses.push( pose );
+		manager.init( result.scene, result.scene, meshes, result.animations );
+		const panel = result.scene.getObjectByName( 'Panel' ).material;
+
+		manager.seekTo( 1 );
+		const sent = poses.flatMap( ( p ) => p.materials ?? [] );
+		expect( sent.map( ( m ) => m.property ).sort() ).toEqual( [ 'map_offset', 'map_rotation', 'roughnessMap_scale' ] );
+		expect( sent.every( ( m ) => m.value.isTextureTransform ) ).toBe( true );
+		expect( sent.find( ( m ) => m.property === 'map_offset' ).value.texture ).toBe( panel.map );
+
+		poses.length = 0;
+		manager.seekTo( 1 );
+		expect( poses.flatMap( ( p ) => p.materials ?? [] ) ).toEqual( [] );
+
+		manager.play();
+		manager.stop();
+		expect( poses.flatMap( ( p ) => p.materials ?? [] ).map( ( m ) => m.property ).sort() ).toEqual( [ 'map_offset', 'map_rotation', 'roughnessMap_scale' ] );
+		const identity = ( e ) => Array.from( e, ( v ) => v + 0 );
+		expect( identity( panel.map.matrix.elements ) ).toEqual( [ 1, 0, 0, 0, 1, 0, 0, 0, 1 ] );
+		expect( identity( panel.roughnessMap.matrix.elements ) ).toEqual( [ 1, 0, 0, 0, 1, 0, 0, 0, 1 ] );
+
+	} );
+
+	it( 'writes a moved map\'s matrix into every slot its texture fills, and restarts the render once', async () => {
+
+		const result = await load( mapsGLTF() );
+		const mesh = result.scene.getObjectByName( 'Panel' );
+		mesh.userData.materialIndex = 3;
+		const mixer = new AnimationMixer( result.scene );
+		mixer.clipAction( result.animations[ 0 ] ).play();
+		mixer.setTime( 1 );
+
+		const calls = [];
+		const app = {
+			_sdf: { instanceTable: {} },
+			stages: { pathTracer: { materialData: {
+				updateMaterialProperty: ( ...args ) => calls.push( [ 'material', ...args ] ),
+				updateTextureTransform: ( index, slot, elements ) => calls.push( [ 'transform', index, slot, Array.from( elements ) ] ),
+			} } },
+			lightManager: null,
+			reset: ( ...args ) => calls.push( [ 'reset', ...args ] ),
+		};
+		const m = mesh.material;
+		PathTracerApp.prototype._applyAnimationPose.call( app, { meshIndices: [], visibilityChanged: false, cameras: [], lights: [], materials: [
+			{ mesh, property: 'map_offset', value: m.map_offset },
+			{ mesh, property: 'roughnessMap_scale', value: m.roughnessMap_scale },
+		] } );
+		expect( calls ).toEqual( [
+			[ 'transform', 3, 'map', Array.from( m.map.matrix.elements ) ],
+			[ 'transform', 3, 'roughnessMap', Array.from( m.roughnessMap.matrix.elements ) ],
+			[ 'transform', 3, 'metalnessMap', Array.from( m.roughnessMap.matrix.elements ) ],
+			[ 'reset' ],
+		] );
+
+		// An unlit material shows its map as emission: both slots move.
+		calls.length = 0;
+		const unlit = { userData: { materialIndex: 5 }, material: new MeshBasicMaterial( { map: m.map } ) };
+		PathTracerApp.prototype._applyAnimationPose.call( app, { meshIndices: [], visibilityChanged: false, cameras: [], lights: [], materials: [
+			{ mesh: unlit, property: 'map_offset', value: m.map_offset },
+		] } );
+		expect( calls.map( ( c ) => c.slice( 0, 3 ) ) ).toEqual( [[ 'transform', 5, 'map' ], [ 'transform', 5, 'emissiveMap' ], [ 'reset' ]] );
+
+		// What the engine keeps is what the shader reads: the moved uvs.
+		const manager = new MaterialDataManager( { geometryExtractor: new GeometryExtractor() } );
+		manager.setMaterialData( new Float32Array( MATERIAL_DATA_LAYOUT.FLOATS_PER_MATERIAL ) );
+		manager.updateMaterial( 0, new MeshPhysicalMaterial() );
+		manager.updateTextureTransform( 0, 'map', m.map.matrix.elements );
+		const kept = manager.materialStorageAttr.array.slice( MATERIAL_DATA_LAYOUT.ALBEDO_TRANSFORM, MATERIAL_DATA_LAYOUT.ALBEDO_TRANSFORM + 8 );
+		expect( round( shaderUV( kept, [ 0.3, 0.8 ] ) ) ).toEqual( round( gltfUV( [ 0.5, 0.25 ], 0.5, [ 1, 1 ], [ 0.3, 0.8 ] ) ) );
 
 	} );
 

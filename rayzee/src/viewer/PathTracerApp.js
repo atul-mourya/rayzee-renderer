@@ -25,6 +25,7 @@ import { TransformGizmoHelper } from './overlays/TransformGizmoHelper.js';
 import { captureSceneState, applySceneState } from './SceneState.js';
 import { setMaterialProperties } from '../scene/SceneEdits.js';
 import { deriveAlphaMode } from '../scene/GeometryExtractor.js';
+import { textureTransformSlots } from '../materials/MaterialDataManager.js';
 import { ARCHIVE_FORMATS } from '../loaders/ArchiveFormats.js';
 import { allFormats } from '../addons/formats.js';
 import { BidirectionalIntegrator } from '../addons/bidirectional/BidirectionalIntegrator.js';
@@ -781,10 +782,20 @@ export class PathTracerApp extends RayzeeRenderer {
 
 		// Edits of their materials, as one (one emitter rebuild), and not the host's: stop restores them.
 		const edits = [];
+		let mapsMoved = false;
 		for ( const { mesh, property, value } of materials ) {
 
 			const materialIndex = mesh.userData.materialIndex;
 			if ( materialIndex === undefined ) continue;
+			// A map's transform (glTF's KHR_texture_transform): its matrix into each slot the texture fills.
+			if ( value?.isTextureTransform ) {
+
+				for ( const slot of textureTransformSlots( mesh.material, value.texture ) ) this.stages.pathTracer?.materialData.updateTextureTransform( materialIndex, slot, value.texture.matrix.elements );
+				mapsMoved = true;
+				continue;
+
+			}
+
 			edits.push( { materialIndex, property, value } );
 			// The shader reads alpha through the mode alone, as a host's edit is followed by the app (syncAlphaMode): a
 			// blended material loaded at alpha 1 was opaque, so its fade did nothing.
@@ -821,7 +832,7 @@ export class PathTracerApp extends RayzeeRenderer {
 		}
 
 		// A moved light or an edited material changes every pixel's light: the denoisers' motion history cannot follow it.
-		const lit = ( lights.length > 0 && this.lightManager?.followSources( lights ) ) || edits.length > 0;
+		const lit = ( lights.length > 0 && this.lightManager?.followSources( lights ) ) || edits.length > 0 || mapsMoved;
 
 		if ( cameras.length > 0 && this._followAnimatedCamera( cameras ) ) changed = true;
 
