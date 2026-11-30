@@ -216,6 +216,8 @@ export class EmissiveTriangleBuilder {
 		this.cdfArray = null;
 		this.lightBVHNodeData = null;
 		this.lightBVHNodeCount = 0;
+		// The last build's emitters and leaf order, while an emission-only edit may refit it (refitLightPowers).
+		this._lastTree = null;
 		// Per-triangle bit-trail (root→leaf path through the Light BVH), indexed by absolute
 		// triangleIndex, -1 for non-emissive. Lets the GPU re-walk the descent pdf for MIS.
 		this.emissiveBitTrailMap = null;
@@ -278,6 +280,7 @@ export class EmissiveTriangleBuilder {
 	 */
 	extractEmissiveTriangles( triangleData, materials, triangleCount, table = null ) {
 
+		this._lastTree = null;
 		this.emissiveTriangles = [];
 		this._emissiveMeshes = null;
 		this.totalEmissivePower = 0;
@@ -470,6 +473,7 @@ export class EmissiveTriangleBuilder {
 	 */
 	refreshTransforms( triangleData, table ) {
 
+		this._lastTree = null;
 		const chunked = triangleData && triangleData.chunks ? triangleData : null;
 		const chunkedF = chunked ? chunked.viewAs( Float32Array ) : null;
 		const flatF = chunked ? null : new Float32Array( triangleData.buffer, triangleData.byteOffset, triangleData.length );
@@ -887,6 +891,7 @@ export class EmissiveTriangleBuilder {
 		}
 
 		this._hiddenMeshes = next;
+		if ( changed ) this._lastTree = null;
 		return changed;
 
 	}
@@ -930,6 +935,7 @@ export class EmissiveTriangleBuilder {
 		const { nodeData, nodeCount, sortedPerm, bitTrails } = builder.build( active );
 		this.lightBVHNodeData = nodeData;
 		this.lightBVHNodeCount = nodeCount;
+		this._lastTree = { active, sortedPerm };
 
 		// Rebuild emissive raw data in sorted leaf order so node start/count refs are valid
 		this._rebuildSortedEmissiveData( sortedPerm, active );
@@ -944,6 +950,57 @@ export class EmissiveTriangleBuilder {
 		}
 
 		return nodeCount;
+
+	}
+
+	/**
+	 * After emission alone changed (updateMaterialEmissive's fast path), the last tree kept and its powers, the emitters'
+	 * data and the CDF brought up to date: the tree's shape comes from positions only (median splits), and so does the
+	 * bit-trail map, which is not rebuilt. Leaves sum in the build's order; inner nodes as left + right. False where
+	 * there is no tree to keep (no build yet, or the emitters, their places or the hidden set changed since).
+	 */
+	refitLightPowers() {
+
+		const last = this._lastTree;
+		if ( ! last ) return false;
+		const { active, sortedPerm } = last;
+		this.totalEmissivePower = 0;
+		for ( const tri of active ) this.totalEmissivePower += tri.flatPower;
+		const n = sortedPerm.length;
+		for ( let i = 0; i < n; i ++ ) this.emissivePowerArray[ i ] = active[ sortedPerm[ i ] ].flatPower;
+		this._buildCDF();
+
+		const data = this.emissiveTriangleData;
+		for ( let i = 0; i < n; i ++ ) {
+
+			const tri = active[ sortedPerm[ i ] ], o = i * 8;
+			data[ o + 1 ] = tri.power;
+			data[ o + 2 ] = this.cdfArray[ i ];
+			data[ o + 4 ] = tri.emissive.r * tri.emissiveIntensity;
+			data[ o + 5 ] = tri.emissive.g * tri.emissiveIntensity;
+			data[ o + 6 ] = tri.emissive.b * tri.emissiveIntensity;
+
+		}
+
+		const nodes = this.lightBVHNodeData;
+		const power = ( node ) => {
+
+			const o = node * 16;
+			if ( nodes[ o + 7 ] === 1 ) {
+
+				let sum = 0;
+				for ( let k = nodes[ o + 8 ], end = k + nodes[ o + 9 ]; k < end; k ++ ) sum += active[ sortedPerm[ k ] ].power;
+				return ( nodes[ o + 3 ] = sum );
+
+			}
+
+			return ( nodes[ o + 3 ] = power( nodes[ o + 8 ] ) + power( nodes[ o + 9 ] ) );
+
+		};
+
+		power( 0 );
+		this.emissiveBitTrailMap = null;
+		return true;
 
 	}
 
@@ -1015,6 +1072,8 @@ export class EmissiveTriangleBuilder {
 		this.cdfArray = null;
 		this.lightBVHNodeData = null;
 		this.lightBVHNodeCount = 0;
+		// The last build's emitters and leaf order, while an emission-only edit may refit it (refitLightPowers).
+		this._lastTree = null;
 		// Per-triangle bit-trail (root→leaf path through the Light BVH), indexed by absolute
 		// triangleIndex, -1 for non-emissive. Lets the GPU re-walk the descent pdf for MIS.
 		this.emissiveBitTrailMap = null;

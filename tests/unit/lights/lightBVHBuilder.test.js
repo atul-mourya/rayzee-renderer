@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { LightBVHBuilder } from '@/core/lights/LightBVHBuilder.js';
+import { EmissiveTriangleBuilder } from '@/core/lights/EmissiveTriangleBuilder.js';
+import { PathTracerStage } from '@/core/pathtracer/PathTracerStage.js';
 
 function makeEmissiveTri( index, cx, cy, cz, power = 1.0 ) {
 
@@ -646,6 +648,155 @@ describe( 'LightBVHBuilder', () => {
 			expect( tree.nodeData[ 15 ] ).toBeLessThanOrEqual( 0 );
 
 		} );
+
+	} );
+
+} );
+
+// ── A tree refit after emission alone changed (EmissiveTriangleBuilder.refitLightPowers) ──
+
+describe( 'light tree refit', () => {
+
+	// 300 random triangles over three emitting materials, as packed records (20 lanes, material at 18, mesh at 19).
+	const records = ( () => {
+
+		let seed = 11;
+		const r = () => ( seed = ( seed * 16807 ) % 2147483647 ) / 2147483647;
+		const data = new Uint32Array( 300 * 20 ), f = new Float32Array( data.buffer );
+		for ( let i = 0; i < 300; i ++ ) {
+
+			const [ x, y, z ] = [ r() * 10, r() * 10, r() * 10 ];
+			for ( const [ k, [ dx, dy, dz ]] of [[ 0, [ 0, 0, 0 ]], [ 4, [ r(), 0, r() ]], [ 8, [ 0, r(), r() ]]] ) {
+
+				f[ i * 20 + k ] = x + dx; f[ i * 20 + k + 1 ] = y + dy; f[ i * 20 + k + 2 ] = z + dz;
+
+			}
+
+			data[ i * 20 + 18 ] = i % 3;
+			data[ i * 20 + 19 ] = i % 5;
+
+		}
+
+		return data;
+
+	} )();
+	const materials = ( intensity ) => [
+		{ emissive: { r: 1, g: 0.5, b: 0.25 }, emissiveIntensity: 2 },
+		{ emissive: { r: 0.2, g: 0.9, b: 0.3 }, emissiveIntensity: intensity },
+		{ emissive: { r: 1, g: 1, b: 1 }, emissiveIntensity: 0.5 },
+	];
+	// Material 1 as if under an emission map averaging ½: its triangles weigh half in the tree (`power`), not the CDF.
+	const mapped = ( builder ) => {
+
+		for ( const tri of builder.emissiveTriangles ) if ( tri.materialIndex === 1 ) {
+
+			tri.mapScale = 0.5;
+			tri.power = tri.flatPower * 0.5;
+
+		}
+
+	};
+
+	const built = ( intensity ) => {
+
+		const builder = new EmissiveTriangleBuilder();
+		builder.extractEmissiveTriangles( records, materials( intensity ), 300 );
+		mapped( builder );
+		builder.createEmissiveRawData();
+		builder.buildLightBVH();
+		return builder;
+
+	};
+
+	it( 'keeps the tree and brings its powers to what a fresh build gives', () => {
+
+		const builder = built( 3 );
+		const trails = builder.emissiveBitTrailMap.slice();
+		const edited = materials( 7 );
+		builder.updateMaterialEmissive( 1, edited[ 1 ], records, edited, 300 );
+		expect( builder.refitLightPowers() ).toBe( true );
+		const fresh = built( 7 );
+
+		const a = builder.lightBVHNodeData, b = fresh.lightBVHNodeData;
+		expect( builder.lightBVHNodeCount ).toBe( fresh.lightBVHNodeCount );
+		let worst = 0;
+		for ( let node = 0; node < fresh.lightBVHNodeCount; node ++ ) {
+
+			for ( let k = 0; k < 16; k ++ ) {
+
+				const i = node * 16 + k;
+				// The shape, boxes and cones exactly; a leaf's power summed in the build's order, exactly.
+				if ( k !== 3 || b[ node * 16 + 7 ] === 1 ) expect( a[ i ] ).toBe( b[ i ] );
+				else worst = Math.max( worst, Math.abs( a[ i ] / b[ i ] - 1 ) );
+
+			}
+
+		}
+
+		expect( worst ).toBeLessThan( 1e-6 );
+		expect( Array.from( builder.emissiveTriangleData ) ).toEqual( Array.from( fresh.emissiveTriangleData ) );
+		expect( Array.from( builder.cdfArray ) ).toEqual( Array.from( fresh.cdfArray ) );
+		expect( builder.totalEmissivePower ).toBe( fresh.totalEmissivePower );
+		// The bit-trail map is the shape's alone: not rebuilt, the one in the light buffer stays right.
+		expect( builder.emissiveBitTrailMap ).toBeNull();
+		expect( Array.from( fresh.emissiveBitTrailMap ) ).toEqual( Array.from( trails ) );
+
+	} );
+
+	it( 'leaves the bit-trail map in the light buffer, unsent, when nothing before it changed size, and carries it on a regrow', () => {
+
+		// A stage with only what the light buffer's rebuild reads: 8 material floats, 4 node and 8 emitter floats.
+		const stage = {
+			_materialFloats: 8, _pendingMaterials: new Float32Array( 8 ).fill( 1 ), lightStorageAttr: null, lightStorageNode: {},
+			lightVec4Offset: {}, emissiveVec4Offset: {}, reverseMapVec4Offset: {}, lightBVHNodeCount: { value: 1 },
+			_lbvhDataCache: new Float32Array( 4 ).fill( 2 ), _emissiveDataCache: new Float32Array( 8 ).fill( 3 ),
+			_bitTrailMapCache: Float32Array.from( [ 5, 6, 7 ] ), _bitTrailOffset: 0, _bitTrailLength: 0,
+		};
+		const rebuild = () => PathTracerStage.prototype._rebuildLightBuffer.call( stage );
+		rebuild();
+		const first = stage.lightStorageAttr;
+		expect( Array.from( first.array.slice( 20, 23 ) ) ).toEqual( [ 5, 6, 7 ] );
+
+		// A refit: new powers, no new map.
+		stage._lbvhDataCache = new Float32Array( 4 ).fill( 9 );
+		first.clearUpdateRanges();
+		rebuild();
+		expect( stage.lightStorageAttr ).toBe( first );
+		expect( Array.from( first.array.slice( 20, 23 ) ) ).toEqual( [ 5, 6, 7 ] );
+		expect( first.updateRanges.at( - 1 ) ).toEqual( { start: 8, count: 12 } );
+		expect( stage._bitTrailLength ).toBe( 3 );
+
+		// The material block grows: a new buffer, the map carried over behind the new offsets.
+		stage._materialFloats = 16;
+		stage._pendingMaterials = new Float32Array( 16 ).fill( 1 );
+		rebuild();
+		expect( stage.lightStorageAttr ).not.toBe( first );
+		expect( Array.from( stage.lightStorageAttr.array.slice( 28, 31 ) ) ).toEqual( [ 5, 6, 7 ] );
+
+	} );
+
+	it( 'refits nothing once the emitters, their places or the hidden set changed since the build', () => {
+
+		const rescanned = built( 3 );
+		rescanned.extractEmissiveTriangles( records, materials( 3 ), 300 );
+		expect( rescanned.refitLightPowers() ).toBe( false );
+
+		const hidden = built( 3 );
+		hidden.setHiddenMeshes( new Set( [ 2 ] ) );
+		expect( hidden.refitLightPowers() ).toBe( false );
+
+		const moved = built( 3 );
+		moved.refreshTransforms( records, { placementRunOf: () => null } );
+		expect( moved.refitLightPowers() ).toBe( false );
+
+		// An emitter gained: the update rescans, and nothing is refitted.
+		const gained = built( 3 );
+		const dark = materials( 3 );
+		dark[ 2 ].emissiveIntensity = 0;
+		gained.extractEmissiveTriangles( records, dark, 300 );
+		gained.buildLightBVH();
+		gained.updateMaterialEmissive( 2, materials( 3 )[ 2 ], records, materials( 3 ), 300 );
+		expect( gained.refitLightPowers() ).toBe( false );
 
 	} );
 

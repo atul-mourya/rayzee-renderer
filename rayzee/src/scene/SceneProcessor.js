@@ -2429,6 +2429,7 @@ export class SceneProcessor {
 		if ( ! this.emissiveTriangleBuilder ) return null;
 
 		let changed = false;
+		const tree = this.emissiveTriangleBuilder._lastTree;
 		for ( const { materialIndex, property, value } of edits ) {
 
 			const mat = this.materials[ materialIndex ];
@@ -2445,7 +2446,9 @@ export class SceneProcessor {
 
 		}
 
-		return changed ? this._collectEmissivePayload() : null;
+		// Emission alone (no emitter gained or lost): the same tree, its powers brought up to date.
+		if ( ! changed ) return null;
+		return tree && tree === this.emissiveTriangleBuilder._lastTree ? this._collectEmissivePayload( { refit: true } ) : this._collectEmissivePayload();
 
 	}
 
@@ -2518,9 +2521,9 @@ export class SceneProcessor {
 	 * then sync the processor fields and return the GPU upload payload.
 	 * @private
 	 */
-	_collectEmissivePayload() {
+	_collectEmissivePayload( { refit = false } = {} ) {
 
-		this.emissiveTriangleBuilder.buildLightBVH();
+		if ( ! ( refit && this.emissiveTriangleBuilder.refitLightPowers() ) ) this.emissiveTriangleBuilder.buildLightBVH();
 		this.lightBVHNodeData = this.emissiveTriangleBuilder.lightBVHNodeData;
 		this.lightBVHNodeCount = this.emissiveTriangleBuilder.lightBVHNodeCount;
 		this.emissiveTriangleData = this.emissiveTriangleBuilder.emissiveTriangleData;

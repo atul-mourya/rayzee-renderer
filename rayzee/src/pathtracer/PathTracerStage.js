@@ -2082,15 +2082,16 @@ export class PathTracerStage extends RenderStage {
 		const matLen = this._materialFloats ?? 0;
 		const materials = this._pendingMaterials ?? ( held && matLen ? held.subarray( 0, matLen ) : null );
 		this._pendingMaterials = null;
-		// The bit-trail map (4 B a triangle) lives only in the light buffer: without a new one, the
-		// current one is carried over from there rather than kept as a second copy.
-		const trail = this._bitTrailMapCache
-			?? ( held && this._bitTrailLength ? held.slice( this._bitTrailOffset, this._bitTrailOffset + this._bitTrailLength ) : null );
-		this._bitTrailMapCache = null;
 		const lbvhLen = lbvh ? lbvh.length : 0;
 		const emisLen = emis ? emis.length : 0;
+		// The bit-trail map (4 B a triangle) lives only in the light buffer: without a new one, the current one stays
+		// where it is when nothing before it changed size (a light tree refit), else is carried over from there.
+		const kept = ! this._bitTrailMapCache && held && this._bitTrailLength > 0 && this._bitTrailOffset === matLen + lbvhLen + emisLen ? this._bitTrailLength : 0;
+		const carried = () => held.slice( this._bitTrailOffset, this._bitTrailOffset + this._bitTrailLength );
+		let trail = this._bitTrailMapCache ?? ( held && this._bitTrailLength && ! kept ? carried() : null );
+		this._bitTrailMapCache = null;
 		// Bit-trail map packs 4 trails per vec4 → pad to a vec4 boundary.
-		const trailPadded = trail ? Math.ceil( trail.length / 4 ) * 4 : 0;
+		const trailPadded = Math.ceil( ( trail ? trail.length : kept ) / 4 ) * 4;
 
 		// Ensure at least a minimal non-empty buffer so GPU allocation remains valid.
 		const totalLen = Math.max( matLen + lbvhLen + emisLen + trailPadded, 4 );
@@ -2106,13 +2107,15 @@ export class PathTracerStage extends RenderStage {
 			if ( lbvh ) arr.set( lbvh, matLen );
 			if ( emis ) arr.set( emis, matLen + lbvhLen );
 			if ( trail ) arr.set( trail, matLen + lbvhLen + emisLen );
-			// A range, not the whole buffer: a material edit's own range may be pending beside it (pitfall 13).
+			// A range, not the whole buffer: a material edit's own range may be pending beside it (pitfall 13). A map
+			// left in place is not sent again.
 			const from = newMaterials ? 0 : matLen;
-			this.lightStorageAttr.addUpdateRange( from, totalLen - from );
+			this.lightStorageAttr.addUpdateRange( from, ( kept ? matLen + lbvhLen + emisLen : totalLen ) - from );
 			this.lightStorageAttr.needsUpdate = true;
 
 		} else {
 
+			if ( kept ) trail = carried();
 			const combined = new Float32Array( totalLen );
 			if ( materials ) combined.set( materials, 0 );
 			if ( lbvh ) combined.set( lbvh, matLen );
@@ -2138,7 +2141,7 @@ export class PathTracerStage extends RenderStage {
 		// counts, both multiples of 4, so this divides cleanly).
 		this.reverseMapVec4Offset.value = ( lbvhLen + emisLen ) / 4;
 		this._bitTrailOffset = matLen + lbvhLen + emisLen;
-		this._bitTrailLength = trail ? trail.length : 0;
+		this._bitTrailLength = trail ? trail.length : kept;
 
 	}
 

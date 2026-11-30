@@ -120,6 +120,37 @@ describeGPU( 'an emission map in light sampling', () => {
 
 	}, 120000 );
 
+	it( 'lights the floor after a pose changes two lights\' strength (the tree refitted, its trails kept) as a load at those strengths', async () => {
+
+		app.settings.set( 'integrator', 'path' );
+		// Two plain lights, left and right; the pose swaps which is the bright one.
+		const pair = ( left, right ) => {
+
+			const group = scene( [[ 1, 2, - 0.5, 0, 0xffffff ], [ 1, 2, 0.5, 0, 0xffffff ]] );
+			group.children[ 1 ].material.emissiveIntensity = left;
+			group.children[ 2 ].material.emissiveIntensity = right;
+			return group;
+
+		};
+
+		const truth = await regions( pair( 1, 6 ) );
+		const stage = app.stages.pathTracer;
+		let refitted = null;
+		const posed = await regions( pair( 6, 1 ), { edit: () => {
+
+			const lights = app.sceneMeshes.filter( ( m ) => m.material.emissive.r > 0 );
+			const trailAt = stage._bitTrailOffset, tree = app._sdf.emissiveTriangleBuilder._lastTree;
+			setMaterialProperties( app, lights.map( ( m, i ) => ( { materialIndex: m.userData.materialIndex, property: 'emissiveIntensity', value: i === 0 ? 1 : 6 } ) ), { host: false } );
+			// The same tree object (a rebuild makes another), the map where it was.
+			refitted = !! tree && app._sdf.emissiveTriangleBuilder._lastTree === tree && stage._bitTrailOffset === trailAt;
+
+		} } );
+		expect( refitted ).toBe( true );
+		expect( posed[ 1 ] ).toBeGreaterThan( posed[ 0 ] * 1.5 );
+		posed.forEach( ( v, i ) => expect( Math.abs( v / truth[ i ] - 1 ) ).toBeLessThan( 0.03 ) );
+
+	}, 120000 );
+
 	it( 'reads the map once an edit turns a dark light up, as one loaded lit does', async () => {
 
 		app.settings.set( 'integrator', 'path' );
