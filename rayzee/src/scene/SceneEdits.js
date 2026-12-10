@@ -306,6 +306,38 @@ export async function setTextureColorSpace( app, texture, choice ) {
 
 }
 
+export function setMaterialXSetting( app, material, key, value, options ) {
+
+	const latest = app._materialXLatest ??= new WeakMap();
+	const edits = latest.get( material ) ?? new Map();
+	latest.set( material, edits );
+	const ticket = {};
+	edits.set( key, ticket );
+	// One edit and its rebuild at a time: a rebuild started under another frees arrays the first still binds.
+	const run = ( app._materialXEdits ?? Promise.resolve() ).then( async () => {
+
+		if ( edits.get( key ) !== ticket ) return false;
+		const changed = await app.assetLoader.setMaterialXSetting( material, key, value, options );
+		if ( ! changed?.length ) return false;
+		await app.rebuildMaterials();
+		// rebuildMaterials leaves the light list alone: it would keep the emission each material had before.
+		const byUuid = new Map( changed.map( ( m ) => [ m.uuid, m ] ) );
+		const emission = [];
+		app._sdf?.materials?.forEach( ( record, materialIndex ) => {
+
+			const m = record && byUuid.get( record.uuid );
+			if ( m ) emission.push( { materialIndex, property: 'emissive', value: m.emissive }, { materialIndex, property: 'emissiveIntensity', value: m.emissiveIntensity } );
+
+		} );
+		if ( emission.length ) app._uploadEmissivePayload( app._sdf.updateMaterialsEmissive( emission ) );
+		return true;
+
+	} );
+	app._materialXEdits = run.catch( () => {} );
+	return run;
+
+}
+
 export async function rebuildMaterials( app, scene ) {
 
 	await app.ensureSceneResident();

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { Texture, Color, Vector2 } from 'three';
 
 vi.hoisted( () => {
@@ -667,6 +669,64 @@ describe( 'MaterialX documents on their own', () => {
 		expect( await names( withModel ) ).toBe( null );
 		expect( await names( new File( [ 'not a zip' ], 'notes.txt' ) ) ).toBe( null );
 		expect( loaded ).toEqual( [] );
+
+	} );
+
+	it( 'keeps the settings of the materials it reads, which bake again when set', async () => {
+
+		const { archives } = importer();
+		const text = `<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodegraph name="NG">
+    <input name="tiles" type="float" value="2" uiname="Tiles" uimin="1" uimax="8" />
+    <texcoord name="uv" type="vector2" />
+    <multiply name="t" type="vector2"><input name="in1" type="vector2" nodename="uv" /><input name="in2" type="float" interfacename="tiles" /></multiply>
+    <checkerboard name="c" type="color3"><input name="uvtiling" type="vector2" value="1, 1" /><input name="texcoord" type="vector2" nodename="t" /></checkerboard>
+    <output name="base" type="color3" nodename="c" />
+  </nodegraph>
+  <standard_surface name="S" type="surfaceshader"><input name="base_color" type="color3" nodegraph="NG" output="base" /></standard_surface>
+  <surfacematerial name="Board" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S" /></surfacematerial>
+</materialx>`;
+		const [ { material } ] = await archives.readMaterials( new File( [ text ], 'board.mtlx' ) );
+		const [ tiles ] = archives.materialXSettings( material );
+		expect( [ tiles.label, tiles.value, tiles.min, tiles.max ] ).toEqual( [ 'Tiles', 2, 1, 8 ] );
+		const before = material.map;
+		expect( await archives.setMaterialXSetting( material, tiles.key, 4 ) ).toEqual( [ material ] );
+		expect( material.map ).not.toBe( before );
+		expect( archives.materialXSettings( material )[ 0 ].value ).toBe( 4 );
+		// A material read some other way has none.
+		expect( archives.materialXSettings( before ) ).toBe( null );
+
+	} );
+
+	it( 'lets a document\'s other materials go while one of them is kept', async () => {
+
+		setFlagsFromString( '--expose_gc' );
+		const gc = runInNewContext( 'gc' );
+		const { archives } = importer();
+		const graph = ( n ) => `<nodegraph name="NG${n}">
+    <input name="tiles" type="float" value="${n}" uiname="Tiles" />
+    <texcoord name="uv" type="vector2" />
+    <multiply name="t" type="vector2"><input name="in1" type="vector2" nodename="uv" /><input name="in2" type="float" interfacename="tiles" /></multiply>
+    <checkerboard name="c" type="color3"><input name="uvtiling" type="vector2" value="1, 1" /><input name="texcoord" type="vector2" nodename="t" /></checkerboard>
+    <output name="base" type="color3" nodename="c" />
+  </nodegraph>
+  <standard_surface name="S${n}" type="surfaceshader"><input name="base_color" type="color3" nodegraph="NG${n}" output="base" /></standard_surface>
+  <surfacematerial name="M${n}" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S${n}" /></surfacematerial>`;
+		const read = await archives.readMaterials( new File( [ `<?xml version="1.0"?>\n<materialx version="1.39">${graph( 2 )}${graph( 3 )}</materialx>` ], 'two.mtlx' ) );
+		const kept = read[ 0 ].material;
+		const other = new WeakRef( read[ 1 ].material );
+		read.length = 0;
+		for ( let i = 0; i < 8 && other.deref(); i ++ ) {
+
+			await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+			gc();
+
+		}
+
+		expect( other.deref() ).toBeUndefined();
+		const [ tiles ] = archives.materialXSettings( kept );
+		expect( await archives.setMaterialXSetting( kept, tiles.key, 5 ) ).toEqual( [ kept ] );
 
 	} );
 

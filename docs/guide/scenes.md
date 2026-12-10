@@ -105,8 +105,12 @@ A MaterialX document (`.mtlx`, versions 1.37 to 1.39) is read as a USD layer, as
 scene can reference its materials (`@looks.mtlx@</MaterialX/Materials/Wood>`), and a document loaded on its own — a
 loose `.mtlx`, or a folder or archive of documents and their textures with no other model — shows each material on a
 sphere 1 m across, in a grid, named for the material. Beside a model or a USD layer, a document is left to them. Read:
-Standard Surface, OpenPBR, glTF PBR, UsdPreviewSurface and `surface` over BSDF nodes, with the nodes the USD importer
-reads (images and their placement, channel picks, arithmetic on constants, normal and height maps); `fileprefix`,
+Standard Surface, OpenPBR, glTF PBR, UsdPreviewSurface and `surface` over BSDF nodes. An input that is a constant or an
+image (placed, scaled, a channel picked) is read as it is; any other graph over texture coordinates — noise, patterns,
+blends, colour adjustments, conditionals, maths on several images — is computed with MaterialX's standard nodes and
+baked into a texture when the material loads, in workers where the page is cross-origin isolated. A graph that reads
+the surface's position or normal (solid noise, procedural bumps) is baked into each mesh's own uvs, so a mesh
+without uvs keeps the input's default. The load says what it left out. `fileprefix`,
 `colorspace` and `[token]` file names as MaterialX resolves them, and `xi:include` (followed from where each include
 sits, nested ones too), and nodes a document defines itself (a nodedef implemented by a node graph). Not read: looks
 (material assignments).
@@ -121,6 +125,31 @@ await engine.rebuildMaterials();
 `readMaterials` takes a `.mtlx`, a zip, or a folder as `loadFile` does, and returns null where it holds no MaterialX
 material or holds a model or USD layer. The app does this when a `.mtlx` or a zip of one is dropped on an object: the
 first material goes on it and on every part sharing its material.
+
+A material read this way, or from a document opened on its own, keeps its **MaterialX settings**: the inputs its
+document's node graphs declare (with the document's label, folder and range — `uiname`, `uifolder`, `uimin` /
+`uimax`, `uisoftmin` / `uisoftmax`), or, where it declares none, its named constants (AMD's library names its tiling,
+roughness range, dust and scratch layers so). Setting one reads the material again with the value, bakes what it bakes
+again, and puts the result on the same material object, so every mesh wearing it changes; then the scene's materials
+are rebuilt. A USD scene's materials have none.
+
+```js
+const settings = engine.materialXSettings( material ); // [{ key, label, group, type, value, min, max, softMin, softMax }] or null
+await engine.setMaterialXSetting( material, settings[ 0 ].key, 4 ); // resolves true when the material changed
+```
+
+Edits run one at a time. An edit that a newer value of the same setting replaces before it starts is skipped (it
+resolves false), so a slider can send every step of a drag. Send those steps with `{ draft: true }`: they bake at half
+size, a quarter of the work, and the same value sent again without it bakes in full. In Chrome a draft step of
+MuTracer's brick wall takes 0.06 s, a full edit 0.16 s.
+
+```js
+slider.oninput = () => engine.setMaterialXSetting( material, key, +slider.value, { draft: true } );
+slider.onchange = () => engine.setMaterialXSetting( material, key, +slider.value );
+```
+
+`type` is `'float'`, `'integer'`, `'boolean'`, `'vector2'`–`'vector4'` or `'color3'` / `'color4'` (linear); a vector or
+colour is set as an array. The app shows them at the top of the Material tab, under MaterialX.
 
 ### Loading part of a scene archive
 

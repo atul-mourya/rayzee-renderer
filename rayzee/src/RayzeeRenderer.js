@@ -1086,6 +1086,38 @@ export class RayzeeRenderer extends EventDispatcher {
 	}
 
 	/**
+	 * A MaterialX material's settings, as its document gives them: its node graphs' own inputs, or where it has none its
+	 * named constants (AMD's library: tiling, roughness range, dust…). Kept for materials `readMaterials` returns and
+	 * for documents opened on their own; null for any other material.
+	 * @param {import('three').Material} material
+	 * @returns {Array<{key: string, label: string, group: string|null, type: string, value: number|boolean|number[],
+	 *   min: number|null, max: number|null, softMin: number|null, softMax: number|null}>|null}
+	 */
+	materialXSettings( material ) {
+
+		return this.assetLoader.materialXSettings( material );
+
+	}
+
+	/**
+	 * Sets one of a material's MaterialX settings (its `key` from materialXSettings): the material is read again with
+	 * the value, what it bakes baked again, and its look put on the same material object, then the scene's materials
+	 * rebuilt, one edit at a time. An edit that a later one of the same setting replaces before it starts is skipped, so
+	 * a host may send every step of a drag, each with `draft` (baked at half size, a quarter of the work), then the last
+	 * value without it. Resolves true when the material changed (false when skipped).
+	 * @param {import('three').Material} material
+	 * @param {string} key
+	 * @param {number|boolean|number[]} value
+	 * @param {{draft?: boolean}} [options]
+	 * @returns {Promise<boolean>}
+	 */
+	setMaterialXSetting( material, key, value, options ) {
+
+		return SceneEdits.setMaterialXSetting( this, material, key, value, options );
+
+	}
+
+	/**
 	 * Loads example models by index.
 	 * @param {number} index
 	 * @param {Array} modelFiles

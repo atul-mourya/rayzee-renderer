@@ -282,14 +282,22 @@ class Prim {
 
 	property( name ) {
 
+		let found = null;
 		for ( const [ , spec ] of this.sites ) {
 
 			const prop = spec.props?.get( name );
-			if ( prop && ( prop.hasValue || prop.timeSamples ) ) return prop;
+			if ( prop && ( prop.hasValue || prop.timeSamples ) ) {
+
+				found = prop;
+				break;
+
+			}
 
 		}
 
-		return null;
+		// A value the host set since (USDStage.override), over every layer's; a load sets none.
+		const over = this.stage.overrides.size ? this.stage.overrides.get( `${this.path}.${name}` ) : undefined;
+		return over ? { ...found, hasValue: true, value: over.value, timeSamples: null } : found;
 
 	}
 
@@ -404,6 +412,8 @@ export class USDStage {
 
 		this.files = files;
 		this.warn = warn;
+		// Values set after the stage was read, by `${prim path}.${property}` (override), stronger than any layer's.
+		this.overrides = new Map();
 		this._layers = new Map();
 		this._stacks = new Map();
 		this._prims = new Map();
@@ -411,6 +421,14 @@ export class USDStage {
 		this.omittedArcs = 0;
 		this.root = null;
 		this.pseudoRoot = null;
+
+	}
+
+	/** Sets a property's value over every layer's opinion, as a session layer would; `undefined` takes it back. */
+	override( path, name, value ) {
+
+		if ( value === undefined ) this.overrides.delete( `${path}.${name}` );
+		else this.overrides.set( `${path}.${name}`, { value } );
 
 	}
 

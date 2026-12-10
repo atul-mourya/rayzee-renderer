@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Box3, Vector3 } from 'three';
+import { Box3, Vector3, Color } from 'three';
 import { Slider } from "@/components/ui/slider";
 import { Row } from "@/components/ui/row";
 import { ColorInput } from "@/components/ui/colorinput";
@@ -198,6 +198,180 @@ function findVolume( object ) {
 
 	} );
 	return volume;
+
+}
+
+// A setting's slider: its track over the document's soft range, else its hard one, else 0–1 for a value in it, else up
+// to the power of ten past twice the value; typed values limited only by the hard range.
+function settingSlider( { min, max, softMin, softMax, value, type } ) {
+
+	const v = Number( value ) || 0;
+	const top = Math.abs( v ) <= 1 ? 1 : 10 ** Math.ceil( Math.log10( Math.abs( v ) * 2 ) );
+	const lo = softMin ?? min ?? ( v < 0 ? - top : 0 );
+	let hi = softMax ?? max ?? Math.max( top, lo + 1 );
+	if ( ! ( hi > lo ) ) hi = lo + Math.max( 1, Math.abs( lo ) );
+	const step = type === 'integer' ? 1 : 10 ** Math.floor( Math.log10( ( hi - lo ) / 100 ) );
+	return { min: min ?? - 1e9, max: max ?? 1e9, sliderMin: lo, sliderMax: hi, step, precision: Math.max( 0, - Math.round( Math.log10( step ) ) ) };
+
+}
+
+// A vector's drag step and precision: a tenth of its largest part's power of ten (16 tiles step by 1, 0.5 by 0.01).
+function settingStep( value ) {
+
+	const step = 10 ** ( Math.floor( Math.log10( Math.max( 0.1, ...value.map( Math.abs ) ) ) ) - 1 );
+	return { step, precision: Math.max( 2, - Math.round( Math.log10( step ) ) ) };
+
+}
+
+// Linear colours as the picker's sRGB hex, scaled into 0–1 by their brightest channel (an emission past 1 keeps it).
+const peakOf = ( rgb ) => Math.max( 1, rgb[ 0 ], rgb[ 1 ], rgb[ 2 ] );
+const linearHex = ( rgb ) => {
+
+	const p = peakOf( rgb );
+	return `#${new Color().setRGB( rgb[ 0 ] / p, rgb[ 1 ] / p, rgb[ 2 ] / p ).getHexString()}`;
+
+};
+
+/**
+ * A MaterialX material's own settings — its document's inputs, or its named constants (engine: materialXSettings).
+ * Every change goes to the engine as it happens (setMaterialXSetting), which reads the material again and bakes it,
+ * skipping a value a newer one replaced while it worked: a drag's steps as drafts (half size), then the value let go
+ * in full; a colour or a number in full once it rests.
+ */
+function MaterialXSettings( { material } ) {
+
+	const [ settings, setSettings ] = useState( () => getApp()?.materialXSettings?.( material ) ?? null );
+	// Tracks and steps fixed when first shown: worked out from the value as it moved, a track rescaled under the pointer.
+	const [ scales ] = useState( () => new Map( ( settings ?? [] ).map( ( s ) => [ s.key,
+		s.type === 'float' || s.type === 'integer' ? settingSlider( s ) : /^vector/.test( s.type ) ? settingStep( s.value ) : null ] ) ) );
+	const [ busy, setBusy ] = useState( false );
+	const inFlight = useRef( 0 );
+	const sent = useRef( new Map() );
+
+	// Changes resting before their full bake, by setting: { value, timer }.
+	const resting = useRef( new Map() );
+
+	const send = useCallback( ( key, value, draft = false ) => {
+
+		const app = getApp();
+		if ( ! app?.setMaterialXSetting ) return;
+		// A slider's let-go comes twice (pointer up, capture lost).
+		const text = `${draft}|${JSON.stringify( value )}`;
+		if ( sent.current.get( key ) === text ) return;
+		sent.current.set( key, text );
+		setSettings( ( list ) => list.map( ( s ) => ( s.key === key ? { ...s, value } : s ) ) );
+		inFlight.current ++;
+		setBusy( true );
+		app.setMaterialXSetting( material, key, value, { draft } ).then( ( changed ) => {
+
+			if ( changed ) window.dispatchEvent( new CustomEvent( 'MaterialUpdate', { detail: { material, source: 'materialx' } } ) );
+
+		} ).catch( ( error ) => {
+
+			sent.current.delete( key );
+			console.warn( 'MaterialX setting:', error );
+
+		} ).finally( () => {
+
+			if ( -- inFlight.current ) return;
+			setBusy( false );
+			// The engine's values once all are applied (a whole number rounded, a failed read put back).
+			setSettings( app.materialXSettings( material ) );
+
+		} );
+
+	}, [ material ] );
+
+	const settle = useCallback( ( key, value ) => {
+
+		send( key, value, true );
+		clearTimeout( resting.current.get( key )?.timer );
+		resting.current.set( key, { value, timer: setTimeout( () => {
+
+			resting.current.delete( key );
+			send( key, value );
+
+		}, 250 ) } );
+
+	}, [ send ] );
+
+	// Leaving the section (another object chosen) bakes in full what was still resting.
+	useEffect( () => () => {
+
+		for ( const [ key, { value, timer } ] of resting.current ) {
+
+			clearTimeout( timer );
+			getApp()?.setMaterialXSetting?.( material, key, value ).catch( ( error ) => console.warn( 'MaterialX setting:', error ) );
+
+		}
+
+		resting.current.clear();
+
+	}, [ material ] );
+
+	if ( ! settings?.length ) return null;
+	const groups = [];
+	for ( const s of settings ) {
+
+		const group = groups.find( ( g ) => g.name === s.group );
+		if ( group ) group.list.push( s );
+		else groups.push( { name: s.group, list: [ s ] } );
+
+	}
+
+	const control = ( s ) => {
+
+		if ( s.type === 'float' || s.type === 'integer' ) {
+
+			return <Slider label={s.label} {...scales.get( s.key )} value={[ s.value ]} onValueChange={( [ v ] ) => send( s.key, v, true )} onFinishChange={( v ) => send( s.key, v )} />;
+
+		}
+
+		if ( s.type === 'boolean' ) return <Switch label={s.label} checked={!! s.value} onCheckedChange={( v ) => send( s.key, v )} />;
+		if ( s.type === 'color3' || s.type === 'color4' ) {
+
+			const onChange = ( hex ) => {
+
+				// Only a whole colour: a hex half typed is not white.
+				if ( ! /^#[0-9a-f]{6}$/i.test( hex ) ) return;
+				const peak = peakOf( s.value );
+				const rgb = new Color( hex ).toArray().map( ( c ) => c * peak );
+				settle( s.key, s.type === 'color4' ? [ ...rgb, s.value[ 3 ] ?? 1 ] : rgb );
+
+			};
+
+			return <ColorInput label={s.label} value={linearHex( s.value )} onChange={onChange} />;
+
+		}
+
+		const { step, precision } = scales.get( s.key );
+		return (
+			<Row className="w-full">
+				<div className="control-label truncate">{s.label}</div>
+				<div className="flex gap-1">
+					{s.value.map( ( v, k ) => (
+						<NumberInput key={k} value={v} step={step} precision={precision} onValueChange={( x ) => settle( s.key, s.value.map( ( old, i ) => ( i === k ? x : old ) ) )} />
+					) )}
+				</div>
+			</Row>
+		);
+
+	};
+
+	return (
+		<>
+			<div className="control-label" title="This material's own settings, from its MaterialX document. Changing one bakes its textures again.">
+				MaterialX{busy ? ' · updating…' : ''}
+			</div>
+			{groups.map( ( g ) => (
+				<div key={g.name ?? ''} className="space-y-3">
+					{g.name && <div className="control-hint">{g.name}</div>}
+					{g.list.map( ( s ) => <Row key={s.key}>{control( s )}</Row> )}
+				</div>
+			) )}
+			<Separator />
+		</>
+	);
 
 }
 
@@ -704,6 +878,7 @@ const MaterialTab = () => {
 
 				{/* Properties Tab */}
 				<TabsContent value="properties" className="flex-1 min-h-0 overflow-y-auto mx-2 py-2 space-y-3">
+					<MaterialXSettings key={selectedObject.material.uuid} material={selectedObject.material} />
 					{/* Basic Properties (always visible) */}
 					{MATERIAL_PROPERTIES.basic.map( ( [ property, config ] ) => renderPropertyComponent( property, config ) )}
 					<Separator />

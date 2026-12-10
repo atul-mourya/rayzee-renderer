@@ -9,10 +9,13 @@ import {
 	Matrix4, Quaternion, Vector3, Euler, Color, MeshPhysicalMaterial, DoubleSide, PerspectiveCamera, OrthographicCamera,
 	RectAreaLight, DirectionalLight, PointLight, SpotLight, SRGBColorSpace, NoColorSpace, RepeatWrapping,
 	ClampToEdgeWrapping, MirroredRepeatWrapping, BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry,
-	CapsuleGeometry, PlaneGeometry, LatheGeometry, Vector2,
+	CapsuleGeometry, PlaneGeometry, LatheGeometry, Vector2, DataTexture, RGBAFormat,
 } from 'three';
 import { cloneMaterial, lensEffects } from '../pbrt/PBRTSceneBuilder.js';
 import { mixMaterials } from '../pbrt/PBRTMaterials.js';
+import { srgbByte } from '../pbrt/PBRTTextureBake.js';
+import { compileGraph, nodeInputs, imageSampler, bakeGraphRows, bakeMeshRows, packGraph, simplifyGraph } from './MaterialXGraph.js';
+import { timeSlicer } from '../../../Platform.js';
 
 const DEG = Math.PI / 180;
 const GRID = 1 / 255;
@@ -63,6 +66,8 @@ const mtlxNode = id => {
 
 // The MaterialX surfaces read here, and the method each goes to.
 const MTLX_SURFACES = { open_pbr_surface: 'openPbrSurface', standard_surface: 'standardSurface', gltf_pbr: 'gltfPbrSurface', UsdPreviewSurface: 'previewSurface', surface: 'bsdfSurface', mix: 'mixSurface' };
+// The surfaces whose inputs a graph the readers cannot fold exactly is baked for (mtlxRead).
+const MTLX_BAKED = new Set( [ 'open_pbr_surface', 'standard_surface', 'gltf_pbr', 'UsdPreviewSurface' ] );
 const MTLX_ADDRESS = { periodic: 'repeat', mirror: 'mirror', clamp: 'clamp', constant: 'black' };
 // A UV set's placement as an affine map, u' = a·u + b·v + c and v' = d·u + e·v + f.
 const UV_IDENTITY = [ 1, 0, 0, 0, 1, 0 ];
@@ -96,6 +101,254 @@ function uvRotate( m, degrees ) {
 		c * m[ 0 ] + s * m[ 3 ], c * m[ 1 ] + s * m[ 4 ], c * m[ 2 ] + s * m[ 5 ],
 		c * m[ 3 ] - s * m[ 0 ], c * m[ 4 ] - s * m[ 1 ], c * m[ 5 ] - s * m[ 2 ],
 	];
+
+}
+
+// ── MaterialX graphs baked (MaterialXGraph) ──────────────────
+
+// A node's output type from its nodedef id: its first type, the last for a convert, float for a reduction.
+// Nodes whose id names an input's type, not their output's (ND_normalmap_float: the scale's).
+const MTLX_VECTOR3 = new Set( [ 'normalmap', 'heighttonormal', 'bump' ] );
+// MaterialX's nodedef names for its logic nodes.
+const MTLX_ALIAS = { logical_and: 'and', logical_or: 'or', logical_not: 'not', logical_xor: 'xor' };
+const MTLX_REDUCTIONS = new Set( [ 'extract', 'dotproduct', 'magnitude', 'distance', 'separate2', 'separate3', 'separate4' ] );
+function mtlxOutputType( id ) {
+
+	const node = mtlxNode( id );
+	const types = id.slice( 3 + node.length ).match( /(?:float|integer|boolean|string|filename|color3|color4|vector2|vector3|vector4|matrix33|matrix44)(?:FA|I|B)?/g ) ?? [];
+	if ( MTLX_VECTOR3.has( node ) ) return 'vector3';
+	if ( MTLX_REDUCTIONS.has( node ) || ! types.length ) return 'float';
+	if ( node === 'convert' ) return types[ types.length - 1 ].replace( /(FA|I|B)$/, '' );
+	return types[ 0 ].replace( /(FA|I|B)$/, '' );
+
+}
+
+// A baked map's side at most (texels): a 4096² one is 64 MB a map on the GPU.
+const MTLX_BAKE_MAX = 2048;
+// Graphs over a surface's position: a map's side for one mesh, texels filled past a chart's edge, meshes a material.
+const MTLX_MESH_SIZE = 1024;
+const MTLX_MESH_PAD = 4;
+const MTLX_MESH_BAKES = 64;
+const MTLX_GEOMETRIC = new Set( [ 'texcoord', 'position', 'normal', 'tangent', 'bitangent', 'geomcolor', 'geompropvalue' ] );
+// rotate3d's axis is z (its default is y): a turn of the uv plane, which the readers fold.
+const aboutZ = ( axis = [ 0, 1, 0 ] ) => Math.abs( axis[ 0 ] ) < 1e-6 && Math.abs( axis[ 1 ] ) < 1e-6;
+const MTLX_PASS = new Set( [ 'convert', 'extract', 'separate2', 'separate3', 'separate4', 'dot' ] );
+
+/**
+ * What a graph's output is to the readers, which fold it exactly only as: 'constant'; 'uv', a texture coordinate
+ * placed by constants; 'texture', one image at such a coordinate, scaled by constants (a float one also moved and
+ * clamped by them). Anything else is 'graph'.
+ */
+function mtlxKind( ref, memo = new Map() ) {
+
+	const { node } = ref;
+	if ( memo.has( node ) ) return memo.get( node );
+	memo.set( node, 'graph' );
+	const kinds = new Map( Object.entries( node.inputs ).map( ( [ n, i ] ) => [ n, i.node ? mtlxKind( i, memo ) : 'constant' ] ) );
+	const of = ( n ) => kinds.get( n ) ?? 'constant';
+	const rest = ( ...names ) => [ ...kinds ].every( ( [ n, k ] ) => names.includes( n ) || k === 'constant' );
+	const pair = ( k ) => ( of( 'in1' ) === k && of( 'in2' ) === 'constant' ) || ( of( 'in2' ) === k && of( 'in1' ) === 'constant' );
+	const float = node.type === 'float';
+	const c = node.category;
+	let kind = 'graph';
+	if ( c === 'texcoord' ) kind = ( node.inputs.index?.value ?? 0 ) === 0 ? 'uv' : 'graph';
+	else if ( c === 'image' || c === 'tiledimage' ) kind = ( ! node.inputs.texcoord || of( 'texcoord' ) === 'uv' ) && rest( 'texcoord' ) ? 'texture' : 'graph';
+	else if ( c === 'place2d' && of( 'texcoord' ) === 'uv' && rest( 'texcoord' ) ) kind = 'uv';
+	else if ( c === 'rotate2d' && of( 'in' ) === 'uv' && rest( 'in' ) ) kind = 'uv';
+	else if ( c === 'convert' && of( 'in' ) === 'uv' ) kind = 'uv';
+	else if ( c === 'rotate3d' && of( 'in' ) === 'uv' && rest( 'in' ) && aboutZ( node.inputs.axis?.value ) ) kind = 'uv';
+	else if ( ( c === 'multiply' || c === 'add' ) && pair( 'uv' ) ) kind = 'uv';
+	else if ( ( c === 'divide' || c === 'subtract' ) && of( 'in1' ) === 'uv' && of( 'in2' ) === 'constant' ) kind = 'uv';
+	else if ( c === 'multiply' && pair( 'texture' ) ) kind = 'texture';
+	else if ( c === 'divide' && of( 'in1' ) === 'texture' && of( 'in2' ) === 'constant' ) kind = 'texture';
+	else if ( float && ( c === 'add' || c === 'subtract' || c === 'min' || c === 'max' ) && pair( 'texture' ) ) kind = 'texture';
+	else if ( float && ( c === 'clamp' || c === 'invert' ) && of( 'in' ) === 'texture' && rest( 'in' ) ) kind = 'texture';
+	else if ( MTLX_PASS.has( c ) && of( 'in' ) === 'texture' && rest( 'in' ) ) kind = 'texture';
+	else if ( ( c === 'normalmap' || c === 'heighttonormal' ) && of( 'in' ) === 'texture' && of( 'scale' ) === 'constant' ) kind = 'texture';
+	else if ( c === 'bump' && of( 'height' ) === 'texture' && of( 'scale' ) === 'constant' ) kind = 'texture';
+	else if ( ! MTLX_GEOMETRIC.has( c ) && c !== 'image' && c !== 'tiledimage' && [ ...kinds.values() ].every( ( k ) => k === 'constant' )
+		&& ! Object.entries( nodeInputs( c, node.type ) ?? {} ).some( ( [ n, d ] ) => typeof d === 'string' && d.startsWith( '@' ) && ! node.inputs[ n ] ) ) kind = 'constant';
+	memo.set( node, kind );
+	return kind;
+
+}
+
+// The nodes the readers fold over constants themselves (mtlxOutput).
+const MTLX_FOLDED = new Set( [
+	'constant', 'dot', 'convert', 'extract', 'separate2', 'separate3', 'separate4', 'combine2', 'combine3', 'combine4', 'mix', 'multiply',
+	'divide', 'add', 'subtract', 'min', 'max', 'power', 'modulo', 'invert', 'clamp', 'hsvadjust',
+] );
+
+/** Every node behind `root`. */
+function mtlxNodes( root ) {
+
+	const seen = new Set();
+	const walk = ( { node } ) => {
+
+		if ( seen.has( node ) ) return;
+		seen.add( node );
+		for ( const input of Object.values( node.inputs ) ) if ( input.node ) walk( input );
+
+	};
+
+	walk( root );
+	return [ ...seen ];
+
+}
+
+/**
+ * What a normal input's graph bakes: what its normal map or height reads, the map's scale the material's (`normal`:
+ * `{ kind: 'normal' | 'height', scale }`), or a normal the graph computes in the surface's space (`kind: 'world'`,
+ * baked per mesh into its tangent frame). Any other input is its graph. Null for a normal map whose scale a graph drives.
+ */
+function mtlxNormalOf( root, name, preview = false ) {
+
+	const constant = ( node, input ) => {
+
+		const v = node.inputs[ input ];
+		if ( v?.node ) return NaN;
+		return v === undefined ? 1 : isNum( v.value ) ? v.value : Array.isArray( v.value ) ? v.value[ 0 ] : NaN;
+
+	};
+
+	const c = root.node.category;
+	if ( c === 'normalmap' || c === 'heighttonormal' || c === 'bump' ) {
+
+		const from = root.node.inputs[ c === 'bump' ? 'height' : 'in' ];
+		let inner = from, normal = { kind: c === 'normalmap' ? 'normal' : 'height', scale: constant( root.node, 'scale' ) };
+		if ( c === 'normalmap' && from?.node?.category === 'heighttonormal' ) {
+
+			inner = from.node.inputs.in;
+			normal = { kind: 'height', scale: constant( from.node, 'scale' ) * constant( root.node, 'scale' ) };
+
+		}
+
+		return inner?.node && Number.isFinite( normal.scale ) ? { inner, normal } : null;
+
+	}
+
+	// UsdPreviewSurface's normal is a tangent-space one; the others' a normal in the surface's space.
+	if ( /normal$/.test( name ) && root.node.type === 'vector3' && ! preview ) return { inner: root, normal: { kind: 'world', scale: 1 } };
+	return { inner: root, normal: null };
+
+}
+
+/**
+ * The texture coordinates a graph reads, as the refs where a placed coordinate ('uv') meets the rest of the graph;
+ * `null` stands for the coordinate itself (an input left at its default).
+ */
+function mtlxUVFrontier( root ) {
+
+	const memo = new Map(), seen = new Set(), out = [];
+	const walk = ( { node } ) => {
+
+		if ( seen.has( node ) ) return;
+		seen.add( node );
+		for ( const [ name, dflt ] of Object.entries( nodeInputs( node.category, node.type ) ?? {} ) ) if ( dflt === '@uv' && ! node.inputs[ name ] ) out.push( null );
+		for ( const input of Object.values( node.inputs ) ) {
+
+			if ( ! input.node ) continue;
+			if ( mtlxKind( input, memo ) === 'uv' ) out.push( input );
+			else walk( input );
+
+		}
+
+	};
+
+	if ( mtlxKind( root, memo ) === 'uv' ) out.push( root );
+	else walk( root );
+	return out;
+
+}
+
+/** A placed texture coordinate's affine map (UV_IDENTITY's layout), read off three points. */
+function mtlxAffine( ref ) {
+
+	if ( ! ref ) return UV_IDENTITY;
+	const program = compileGraph( ref );
+	const at = ( u, v ) => {
+
+		program.point.uv[ 0 ] = u; program.point.uv[ 1 ] = v;
+		return Array.from( program.run() );
+
+	};
+
+	const o = at( 0, 0 ), x = at( 1, 0 ), y = at( 0, 1 );
+	return [ x[ 0 ] - o[ 0 ], y[ 0 ] - o[ 0 ], o[ 0 ], x[ 1 ] - o[ 1 ], y[ 1 ] - o[ 1 ], o[ 1 ] ];
+
+}
+
+function invertAffine( m ) {
+
+	const det = m[ 0 ] * m[ 4 ] - m[ 1 ] * m[ 3 ];
+	if ( ! ( Math.abs( det ) > 1e-12 ) ) return null;
+	const a = m[ 4 ] / det, b = - m[ 1 ] / det, d = - m[ 3 ] / det, e = m[ 0 ] / det;
+	return [ a, b, - ( a * m[ 2 ] + b * m[ 5 ] ), d, e, - ( d * m[ 2 ] + e * m[ 5 ] ) ];
+
+}
+
+// Texels no triangle covers take the mean of their covered neighbours, `passes` rings out from each chart, so a
+// bilinear lookup at a chart's edge does not reach the background.
+function dilate( values, covered, size, channels, passes ) {
+
+	const next = new Uint8Array( covered.length );
+	for ( let pass = 0; pass < passes; pass ++ ) {
+
+		next.set( covered );
+		let grew = false;
+		for ( let y = 0; y < size; y ++ ) for ( let x = 0; x < size; x ++ ) {
+
+			const t = y * size + x;
+			if ( covered[ t ] ) continue;
+			let count = 0;
+			for ( const [ dx, dy ] of NEIGHBOURS ) {
+
+				const nx = x + dx, ny = y + dy;
+				if ( nx < 0 || ny < 0 || nx >= size || ny >= size || ! covered[ ny * size + nx ] ) continue;
+				const s = ny * size + nx;
+				for ( let k = 0; k < channels; k ++ ) values[ channels * t + k ] += values[ channels * s + k ];
+				count ++;
+
+			}
+
+			if ( ! count ) continue;
+			for ( let k = 0; k < channels; k ++ ) values[ channels * t + k ] /= count;
+			next[ t ] = 1;
+			grew = true;
+
+		}
+
+		covered.set( next );
+		if ( ! grew ) break;
+
+	}
+
+}
+
+const NEIGHBOURS = [[ 1, 0 ], [ - 1, 0 ], [ 0, 1 ], [ 0, - 1 ]];
+
+// A setting's type from its USD attribute's (MaterialX's type names), and the types a setting can be.
+const MTLX_USD_TYPES = {
+	float: 'float', double: 'float', half: 'float', int: 'integer', bool: 'boolean', float2: 'vector2', double2: 'vector2',
+	float3: 'vector3', double3: 'vector3', vector3f: 'vector3', normal3f: 'vector3', point3f: 'vector3', color3f: 'color3',
+	float4: 'vector4', color4f: 'color4',
+};
+const SETTING_TYPES = new Set( [ 'float', 'integer', 'boolean', 'vector2', 'vector3', 'vector4', 'color3', 'color4' ] );
+
+// A mesh's arrays, which the build frees once merged: copies, for bakes a MaterialX setting makes again.
+function meshParamsCopy( params ) {
+
+	const copy = ( p ) => p && { ...p, value: p.value.slice() };
+	return { P: copy( params.P ), indices: copy( params.indices ), uv: copy( params.uv ), N: copy( params.N ) };
+
+}
+
+// A setting's name as a label: words split at underscores and lower-to-upper steps, the first capitalised.
+function settingLabel( name ) {
+
+	const words = name.replace( /_/g, ' ' ).replace( /([a-z0-9])([A-Z])/g, '$1 $2' ).replace( /([A-Z])([A-Z][a-z])/g, '$1 $2' ).trim().split( /\s+/ ).filter( Boolean );
+	if ( ! words.length ) return name;
+	return words.map( ( w, i ) => ( i === 0 ? w[ 0 ].toUpperCase() + w.slice( 1 ) : /^[A-Z]{2,}$/.test( w ) ? w : w.toLowerCase() ) ).join( ' ' );
 
 }
 
@@ -548,7 +801,7 @@ function thinCurves( curve, rate, salt ) {
 export class USDSceneReader {
 
 	/** `pause( prims, counting )` is awaited every 256 prims, `counting` during the counting pass. */
-	constructor( stage, { maxTriangles = Infinity, maxPlacements = Infinity, curveSteps = 2, resolveImage = async () => null, warn = () => {}, pause = null, bakes = null } = {} ) {
+	constructor( stage, { maxTriangles = Infinity, maxPlacements = Infinity, curveSteps = 2, resolveImage = async () => null, warn = () => {}, pause = null, bakes = null, keepMaterialX = false } = {} ) {
 
 		this.stage = stage;
 		this.pause = pause;
@@ -559,6 +812,22 @@ export class USDSceneReader {
 		this.resolveImage = resolveImage;
 		// The scene builder's bakes (bakeTextureMix, bakeMaterialMix) for mixes a texture drives.
 		this.bakes = bakes;
+		// Graphs over a surface's position by its material, and that material per geometry once baked (mtlxMeshMaterial).
+		this._mtlxMeshJobs = new WeakMap();
+		// Graph terms handed to a surface's readers that none has taken yet (said once the surface is read).
+		this._mtlxUnread = new Set();
+		// Each graph's bake once a use (mtlxBake).
+		this._mtlxBakes = new Map();
+		// Each image's pixels, read once for every bake.
+		this._mtlxPixels = new WeakMap();
+		// Bakes at half a side, a quarter of the texels (a settings drag's steps: MaterialXEditor).
+		this.mtlxDraft = false;
+		// With `keepMaterialX`, the Material prim each material was read from, and the geometry a per-mesh copy was
+		// baked for: what MaterialX settings edits read again (MaterialXEditor).
+		this.keepMaterialX = keepMaterialX;
+		this.materialPaths = new WeakMap();
+		this.meshCopies = new WeakMap();
+		this._mtlxMeshBaked = new WeakMap();
 		this.warn = warn;
 		this.ir = emptyIR();
 		this.cameras = [];
@@ -569,7 +838,7 @@ export class USDSceneReader {
 		this.prototypes = new Map();
 		this._surfaces = new Map();
 		this._colored = new Map();
-		this._wrappers = new Map();
+		this._wrappers = new WeakMap();
 		this._ptexMaterials = new Map();
 		this._images = new Map();
 		this._handed = new WeakSet();
@@ -1131,7 +1400,7 @@ export class USDSceneReader {
 			const known = this._geometries.get( key );
 			if ( known ) {
 
-				const shape = this.shape( prim, 'trianglemesh', known.params, material );
+				const shape = this.shape( prim, 'trianglemesh', known.params, await this.mtlxMeshMaterial( material, known.params, key ) );
 				known.shapes.push( shape );
 				out.shape( shape, matrix );
 				return;
@@ -1140,7 +1409,7 @@ export class USDSceneReader {
 
 			const params = this.meshParams( prim, null, uvSet, ptex );
 			if ( ! params ) return;
-			const shape = this.shape( prim, 'trianglemesh', params, material );
+			const shape = this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) );
 			this._geometries.set( key, { params, shapes: [ shape ] } );
 			out.shape( shape, matrix );
 			return;
@@ -1168,7 +1437,8 @@ export class USDSceneReader {
 
 			const { material, uvSet, ptex } = await this.materialFor( group.binding, prim, true );
 			const params = this.meshParams( prim, group.faces, uvSet, ptex );
-			if ( params ) out.shape( this.shape( prim, 'trianglemesh', params, material ), matrix );
+			const key = `${this.geometryKey( prim, uvSet, ptex )}|${group.faces[ 0 ]}|${group.faces.length}`;
+			if ( params ) out.shape( this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) ), matrix );
 
 		}
 
@@ -1302,7 +1572,7 @@ export class USDSceneReader {
 		if ( arrays.N ) params.N = param( arrays.N, 'normal' );
 		if ( arrays.uv ) params.uv = param( arrays.uv, 'point2' );
 		const { material } = await this.materialFor( binding, prim );
-		out.shape( this.shape( prim, 'trianglemesh', params, material ), matrix );
+		out.shape( this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, `gprim|${prim.path}` ) ), matrix );
 
 	}
 
@@ -1384,6 +1654,7 @@ export class USDSceneReader {
 
 			// Named for its Material prim, as other importers name theirs.
 			if ( surface?.material && ! surface.material.name ) surface.material.name = path.slice( path.lastIndexOf( '/' ) + 1 );
+			if ( surface?.material && this.keepMaterialX ) this.materialPaths.set( surface.material, path );
 			return surface;
 
 		} );
@@ -1405,15 +1676,21 @@ export class USDSceneReader {
 		// MaterialX first: where a material carries both, its preview surface is the simpler stand-in for viewers.
 		const mtlx = await this.stage.connectionSource( prim, 'outputs:mtlx:surface' );
 		const read = MTLX_SURFACES[ mtlxNode( mtlx?.prim.value( 'info:id' ) ?? 'ND_' ) ];
-		if ( read ) return this[ read ]( mtlx.prim );
+		if ( read ) {
+
+			const surface = this.mtlxMeshSettle( await this[ read ]( mtlx.prim ) );
+			this.mtlxSayUnread( mtlx.prim );
+			return surface;
+
+		}
 
 		for ( const output of [ 'outputs:ri:surface', 'outputs:surface', 'outputs:glslfx:surface' ] ) {
 
 			const source = await this.stage.connectionSource( prim, output );
 			const id = source?.prim.value( 'info:id' );
-			if ( id === 'PxrDisneyBsdf' ) return this.disney( source.prim );
-			if ( id === 'PxrSurface' ) return this.pxrSurface( source.prim );
-			if ( id === 'UsdPreviewSurface' ) return this.previewSurface( source.prim );
+			if ( id === 'PxrDisneyBsdf' ) return this.mtlxMeshSettle( await this.disney( source.prim ) );
+			if ( id === 'PxrSurface' ) return this.mtlxMeshSettle( await this.pxrSurface( source.prim ) );
+			if ( id === 'UsdPreviewSurface' ) return this.mtlxMeshSettle( await this.previewSurface( source.prim ) );
 
 		}
 
@@ -1422,10 +1699,18 @@ export class USDSceneReader {
 
 	}
 
-	async term( prim, name, hops = 0 ) {
+	/** An input as a term; `fold` keeps a MaterialX surface's input to the readers' folding, never a graph to bake. */
+	async term( prim, name, hops = 0, fold = false ) {
 
 		const attr = `inputs:${name}`;
 		const [ source ] = prim.connections( attr );
+		if ( source && hops === 0 && ! fold && this.bakes && MTLX_BAKED.has( mtlxNode( prim.value( 'info:id' ) ?? 'ND_' ) ) ) {
+
+			const read = await this.mtlxRead( prim, name );
+			if ( read ) return read;
+
+		}
+
 		if ( source && hops < 32 ) {
 
 			const dot = source.lastIndexOf( '.' );
@@ -1601,6 +1886,32 @@ export class USDSceneReader {
 
 	async applyColor( mat, slot, term, surface, mapSlot ) {
 
+		if ( term?.graph ) {
+
+			this._mtlxUnread.delete( term );
+			if ( term.mesh && mapSlot ) {
+
+				// White, so the weight the reader puts on the colour after this can be told (mtlxMeshSettle).
+				const fallback = mat[ slot ].clone();
+				mat[ slot ].setRGB( 1, 1, 1 );
+				return this.mtlxMeshLater( surface, { term, slot, mapSlot, use: 'color', fallback } );
+
+			}
+
+			const baked = mapSlot && ! term.mesh && await this.mtlxBake( term, 'color' );
+			if ( baked ) {
+
+				mat[ mapSlot ] = baked.map;
+				mat[ slot ].setRGB( baked.gain, baked.gain, baked.gain );
+				surface.uvSet = baked.uvSet;
+				return;
+
+			}
+
+			term = await this.term( term.prim, term.name, 0, true );
+
+		}
+
 		if ( ! term ) return;
 		if ( term.mixOf && mapSlot && await this.applyMix( mat, slot, term.mixOf, surface, mapSlot ) ) return;
 		if ( Array.isArray( term.value ) ) mat[ slot ].setRGB( term.value[ 0 ], term.value[ 1 ], term.value[ 2 ] );
@@ -1661,6 +1972,32 @@ export class USDSceneReader {
 	 * copied into it.
 	 */
 	async applyScalar( mat, slot, term, surface, mapSlot = null, channel = null ) {
+
+		if ( term?.graph ) {
+
+			this._mtlxUnread.delete( term );
+			if ( term.mesh && mapSlot ) return this.mtlxMeshLater( surface, { term, slot, mapSlot, use: 'scalar' } );
+			const baked = mapSlot && ! term.mesh && await this.mtlxBake( term, 'scalar' );
+			if ( baked ) {
+
+				mat[ mapSlot ] = baked.map;
+				mat[ slot ] = 1;
+				surface.uvSet = baked.uvSet;
+				return;
+
+			}
+
+			if ( ! mapSlot && ! term.mesh ) {
+
+				const value = await this.mtlxGraphMean( term );
+				if ( value !== null ) mat[ slot ] = value;
+				return;
+
+			}
+
+			term = await this.term( term.prim, term.name, 0, true );
+
+		}
 
 		if ( ! term ) return;
 		if ( typeof term.value === 'number' ) mat[ slot ] = term.value;
@@ -2175,21 +2512,673 @@ export class USDSceneReader {
 
 		}
 
-		const space = prim.propertyMeta( 'inputs:file', 'colorSpace' ) ?? prim.value( 'inputs:file:colorSpace' );
 		const mono = /_float$/.test( id );
 		return {
-			texture: {
-				path: file.path,
-				uvSet: st?.uv?.set ?? st?.primvar ?? 'st',
-				wrapS: MTLX_ADDRESS[ prim.value( 'inputs:uaddressmode' ) ] ?? 'repeat',
-				wrapT: MTLX_ADDRESS[ prim.value( 'inputs:vaddressmode' ) ] ?? 'repeat',
-				colorSpace: ! space ? 'auto' : /srgb/i.test( space ) ? 'sRGB' : 'raw',
-				scale: null,
-			},
+			texture: { ...this.mtlxImageFile( prim ), uvSet: st?.uv?.set ?? st?.primvar ?? 'st' },
 			channel: mono ? 'r' : 'rgb',
 			mono,
 			transform: m.every( ( v, i ) => Math.abs( v - UV_IDENTITY[ i ] ) < 1e-9 ) ? null : { matrix: m },
 		};
+
+	}
+
+	/** An image node's file and how it is read, its coordinates aside; null where it names none this reads. */
+	mtlxImageFile( prim ) {
+
+		const file = prim.assetPath( 'inputs:file' );
+		if ( ! file?.path || /<udim>/i.test( file.asset ) ) return null;
+		const space = prim.propertyMeta( 'inputs:file', 'colorSpace' ) ?? prim.value( 'inputs:file:colorSpace' );
+		return {
+			path: file.path,
+			uvSet: 'st',
+			wrapS: MTLX_ADDRESS[ prim.value( 'inputs:uaddressmode' ) ] ?? 'repeat',
+			wrapT: MTLX_ADDRESS[ prim.value( 'inputs:vaddressmode' ) ] ?? 'repeat',
+			colorSpace: ! space ? 'auto' : /srgb/i.test( space ) ? 'sRGB' : 'raw',
+			scale: null,
+		};
+
+	}
+
+	/** Lets go of what the read made that an edit does not read again (MaterialXEditor): the scene and every material. */
+	forgetRead() {
+
+		this.ir = emptyIR();
+		this.cameras = [];
+		this._cameraPrims = new Map();
+		this.renderSettings = [];
+		this.lights = [];
+		this.domes = [];
+		this.prototypes = new Map();
+		this._surfaces = new Map();
+		this._colored = new Map();
+		this._ptexMaterials = new Map();
+		this._images = new Map();
+		this._geometries = new Map();
+
+	}
+
+	/** Lets go of the bakes made (a value set since may change them) and, unless `images` is false, the image pixels read for them. */
+	mtlxForget( { images = true } = {} ) {
+
+		this._mtlxBakes.clear();
+		if ( images ) this._mtlxPixels = new WeakMap();
+
+	}
+
+	/**
+	 * A material's MaterialX settings: the inputs of its node graphs that its surface reaches (MaterialX's interface;
+	 * label, folder and range as the document gives them); where there are none, its named constants (AMD's library:
+	 * tiling, roughness range, dust…). Each `{ key, path, name, label, group, type, value, min, max, softMin, softMax }`
+	 * — `key` the prim and property it sets — numbers, vectors and colours only.
+	 */
+	async mtlxSettings( path ) {
+
+		const material = await this.stage.primAt( path );
+		const mtlx = material && await this.stage.connectionSource( material, 'outputs:mtlx:surface' );
+		if ( ! mtlx ) return [];
+		const interfaces = new Map(), constants = new Map(), mirrors = new Map(), seen = new Set();
+		const follow = async ( prim, attr, depth ) => {
+
+			const key = `${prim.path}.${attr}`;
+			if ( depth > 64 || seen.has( key ) ) return;
+			seen.add( key );
+			const id = prim.value( 'info:id' );
+			if ( id && attr.startsWith( 'outputs:' ) ) {
+
+				if ( mtlxNode( id ) === 'constant' && ! prim.connections( 'inputs:value' ).length ) constants.set( prim.path, { prim, name: 'inputs:value', type: mtlxOutputType( id ) } );
+				for ( const name of prim.propertyNames() ) {
+
+					if ( ! name.startsWith( 'inputs:' ) || name.indexOf( ':', 7 ) >= 0 ) continue;
+					// An image's input bound to a graph's own input holds its value in place (MaterialX.js): a copy of it.
+					const input = prim.propertyMeta( name, 'customData' )?.interface;
+					const of = input && `${prim.path.slice( 0, prim.path.lastIndexOf( '/' ) )}.${input}`;
+					if ( of ) ( mirrors.get( of ) ?? mirrors.set( of, [] ).get( of ) ).push( { path: prim.path, name } );
+					await follow( prim, name, depth + 1 );
+
+				}
+
+				return;
+
+			}
+
+			const [ source ] = prim.connections( attr );
+			if ( source ) {
+
+				const dot = source.lastIndexOf( '.' );
+				const from = await this.stage.primAt( source.slice( 0, dot ) );
+				if ( from ) await follow( from, source.slice( dot + 1 ), depth + 1 );
+
+			} else if ( ! id && prim.typeName === 'NodeGraph' && attr.startsWith( 'inputs:' ) && prim.value( attr ) !== undefined ) {
+
+				interfaces.set( key, { prim, name: attr, type: MTLX_USD_TYPES[ prim.property( attr )?.type ] } );
+
+			}
+
+		};
+
+		await follow( mtlx.prim, 'outputs:surface', 0 );
+		for ( const key of mirrors.keys() ) {
+
+			const dot = key.lastIndexOf( '.' );
+			const prim = interfaces.has( key ) ? null : await this.stage.primAt( key.slice( 0, dot ) );
+			const name = key.slice( dot + 1 );
+			if ( prim?.value( name ) !== undefined ) interfaces.set( key, { prim, name, type: MTLX_USD_TYPES[ prim.property( name )?.type ] } );
+
+		}
+
+		// In the document's order: a graph's inputs as it declares them, constants as their graph holds them.
+		const order = new Map();
+		const place = async ( prim ) => {
+
+			const parent = await this.stage.primAt( prim.path.slice( 0, prim.path.lastIndexOf( '/' ) ) || '/' );
+			return [ parent?.path ?? '', parent?.childNames().indexOf( prim.name ) ?? 0 ];
+
+		};
+
+		for ( const s of [ ...interfaces.values(), ...constants.values() ] ) order.set( s, [ ...await place( s.prim ), s.prim.propertyNames().indexOf( s.name ) ] );
+		const before = ( a, b ) => {
+
+			const [ pa, ia, ja ] = order.get( a ), [ pb, ib, jb ] = order.get( b );
+			return pa < pb ? - 1 : pa > pb ? 1 : ia - ib || ja - jb;
+
+		};
+
+		const chosen = ( interfaces.size ? [ ...interfaces.values() ] : [ ...constants.values() ] ).sort( before );
+		const number = ( v ) => {
+
+			const n = Number( String( v ?? '' ).split( ',' )[ 0 ] );
+			return v === undefined || v === null || ! Number.isFinite( n ) ? null : n;
+
+		};
+
+		return chosen.filter( ( s ) => s.type && SETTING_TYPES.has( s.type ) ).map( ( { prim, name, type } ) => {
+
+			const ui = prim.propertyMeta( name, 'customData' ) ?? {};
+			const label = prim.propertyMeta( name, 'displayName' ) ?? settingLabel( name === 'inputs:value' ? prim.name : name.slice( 7 ) );
+			return {
+				key: `${prim.path}.${name}`, path: prim.path, name, label, group: prim.propertyMeta( name, 'displayGroup' ) ?? null, type,
+				value: prim.value( name ), min: number( ui.uimin ), max: number( ui.uimax ), softMin: number( ui.uisoftmin ), softMax: number( ui.uisoftmax ),
+				mirrors: mirrors.get( `${prim.path}.${name}` ) ?? [],
+			};
+
+		} );
+
+	}
+
+	/**
+	 * A MaterialX surface input through its graph (MaterialXGraph). One the readers fold exactly — a constant, or an
+	 * image placed and scaled by constants — is left to them (null); a graph of constants comes back as its value;
+	 * any other graph as `{ graph }`, which the readers bake (mtlxBake; per mesh, `mesh`, one that reads the surface's
+	 * position or frame). Null as well where a node is not one the evaluator runs.
+	 */
+	async mtlxRead( prim, name ) {
+
+		try {
+
+			return await this.mtlxReadGraph( prim, name );
+
+		} catch ( error ) {
+
+			// A graph that loops, or that nothing here can run: the readers' folding, which stops after 32 hops.
+			this.warnOnce( `mtlx:graph:${name}`, `MaterialX input "${name}": its graph could not be run (${error?.message ?? error}) — read as before` );
+			return null;
+
+		}
+
+	}
+
+	async mtlxReadGraph( prim, name ) {
+
+		const raw = await this.mtlxGraph( prim, `inputs:${name}` );
+		if ( ! raw?.node ) return null;
+		// As written, one the readers fold exactly stays theirs.
+		const preview = mtlxNode( prim.value( 'info:id' ) ?? 'ND_' ) === 'UsdPreviewSurface';
+		const written = mtlxNormalOf( raw, name, preview );
+		if ( ! written ) return null;
+		const rawKind = mtlxKind( written.inner );
+		const folded = mtlxNodes( raw ).every( ( n ) => MTLX_FOLDED.has( n.category ) );
+		if ( rawKind === 'uv' || rawKind === 'texture' || ( rawKind === 'constant' && ( written.normal || folded ) ) ) return null;
+		// What the graph's constants switch off goes next (AMD's materials carry scratch and dust layers at 0).
+		const root = simplifyGraph( raw );
+		if ( ! root.node ) return written.normal ? null : { value: root.value.length === 1 ? root.value[ 0 ] : root.value };
+		const unwrapped = mtlxNormalOf( root, name, preview );
+		if ( ! unwrapped ) return null;
+		const { inner, normal } = unwrapped;
+		const kind = mtlxKind( inner );
+		// The branch the constants leave, untouched (the same objects), as the readers fold it: a normal map with its node.
+		const branch = normal && normal.kind !== 'world' ? root : inner;
+		if ( ( kind === 'uv' || kind === 'texture' ) && normal?.kind !== 'world' && mtlxNodes( raw ).includes( branch.node ) ) return this.output( branch.node.prim, branch.output, 1 );
+		const program = compileGraph( inner );
+		if ( program.unsupported.size ) return null;
+		if ( kind === 'constant' ) {
+
+			if ( normal ) return null;
+			const v = Array.from( program.run() );
+			return { value: v.length === 1 ? v[ 0 ] : v };
+
+		}
+
+		// One over the surface's position or frame waits for each mesh (mtlxMeshMaterial).
+		const term = { graph: inner, normal, prim, name, mesh: normal?.kind === 'world' || [ ...program.uses ].some( ( u ) => u !== 'uv' ) };
+		this._mtlxUnread.add( term );
+		return term;
+
+	}
+
+	/** The graph behind a prim's property as MaterialXGraph's nodes: `{ node, output }` or `{ value }`; null if none. */
+	async mtlxGraph( prim, prop, nodes = new Map(), hops = 0 ) {
+
+		if ( hops > 64 ) return null;
+		const [ source ] = prim.connections( prop );
+		if ( ! source ) {
+
+			const value = prop.startsWith( 'inputs:' ) ? prim.value( prop ) : undefined;
+			return value === undefined ? null : { value };
+
+		}
+
+		const dot = source.lastIndexOf( '.' );
+		const from = await this.stage.primAt( source.slice( 0, dot ) );
+		const next = source.slice( dot + 1 );
+		if ( ! from ) return null;
+		const id = from.value( 'info:id' );
+		// An interface input, or a node graph's output wired inside it.
+		if ( next.startsWith( 'inputs:' ) || ! id ) return this.mtlxGraph( from, next, nodes, hops + 1 );
+		return { node: await this.mtlxGraphNode( from, id, nodes, hops ), output: next.slice( 8 ) };
+
+	}
+
+	async mtlxGraphNode( prim, id, nodes, hops ) {
+
+		let node = nodes.get( prim.path );
+		if ( node ) return node;
+		const mx = id.startsWith( 'ND_' );
+		const category = mx ? mtlxNode( id ) : id;
+		node = { category: MTLX_ALIAS[ category ] ?? category, type: mx ? mtlxOutputType( id ) : 'float', name: prim.path, id, prim, inputs: {} };
+		nodes.set( prim.path, node );
+		for ( const prop of prim.propertyNames() ) {
+
+			if ( ! prop.startsWith( 'inputs:' ) || prop.indexOf( ':', 7 ) >= 0 ) continue;
+			const input = await this.mtlxGraph( prim, prop, nodes, hops + 1 );
+			if ( input ) node.inputs[ prop.slice( 7 ) ] = input;
+
+		}
+
+		return node;
+
+	}
+
+	/**
+	 * Each image node's pixels and how they are read (MaterialXGraph's imageSampler), or null where they cannot be
+	 * read here. An image of unsaid colour space is sRGB in a colour (`srgb`: true, or the nodes that are), data
+	 * elsewhere, as the readers take a texture straight.
+	 */
+	async mtlxImages( root, srgb ) {
+
+		const images = new Map();
+		await Promise.all( mtlxNodes( root ).filter( ( n ) => n.category === 'image' || n.category === 'tiledimage' ).map( async ( node ) => {
+
+			const spec = this.mtlxImageFile( node.prim );
+			const texture = spec && await this.image( spec, false );
+			if ( texture && ! this._mtlxPixels.has( texture ) ) this._mtlxPixels.set( texture, this.bakes.imageFailed( texture ) ? null : this.bakes.pixels( texture ) );
+			const pixels = texture ? await this._mtlxPixels.get( texture ) : null;
+			const dflt = node.inputs.default?.value;
+			images.set( node, pixels?.width ? {
+				pixels: { data: pixels.data, width: pixels.width, height: pixels.height, float: pixels.float, topDown: pixels.topDown },
+				wrapS: spec.wrapS, wrapT: spec.wrapT, fallback: Array.isArray( dflt ) ? dflt : [ isNum( dflt ) ? dflt : 0 ],
+				srgb: spec.colorSpace === 'sRGB' || ( spec.colorSpace === 'auto' && ( srgb === true || !! srgb?.has?.( node ) ) && /^color/.test( node.type ) ),
+			} : null );
+
+		} ) );
+		return images;
+
+	}
+
+	/** `images`' readers for compileGraph. */
+	mtlxSamplers( images ) {
+
+		const samplers = new Map( [ ...images ].map( ( [ node, image ] ) => [ node, image && imageSampler( image.pixels, image ) ] ) );
+		return ( node ) => samplers.get( node ) ?? null;
+
+	}
+
+	/**
+	 * A graph term baked into a map `{ map, uvSet, range }`, once per graph and use: over one period of the placement
+	 * its texture coordinates share when the graph repeats with it (the map placed as they were, at its images' size),
+	 * else over the unit uv square. `use` is how values are stored: 'color' (sRGB), 'scalar' (grey), 'normal' (a normal
+	 * map's texels as the graph gives them) or 'height' (spread over the bytes, the spread returned as `range`). Null
+	 * where it cannot be baked here.
+	 */
+	mtlxBake( term, use ) {
+
+		const key = `${term.graph.node.name}|${term.graph.output}|${use}`;
+		if ( ! this._mtlxBakes.has( key ) ) this._mtlxBakes.set( key, this.mtlxBakeGraph( term.graph, use ) );
+		return this._mtlxBakes.get( key );
+
+	}
+
+	/** @private */
+	async mtlxBakeGraph( root, use ) {
+
+		// A cut-out's coverage reads its images as data: only the colour's are sRGB.
+		const images = await this.mtlxImages( root, use === 'coloralpha' ? new Set( mtlxNodes( root.node.inputs.in1 ) ) : use === 'color' );
+		if ( [ ...images.values() ].includes( null ) ) return null;
+		const program = compileGraph( root, { image: this.mtlxSamplers( images ) } );
+		const uv = program.point.uv;
+		const at = ( m, x, y ) => {
+
+			uv[ 0 ] = m[ 0 ] * x + m[ 1 ] * y + m[ 2 ];
+			uv[ 1 ] = m[ 3 ] * x + m[ 4 ] * y + m[ 5 ];
+			return program.run();
+
+		};
+
+		// The placement every coordinate shares, kept where the graph repeats over one period of it.
+		const maps = mtlxUVFrontier( root ).map( mtlxAffine );
+		let place = maps.length && maps.every( ( m ) => m.every( ( v, i ) => Math.abs( v - maps[ 0 ][ i ] ) < 1e-9 ) ) ? maps[ 0 ] : null;
+		let from = place && invertAffine( place );
+		for ( let i = 1; i <= 64 && from; i ++ ) {
+
+			const x = ( i * 0.7548776662 ) % 1, y = ( i * 0.5698402910 ) % 1;
+			const a = Array.from( at( from, x, y ) ), b = Array.from( at( from, x + 1, y ) ), c = at( from, x, y + 1 );
+			if ( a.some( ( v, k ) => Math.abs( v - b[ k ] ) > 1e-5 || Math.abs( v - c[ k ] ) > 1e-5 ) ) from = null;
+
+		}
+
+		if ( ! from ) place = null;
+		// A colour past 1 (an emission) is kept as a map up to 1 times a factor, its peak over a 64² grid.
+		let gain = 1;
+		if ( use === 'color' || use === 'coloralpha' ) for ( let j = 0; j < 64; j ++ ) for ( let i = 0; i < 64; i ++ ) {
+
+			const v = at( from ?? UV_IDENTITY, ( i + 0.5 ) / 64, ( j + 0.5 ) / 64 );
+			for ( let k = 0; k < Math.min( 3, v.length ); k ++ ) if ( v[ k ] > gain && Number.isFinite( v[ k ] ) ) gain = v[ k ];
+
+		}
+
+		const sizes = [ ...images.values() ].map( ( image ) => image.pixels );
+		// A tiledimage repeats its image inside the coordinate it is given: as many texels again.
+		const inner = Math.max( 1, ...mtlxNodes( root ).filter( ( n ) => n.category === 'tiledimage' ).map( ( n ) => {
+
+			const v = ( name, d ) => [ n.inputs[ name ]?.value ?? d ].flat();
+			const [ t, w, r ] = [ v( 'uvtiling', 1 ), v( 'realworldimagesize', 1 ), v( 'realworldtilesize', 1 ) ];
+			return Math.max( ...[ 0, 1 ].map( ( k ) => Math.abs( ( t[ k ] ?? t[ 0 ] ) * ( r[ k ] ?? r[ 0 ] ) / ( w[ k ] ?? w[ 0 ] ) ) || 1 ) );
+
+		} ) );
+		const widest = Math.max( 0, ...sizes.map( ( p ) => p.width ) ), tallest = Math.max( 0, ...sizes.map( ( p ) => p.height ) );
+		const stretch = ! place && maps.length ? Math.max( ...maps.map( ( m ) => Math.max( Math.hypot( m[ 0 ], m[ 3 ] ), Math.hypot( m[ 1 ], m[ 4 ] ) ) ) ) : 1;
+		// Images at several tilings over the unit square: past half their texels a side the bake blurs the finest more
+		// than the readers' folding loses (it keeps the one deciding most, at its size); theirs, then.
+		if ( ! place && sizes.length && Math.max( widest, tallest ) * stretch * inner > 2 * MTLX_BAKE_MAX ) return null;
+		const side = ( n ) => Math.max( 1, Math.ceil( Math.min( MTLX_BAKE_MAX, Math.ceil( n ) ) / ( this.mtlxDraft ? 2 : 1 ) ) );
+		const width = side( sizes.length ? widest * ( place ? 1 : stretch ) * inner : place ? 512 : 1024 );
+		const height = side( sizes.length ? tallest * ( place ? 1 : stretch ) * inner : place ? 512 : 1024 );
+		const bake = { width, height, from: from ?? UV_IDENTITY, use, gain };
+		const perRow = use === 'height' ? width : width * 4;
+		let data = use === 'height' ? new Float32Array( perRow * height ) : new Uint8Array( perRow * height );
+		const bands = await this.bakes.bakeGraphInWorkers( this.mtlxMessage( root, images, bake ), height, width * height );
+		if ( bands ) for ( const { band, j0 } of bands ) data.set( band, j0 * perRow );
+		else {
+
+			// On the page, eight rows at a time between turns of the event loop.
+			const slice = timeSlicer();
+			for ( let j = 0; j < height; j += 8 ) {
+
+				const wait = slice();
+				if ( wait ) await wait;
+				bakeGraphRows( program, bake, j, Math.min( height, j + 8 ), data.subarray( j * perRow ), srgbByte );
+
+			}
+
+		}
+
+		let heights = null;
+		if ( use === 'height' ) {
+
+			heights = data;
+			data = new Uint8Array( width * height * 4 );
+
+		}
+
+		let range = 1;
+		if ( heights ) {
+
+			let lo = Infinity, hi = - Infinity;
+			for ( const h of heights ) {
+
+				if ( h < lo && Number.isFinite( h ) ) lo = h;
+				if ( h > hi && Number.isFinite( h ) ) hi = h;
+
+			}
+
+			range = hi - lo;
+			if ( ! ( range > 1e-9 ) || ! Number.isFinite( range ) ) return null;
+			for ( let t = 0; t < heights.length; t ++ ) {
+
+				const h = Number.isFinite( heights[ t ] ) ? heights[ t ] : lo;
+				data[ 4 * t ] = data[ 4 * t + 1 ] = data[ 4 * t + 2 ] = Math.round( 255 * Math.min( 1, Math.max( 0, ( h - lo ) / range ) ) );
+				data[ 4 * t + 3 ] = 255;
+
+			}
+
+		}
+
+		// Rows top first, as a decoded image's: an image graph's bake, at its images' size, is their copy byte for byte.
+		const map = new DataTexture( data, width, height, RGBAFormat );
+		map.flipY = true;
+		map.name = `${root.node.name.slice( root.node.name.lastIndexOf( '/' ) + 1 )} (baked)`;
+		map.colorSpace = use === 'color' || use === 'coloralpha' ? SRGBColorSpace : NoColorSpace;
+		map.wrapS = map.wrapT = RepeatWrapping;
+		if ( place ) {
+
+			map.matrixAutoUpdate = false;
+			map.matrix.set( place[ 0 ], place[ 1 ], place[ 2 ], place[ 3 ], place[ 4 ], place[ 5 ], 0, 0, 1 );
+
+		}
+
+		map.needsUpdate = true;
+		return { map, uvSet: 'st', range, gain };
+
+	}
+
+	/** A graph term's mean over the unit uv square, its first channel: a scalar input the engine holds as one number. */
+	async mtlxGraphMean( term ) {
+
+		const images = await this.mtlxImages( term.graph, false );
+		if ( [ ...images.values() ].includes( null ) ) return null;
+		const program = compileGraph( term.graph, { image: this.mtlxSamplers( images ) } );
+		let sum = 0;
+		for ( let j = 0; j < 32; j ++ ) for ( let i = 0; i < 32; i ++ ) {
+
+			program.point.uv[ 0 ] = ( i + 0.5 ) / 32; program.point.uv[ 1 ] = ( j + 0.5 ) / 32;
+			sum += program.run()[ 0 ];
+
+		}
+
+		return sum / 1024;
+
+	}
+
+	/** Says which of a shader's graph inputs nothing took. */
+	mtlxSayUnread( prim ) {
+
+		for ( const term of this._mtlxUnread ) {
+
+			if ( term.prim !== prim ) continue;
+			this._mtlxUnread.delete( term );
+			const nodes = [ ...new Set( mtlxNodes( term.graph ).map( ( n ) => n.category ) ) ].join( ', ' );
+			this.warnOnce( `mtlx:unread:${term.name}`, `MaterialX input "${term.name}" is a graph (${nodes}) the engine holds no map for — left at its default` );
+
+		}
+
+	}
+
+	/** A graph over the surface's position, baked once each mesh is known (mtlxMeshMaterial). */
+	mtlxMeshLater( surface, job ) {
+
+		let jobs = this._mtlxMeshJobs.get( surface.material );
+		if ( ! jobs ) this._mtlxMeshJobs.set( surface.material, jobs = [] );
+		jobs.push( job );
+
+	}
+
+	/**
+	 * Once a surface is read: each colour baked per mesh keeps the weight put on it for the copies (`scale`), and the
+	 * surface's own material takes the colour's default under that weight — what a mesh gets that no copy is baked for.
+	 */
+	mtlxMeshSettle( surface ) {
+
+		const mat = surface?.material;
+		for ( const job of ( mat && this._mtlxMeshJobs.get( mat ) ) ?? [] ) {
+
+			if ( ! job.fallback || job.scale ) continue;
+			job.scale = mat[ job.slot ].clone();
+			mat[ job.slot ].copy( job.fallback ).multiply( job.scale );
+
+		}
+
+		return surface;
+
+	}
+
+	/**
+	 * The material a mesh takes whose surface has graphs over its position or frame (`mtlxMeshJobs`): a copy with each
+	 * baked into this mesh's uvs, once per geometry; the surface's own material past MTLX_MESH_BAKES geometries.
+	 */
+	async mtlxMeshMaterial( wrapper, params, key ) {
+
+		// A kept material's geometry, for the bakes over its surface a later setting may switch on (MaterialXEditor).
+		if ( this.keepMaterialX && this.materialPaths.has( wrapper.material ) && ! this.meshCopies.has( wrapper.material ) ) this.meshCopies.set( wrapper.material, { key, params: meshParamsCopy( params ) } );
+		const jobs = this._mtlxMeshJobs.get( wrapper.material );
+		if ( ! jobs ) return wrapper;
+		let baked = this._mtlxMeshBaked.get( wrapper.material );
+		if ( ! baked ) this._mtlxMeshBaked.set( wrapper.material, baked = new Map() );
+		if ( ! baked.has( key ) ) {
+
+			if ( baked.size >= MTLX_MESH_BAKES ) {
+
+				this.warnOnce( 'mtlx:meshbakes', `MaterialX graphs over a surface's position are baked for ${MTLX_MESH_BAKES} meshes a material at most — later ones keep its defaults` );
+				return wrapper;
+
+			}
+
+			baked.set( key, ( async () => {
+
+				const mat = cloneMaterial( wrapper.material );
+				const surface = this.mtlxSurfaceOf( mat );
+				for ( const job of jobs ) {
+
+					const map = await this.mtlxBakeMesh( job.term, job.use, params );
+					if ( map ) this.mtlxPlace( mat, job, map, surface );
+
+				}
+
+				if ( this.keepMaterialX && this.materialPaths.has( wrapper.material ) ) {
+
+					this.materialPaths.set( mat, this.materialPaths.get( wrapper.material ) );
+					this.meshCopies.set( mat, { key, params: meshParamsCopy( params ) } );
+
+				}
+
+				return { type: 'usd', material: mat };
+
+			} )() );
+
+		}
+
+		return baked.get( key );
+
+	}
+
+	/** A baked map onto its slot, as each reader places a texture it bakes. */
+	mtlxPlace( mat, { slot, mapSlot, use, term, scale }, baked, surface ) {
+
+		mat[ mapSlot ] = baked.map;
+		if ( use === 'color' ) ( scale ? mat[ slot ].copy( scale ) : mat[ slot ] ).multiplyScalar( baked.gain );
+		else if ( use === 'scalar' ) mat[ slot ] = 1;
+		else if ( use === 'normal' || use === 'world' ) mat.normalScale.set( term.normal.scale, term.normal.scale );
+		else mat.bumpScale = term.normal.scale * baked.range * Math.sqrt( baked.map.image.width * baked.map.image.height ) / 16;
+		surface.uvSet = baked.uvSet;
+
+	}
+
+	/** A bake as MaterialXBakeWorker takes it: the graph packed, each image by its node's place in it. */
+	mtlxMessage( root, images, bake ) {
+
+		const packed = packGraph( root );
+		return { graph: { nodes: packed.nodes, root: packed.root }, images: [ ...images ].map( ( [ node, image ] ) => ( { node: packed.index.get( node ), ...image } ) ), bake };
+
+	}
+
+	/**
+	 * A graph over the surface's position and frame baked into one mesh's uvs (its first set): each triangle drawn in
+	 * uv, each texel it covers the graph at the surface point there — position and normal in the mesh's own space,
+	 * tangent and bitangent along its u and v — and the texels past a chart's edge filled from inside it. Null for a
+	 * mesh without uvs, or an image that cannot be read here.
+	 */
+	async mtlxBakeMesh( term, use, params ) {
+
+		const P = params.P?.value, I = params.indices?.value, UV = params.uv?.value, N = params.N?.value;
+		if ( ! P || ! I || ! UV ) {
+
+			this.warnOnce( 'mtlx:meshuv', 'MaterialX graphs over a surface\'s position bake into its uvs: a mesh without uvs keeps the defaults' );
+			return null;
+
+		}
+
+		const root = term.graph;
+		const images = await this.mtlxImages( root, use === 'color' );
+		if ( [ ...images.values() ].includes( null ) ) return null;
+		const program = compileGraph( root, { image: this.mtlxSamplers( images ) } );
+		if ( program.uses.has( 'space' ) ) this.warnOnce( 'mtlx:space', 'MaterialX transforms between spaces are read as the mesh\'s own space' );
+		const size = ( use === 'height' ? MTLX_MESH_SIZE / 2 : MTLX_MESH_SIZE ) / ( this.mtlxDraft ? 2 : 1 );
+		// uvs past the unit square or laid over each other leave texels a surface point each cannot hold, and cost a run
+		// of the graph per texel per layer: past four layers, none.
+		let layers = 0;
+		for ( let t = 0; t < I.length; t += 3 ) {
+
+			const a = 2 * I[ t ], b = 2 * I[ t + 1 ], c = 2 * I[ t + 2 ];
+			layers += Math.abs( ( UV[ b ] - UV[ a ] ) * ( UV[ c + 1 ] - UV[ a + 1 ] ) - ( UV[ c ] - UV[ a ] ) * ( UV[ b + 1 ] - UV[ a + 1 ] ) ) / 2;
+
+		}
+
+		if ( ! ( layers <= 4 ) ) {
+
+			this.warnOnce( 'mtlx:meshlayers', 'MaterialX graphs over a surface\'s position bake into its uvs: a mesh whose uvs run past the unit square or lie over each other keeps the defaults' );
+			return null;
+
+		}
+
+		const per = use === 'height' ? 1 : 3;
+		const values = new Float32Array( size * size * per );
+		const covered = new Uint8Array( size * size );
+		const bake = { size, use };
+		const mesh = { P, I, UV, N: N ?? null };
+		const bands = await this.bakes.bakeGraphInWorkers( { ...this.mtlxMessage( root, images, bake ), mesh }, size, size * size );
+		if ( bands ) {
+
+			for ( const band of bands ) {
+
+				values.set( band.values, band.j0 * size * per );
+				covered.set( band.covered, band.j0 * size );
+
+			}
+
+		} else {
+
+			const slice = timeSlicer();
+			for ( let j = 0; j < size; j += 16 ) {
+
+				const wait = slice();
+				if ( wait ) await wait;
+				const j1 = Math.min( size, j + 16 );
+				bakeMeshRows( program, mesh, bake, j, j1, values.subarray( j * size * per, j1 * size * per ), covered.subarray( j * size, j1 * size ) );
+
+			}
+
+		}
+
+		if ( ! covered.includes( 1 ) ) return null;
+		dilate( values, covered, size, use === 'height' ? 1 : 3, MTLX_MESH_PAD );
+		let range = 1, lo = 0, gain = 1;
+		if ( use === 'height' ) {
+
+			let hi = - Infinity;
+			lo = Infinity;
+			for ( let t = 0; t < values.length; t ++ ) if ( covered[ t ] && Number.isFinite( values[ t ] ) ) {
+
+				lo = Math.min( lo, values[ t ] );
+				hi = Math.max( hi, values[ t ] );
+
+			}
+
+			range = hi - lo;
+			if ( ! ( range > 1e-9 ) || ! Number.isFinite( range ) ) return null;
+
+		} else if ( use === 'color' ) {
+
+			// A colour past 1 (an emission): the map up to 1 times a factor.
+			for ( let t = 0; t < values.length; t ++ ) if ( values[ t ] > gain && Number.isFinite( values[ t ] ) ) gain = values[ t ];
+
+		}
+
+		const data = new Uint8Array( size * size * 4 );
+		const byte = ( v ) => Math.round( 255 * Math.min( 1, Math.max( 0, v ) ) );
+		for ( let t = 0; t < size * size; t ++ ) {
+
+			if ( use === 'height' ) data[ 4 * t ] = data[ 4 * t + 1 ] = data[ 4 * t + 2 ] = byte( Number.isFinite( values[ t ] ) ? ( values[ t ] - lo ) / range : 0 );
+			else for ( let k = 0; k < 3; k ++ ) data[ 4 * t + k ] = use === 'color' ? srgbByte( values[ 3 * t + k ] / gain ) : byte( values[ 3 * t + k ] );
+			// A scalar in alpha too: sheen roughness and specular intensity are read from there.
+			data[ 4 * t + 3 ] = use === 'scalar' ? data[ 4 * t ] : 255;
+
+		}
+
+		const map = new DataTexture( data, size, size, RGBAFormat );
+		map.name = `${root.node.name.slice( root.node.name.lastIndexOf( '/' ) + 1 )} (baked on a mesh)`;
+		map.flipY = true;
+		map.colorSpace = use === 'color' ? SRGBColorSpace : NoColorSpace;
+		map.wrapS = map.wrapT = RepeatWrapping;
+		map.needsUpdate = true;
+		return { map, uvSet: 'st', range, gain };
 
 	}
 
@@ -2406,6 +3395,38 @@ export class USDSceneReader {
 	/** A normal or height map from a MaterialX normal input. */
 	async mtlxNormal( mat, term, surface ) {
 
+		// A normal the graph computes itself (not a normal map's or a height's) is the readers'.
+		if ( term?.graph && ! term.normal ) term = await this.term( term.prim, term.name, 0, true );
+		if ( term?.graph ) {
+
+			this._mtlxUnread.delete( term );
+			const kind = term.normal.kind;
+			if ( term.mesh ) return this.mtlxMeshLater( surface, { term, use: kind, mapSlot: kind === 'height' ? 'bumpMap' : 'normalMap' } );
+			const baked = await this.mtlxBake( term, kind );
+			if ( baked ) {
+
+				if ( term.normal.kind === 'normal' ) {
+
+					mat.normalMap = baked.map;
+					mat.normalScale.set( term.normal.scale, term.normal.scale );
+
+				} else {
+
+					// As a height map read below: slopes per UV unit over 16, the bake's spread put back.
+					mat.bumpMap = baked.map;
+					mat.bumpScale = term.normal.scale * baked.range * Math.sqrt( baked.map.image.width * baked.map.image.height ) / 16;
+
+				}
+
+				surface.uvSet = baked.uvSet;
+				return;
+
+			}
+
+			term = await this.term( term.prim, term.name, 0, true );
+
+		}
+
 		if ( ! term?.texture ) return;
 		const map = this.transformTexture( await this.image( term.texture, false ), term.transform );
 		if ( ! map ) return;
@@ -2449,9 +3470,20 @@ export class USDSceneReader {
 
 	}
 
-	/** Coverage: a constant below 1, or the colour map's own alpha. */
-	mtlxOpacity( mat, term ) {
+	/**
+	 * Coverage: a constant below 1, the colour map's own alpha, or a graph over texture coordinates baked with the base
+	 * colour (`color`: its input and the weight the colour was scaled by) into one map (mtlxCutout).
+	 */
+	async mtlxOpacity( mat, term, surface = null, color = null ) {
 
+		if ( term?.graph && ! term.mesh && surface && color && await this.mtlxCutout( mat, term, surface, color ) ) {
+
+			this._mtlxUnread.delete( term );
+			return;
+
+		}
+
+		if ( term?.graph ) return;
 		if ( isValue( term?.value ) && mean( term.value ) < 1 ) {
 
 			mat.opacity = mean( term.value );
@@ -2463,6 +3495,44 @@ export class USDSceneReader {
 			else this.warnOnce( 'opacitymap', 'USD opacity from a texture other than the colour map\'s alpha is not supported' );
 
 		}
+
+	}
+
+	/**
+	 * A coverage graph baked with the base colour into one map: the colour's graph in RGB (white under a constant
+	 * colour, which the material keeps), coverage in A — a cut-out (alphaTest ½) where nearly every texel is 0 or 1,
+	 * else blended. False where the colour's graph cannot be baked with it here.
+	 */
+	async mtlxCutout( mat, opacity, surface, { input, weight = 1 } ) {
+
+		const raw = await this.mtlxGraph( opacity.prim, `inputs:${input}` );
+		const colour = raw?.node ? simplifyGraph( raw ) : null;
+		// Named for both graphs: materials sharing a coverage graph may differ in colour.
+		const name = `${opacity.graph.node.name}|${opacity.graph.output}|${colour?.node ? `${colour.node.name}|${colour.output}` : 'white'}`;
+		const rgb = colour?.node ?? { category: 'constant', type: 'color3', name: `${name}|rgb`, inputs: { value: { value: [ 1, 1, 1 ] } } };
+		const graph = opacity.graph.node.type === 'float' ? opacity.graph
+			: { node: { category: 'dotproduct', type: 'float', name: `${name}|mean`, inputs: { in1: opacity.graph, in2: { value: [ 1 / 3, 1 / 3, 1 / 3 ] } } }, output: 'out' };
+		const root = { node: { category: 'combine4', type: 'color4', name, inputs: { in1: { node: rgb, output: colour?.output ?? 'out' }, in2: graph } }, output: 'out' };
+		const program = compileGraph( root );
+		if ( program.unsupported.size || [ ...program.uses ].some( ( u ) => u !== 'uv' ) ) return false;
+		const baked = await this.mtlxBake( { graph: root }, 'coloralpha' );
+		if ( ! baked ) return false;
+		const { data } = baked.map.image;
+		let crisp = 0;
+		for ( let i = 3; i < data.length; i += 4 ) if ( data[ i ] < 8 || data[ i ] > 247 ) crisp ++;
+		mat.map = baked.map;
+		if ( colour?.node ) mat.color.setRGB( weight * baked.gain, weight * baked.gain, weight * baked.gain );
+		else if ( colour ) {
+
+			const c = [ colour.value ].flat();
+			mat.color.setRGB( c[ 0 ] * weight, ( c[ 1 ] ?? c[ 0 ] ) * weight, ( c[ 2 ] ?? c[ 0 ] ) * weight );
+
+		}
+
+		if ( crisp >= 0.97 * data.length / 4 ) mat.alphaTest = 0.5;
+		else mat.transparent = true;
+		surface.uvSet = baked.uvSet;
+		return true;
 
 	}
 
@@ -2498,7 +3568,12 @@ export class USDSceneReader {
 
 			const source = await this.stage.connectionSource( shader, `inputs:${name}` );
 			const read = MTLX_SURFACES[ mtlxNode( source?.prim.value( 'info:id' ) ?? 'ND_' ) ];
-			return read ? this[ read ]( source.prim ) : null;
+			if ( ! read ) return null;
+			const side = await this[ read ]( source.prim );
+			this.mtlxSayUnread( source.prim );
+			// A side's graphs over the surface's position wait for its own material, which the mix replaces.
+			if ( side?.material && this._mtlxMeshJobs.has( side.material ) ) this.warnOnce( 'mtlx:mixmesh', 'MaterialX graphs over a surface\'s position inside a mix of surfaces are not baked — left at their defaults' );
+			return side;
 
 		};
 
@@ -2527,8 +3602,17 @@ export class USDSceneReader {
 		const t = name => this.term( shader, name );
 		const num = async ( name, fallback ) => {
 
-			const v = ( await t( name ) )?.value;
-			return isNum( v ) ? v : fallback;
+			const term = await t( name );
+			if ( term?.graph ) {
+
+				// A number over the surface's position has no map to hold it: said with the shader's other unread inputs.
+				if ( term.mesh ) return fallback;
+				this._mtlxUnread.delete( term );
+				return ( await this.mtlxGraphMean( term ) ) ?? fallback;
+
+			}
+
+			return isNum( term?.value ) ? term.value : fallback;
 
 		};
 
@@ -2541,8 +3625,7 @@ export class USDSceneReader {
 		mat.roughness = 0.3;
 		await this.applyScalar( mat, 'roughness', await t( 'specular_roughness' ), surface, 'roughnessMap', 'g' );
 		mat.specularIntensity = Math.min( 1, await num( 'specular_weight', 1 ) );
-		const specularColor = ( await t( 'specular_color' ) )?.value;
-		if ( Array.isArray( specularColor ) ) mat.specularColor.setRGB( specularColor[ 0 ], specularColor[ 1 ], specularColor[ 2 ] );
+		await this.applyColor( mat, 'specularColor', await t( 'specular_color' ), surface, 'specularColorMap' );
 		mat.ior = await num( 'specular_ior', 1.5 );
 		mat.anisotropy = await num( 'specular_roughness_anisotropy', 0 );
 		mat.diffuseRoughness = this.mtlxDiffuseRoughness( await t( 'base_diffuse_roughness' ) );
@@ -2574,15 +3657,17 @@ export class USDSceneReader {
 
 		}
 
-		mat.clearcoat = await num( 'coat_weight', 0 );
-		mat.clearcoatRoughness = await num( 'coat_roughness', 0 );
+		mat.clearcoat = 0;
+		await this.applyScalar( mat, 'clearcoat', await t( 'coat_weight' ), surface, 'clearcoatMap', 'r' );
+		mat.clearcoatRoughness = 0;
+		await this.applyScalar( mat, 'clearcoatRoughness', await t( 'coat_roughness' ), surface, 'clearcoatRoughnessMap', 'g' );
 
 		const fuzz = await num( 'fuzz_weight', 0 );
 		if ( fuzz > 0 ) {
 
-			const color = ( await t( 'fuzz_color' ) )?.value ?? [ 1, 1, 1 ];
 			mat.sheen = Math.min( 1, fuzz );
-			mat.sheenColor.setRGB( color[ 0 ], color[ 1 ], color[ 2 ] );
+			mat.sheenColor.setRGB( 1, 1, 1 );
+			await this.applyColor( mat, 'sheenColor', await t( 'fuzz_color' ), surface, 'sheenColorMap' );
 			mat.sheenRoughness = await num( 'fuzz_roughness', 0.5 );
 
 		}
@@ -2607,7 +3692,7 @@ export class USDSceneReader {
 
 		}
 
-		this.mtlxOpacity( mat, await t( 'geometry_opacity' ) );
+		await this.mtlxOpacity( mat, await t( 'geometry_opacity' ), surface, { input: 'base_color', weight: await num( 'base_weight', 1 ) } );
 		await this.mtlxNormal( mat, await t( 'geometry_normal' ), surface );
 		await this.mtlxCoatNormal( mat, await t( 'geometry_coat_normal' ), surface );
 		return surface;
@@ -2620,8 +3705,17 @@ export class USDSceneReader {
 		const t = name => this.term( shader, name );
 		const num = async ( name, fallback ) => {
 
-			const v = ( await t( name ) )?.value;
-			return isNum( v ) ? v : fallback;
+			const term = await t( name );
+			if ( term?.graph ) {
+
+				// A number over the surface's position has no map to hold it: said with the shader's other unread inputs.
+				if ( term.mesh ) return fallback;
+				this._mtlxUnread.delete( term );
+				return ( await this.mtlxGraphMean( term ) ) ?? fallback;
+
+			}
+
+			return isNum( term?.value ) ? term.value : fallback;
 
 		};
 
@@ -2634,8 +3728,7 @@ export class USDSceneReader {
 		mat.roughness = 0.2;
 		await this.applyScalar( mat, 'roughness', await t( 'specular_roughness' ), surface, 'roughnessMap', 'g' );
 		mat.specularIntensity = Math.min( 1, await num( 'specular', 1 ) );
-		const specularColor = ( await t( 'specular_color' ) )?.value;
-		if ( Array.isArray( specularColor ) ) mat.specularColor.setRGB( specularColor[ 0 ], specularColor[ 1 ], specularColor[ 2 ] );
+		await this.applyColor( mat, 'specularColor', await t( 'specular_color' ), surface, 'specularColorMap' );
 		mat.ior = await num( 'specular_IOR', 1.5 );
 		mat.anisotropy = await num( 'specular_anisotropy', 0 );
 		mat.anisotropyRotation = await num( 'specular_rotation', 0 ) * Math.PI * 2;
@@ -2669,15 +3762,17 @@ export class USDSceneReader {
 		const sheen = await num( 'sheen', 0 );
 		if ( sheen > 0 ) {
 
-			const color = ( await t( 'sheen_color' ) )?.value ?? [ 1, 1, 1 ];
 			mat.sheen = Math.min( 1, sheen );
-			mat.sheenColor.setRGB( color[ 0 ], color[ 1 ], color[ 2 ] );
+			mat.sheenColor.setRGB( 1, 1, 1 );
+			await this.applyColor( mat, 'sheenColor', await t( 'sheen_color' ), surface, 'sheenColorMap' );
 			mat.sheenRoughness = await num( 'sheen_roughness', 0.3 );
 
 		}
 
-		mat.clearcoat = await num( 'coat', 0 );
-		mat.clearcoatRoughness = await num( 'coat_roughness', 0.1 );
+		mat.clearcoat = 0;
+		await this.applyScalar( mat, 'clearcoat', await t( 'coat' ), surface, 'clearcoatMap', 'r' );
+		mat.clearcoatRoughness = 0.1;
+		await this.applyScalar( mat, 'clearcoatRoughness', await t( 'coat_roughness' ), surface, 'clearcoatRoughnessMap', 'g' );
 
 		const film = await num( 'thin_film_thickness', 0 );
 		if ( film > 0 ) {
@@ -2697,7 +3792,7 @@ export class USDSceneReader {
 
 		}
 
-		this.mtlxOpacity( mat, await t( 'opacity' ) );
+		await this.mtlxOpacity( mat, await t( 'opacity' ), surface, { input: 'base_color', weight: await num( 'base', 1 ) } );
 		await this.mtlxNormal( mat, await t( 'normal' ), surface );
 		await this.mtlxCoatNormal( mat, await t( 'coat_normal' ), surface );
 		return surface;
@@ -2710,8 +3805,17 @@ export class USDSceneReader {
 		const t = name => this.term( shader, name );
 		const num = async ( name, fallback ) => {
 
-			const v = ( await t( name ) )?.value;
-			return isNum( v ) ? v : fallback;
+			const term = await t( name );
+			if ( term?.graph ) {
+
+				// A number over the surface's position has no map to hold it: said with the shader's other unread inputs.
+				if ( term.mesh ) return fallback;
+				this._mtlxUnread.delete( term );
+				return ( await this.mtlxGraphMean( term ) ) ?? fallback;
+
+			}
+
+			return isNum( term?.value ) ? term.value : fallback;
 
 		};
 
@@ -2724,8 +3828,7 @@ export class USDSceneReader {
 		await this.applyScalar( mat, 'roughness', await t( 'roughness' ), surface, 'roughnessMap', 'g' );
 		mat.ior = await num( 'ior', 1.5 );
 		mat.specularIntensity = await num( 'specular', 1 );
-		const specularColor = ( await t( 'specular_color' ) )?.value;
-		if ( Array.isArray( specularColor ) ) mat.specularColor.setRGB( specularColor[ 0 ], specularColor[ 1 ], specularColor[ 2 ] );
+		await this.applyColor( mat, 'specularColor', await t( 'specular_color' ), surface, 'specularColorMap' );
 		mat.transmission = await num( 'transmission', 0 );
 		mat.thickness = await num( 'thickness', 0 );
 		const attenuation = ( await t( 'attenuation_color' ) )?.value;
@@ -2761,8 +3864,15 @@ export class USDSceneReader {
 		const mode = await num( 'alpha_mode', 0 );
 		if ( mode > 0 ) {
 
-			this.mtlxOpacity( mat, await t( 'alpha' ) );
+			await this.mtlxOpacity( mat, await t( 'alpha' ), surface, { input: 'base_color' } );
 			if ( mode === 1 ) mat.alphaTest = await num( 'alpha_cutoff', 0.5 );
+			else if ( mat.alphaTest > 0 ) {
+
+				// glTF's blend: coverage as it is, never cut.
+				mat.alphaTest = 0;
+				mat.transparent = true;
+
+			}
 
 		}
 
@@ -2927,7 +4037,7 @@ export class USDSceneReader {
 		}
 
 		await this.mtlxNormal( mat, lobes.find( l => l.normal?.texture )?.normal, surface );
-		this.mtlxOpacity( mat, await this.term( shader, 'opacity' ) );
+		await this.mtlxOpacity( mat, await this.term( shader, 'opacity' ) );
 		return surface;
 
 	}

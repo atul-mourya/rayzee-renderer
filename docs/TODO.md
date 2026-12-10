@@ -52,6 +52,9 @@
 ### MaterialX documents (`.mtlx`)
 - [ ] App: dropping a `.mtlx` with several materials on an object takes the first; a way to choose
 - [ ] Looks (`materialassign` by geometry path)
+- [ ] MaterialX settings for a USD scene's materials (only documents read on their own keep them; a scene's stage is large)
+- [ ] Opacity from a graph over the surface's position (a cut-out per mesh)
+- [ ] A MaterialX material dropped on a mesh in the app: bake its position graphs for that mesh
 
 ### pbrt: read but not used (audit of the 26 catalog scenes, 2026-11-01)
 - [ ] PixelFilter: box, triangle and Gaussian are drawn (`pixelFilter`, 2026-11-10; a file naming none gets pbrt's

@@ -20,7 +20,7 @@ import { ENGINE_AREAS, worthStoring } from '../../storage/StorageAreas.js';
 import { encodeSceneGraph, writeSceneGraph, decodeSceneGraph, SceneGraphUnsupported, SCENE_GRAPH_FORMAT, ARCHIVE_PATH, ARCHIVE_LOADER } from './SceneGraphCodec.js';
 import { VERSION } from '../../Version.js';
 import { loadPBRTScene, pickEntryPath, VirtualFS, PBRT_BUILD_REVISION, texturePixels } from './pbrt/index.js';
-import { loadUSDScene, listUSDRootLayers, listUSDParts, USDFiles, USDStage, USD_LAYER, USD_BUILD_REVISION, MATERIALX, materialXPreview } from './usd/index.js';
+import { loadUSDScene, listUSDRootLayers, listUSDParts, USDFiles, USDStage, USD_LAYER, USD_BUILD_REVISION, MATERIALX, materialXPreview, materialXSettings, setMaterialXSetting } from './usd/index.js';
 import { exrColorSpace, rec709From } from './pbrt/PBRTMaterials.js';
 import { extractSceneMetadata } from '../../loaders/SceneMetadata.js';
 import { convertLinearPixels } from '../../loaders/AssetLoader.js';
@@ -1155,7 +1155,7 @@ export class ArchiveImporter {
 		const files = new USDFiles( [ ...paths, preview.path ], bytes );
 		this._imageFailures = [];
 		const { group, warnings } = await loadUSDScene( {
-			files, entryPath: preview.path,
+			files, entryPath: preview.path, keepMaterialX: true,
 			resolveImage: async path => {
 
 				const found = await read( path );
@@ -1174,6 +1174,20 @@ export class ArchiveImporter {
 
 		} );
 		return out;
+
+	}
+
+	/** @see materialXSettings (usd/index.js) */
+	materialXSettings( material ) {
+
+		return materialXSettings( material );
+
+	}
+
+	/** @see setMaterialXSetting (usd/index.js) */
+	setMaterialXSetting( material, key, value, options ) {
+
+		return setMaterialXSetting( material, key, value, options );
 
 	}
 
@@ -1228,13 +1242,14 @@ export class ArchiveImporter {
 			? this.loader._keyed( `usd:${SCENE_GRAPH_FORMAT}.${PBRT_BUILD_REVISION}.${USD_BUILD_REVISION}:${VERSION}`, `${source.archiveId}|${entryPath}|${[ ...chosen ].sort().join( ',' )}|${JSON.stringify( shape )}` )
 			: null;
 		const failures = this._imageFailures = [];
-		const stored = graphKey ? await this._loadStoredGraph( graphKey, source, {
+		// Documents on their own are read afresh: their materials keep their MaterialX settings editable.
+		const stored = graphKey && ! preview ? await this._loadStoredGraph( graphKey, source, {
 			imageFromBytes: ( bytes, fname, reread ) => this._archiveImage( bytes, fname, rereads ? reread : null ),
 			envFromBytes: ( bytes, fname ) => this._archiveEnvironment( bytes, fname ),
 		} ) : null;
 		this._replayImageFailures( stored );
 		const built = stored ?? await loadUSDScene( {
-			files, entryPath,
+			files, entryPath, keepMaterialX: !! preview,
 			pauseRead: ( prims, counting ) => {
 
 				const turn = slice();
@@ -1304,7 +1319,7 @@ export class ArchiveImporter {
 		group.name = ( preview ? preview.documents[ 0 ] : entryPath ).split( '/' ).pop();
 		this.loader.releaseTargetModel();
 		// Before onModelLoad and the build touch the new group; a task after the build's last step.
-		if ( graphKey && ! stored ) {
+		if ( graphKey && ! stored && ! preview ) {
 
 			await nextTask();
 			this._storeGraph( graphKey, built, filename );

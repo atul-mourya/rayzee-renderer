@@ -219,6 +219,31 @@ class Graph {
 
 }
 
+// `line` with metadata lines added, into the block it has (a file's colour space) or a new one.
+function withMeta( line, meta ) {
+
+	if ( ! line ) return line;
+	return line.endsWith( '\n)' ) ? `${line.slice( 0, - 2 )}\n${meta.join( '\n' )}\n)` : `${line} (\n${meta.join( '\n' )}\n)`;
+
+}
+
+// A node graph's own input as a setting: its label (`uiname`), folder (`uifolder`) and ranges as USD keeps them —
+// displayName, displayGroup, customData — on a plain value (not a connection, nor a file's colour space block).
+const UI_RANGES = [ 'uimin', 'uimax', 'uisoftmin', 'uisoftmax', 'uistep' ];
+function withUI( line, input ) {
+
+	const { uiname, uifolder, doc } = input.attrs;
+	const ranges = UI_RANGES.filter( ( k ) => input.attrs[ k ] !== undefined );
+	if ( line.includes( '.connect' ) || ( ! uiname && ! uifolder && ! doc && ! ranges.length ) ) return line;
+	const meta = [];
+	if ( uiname ) meta.push( `    displayName = ${quote( uiname )}` );
+	if ( uifolder ) meta.push( `    displayGroup = ${quote( uifolder )}` );
+	if ( doc ) meta.push( `    doc = ${quote( doc )}` );
+	if ( ranges.length ) meta.push( '    customData = {', ...ranges.map( ( k ) => `        string ${k} = ${quote( input.attrs[ k ] )}` ), '    }' );
+	return withMeta( line, meta );
+
+}
+
 // Whether an input takes its value from elsewhere.
 const connects = input => [ 'nodename', 'nodegraph', 'output', 'interfacename' ].some( a => input.attrs[ a ] !== undefined );
 const indent = ( lines, depth ) => lines.flatMap( line => line.split( '\n' ) ).map( line => '    '.repeat( depth ) + line );
@@ -542,7 +567,7 @@ class Translator {
 		this.blocks.set( at, [] );
 		const head = [];
 		this.heads.set( at, head );
-		for ( const input of inputsOf( g.element ) ) this.writeInput( input, g, at, line => head.push( line ), null, g.context );
+		for ( const input of inputsOf( g.element ) ) this.writeInput( input, g, at, line => head.push( withUI( line, input ) ), null, g.context );
 		for ( const output of children( g.element, 'output' ) ) {
 
 			const source = this.source( output, g, at, `${name}_${output.attrs.name}` );
@@ -589,7 +614,8 @@ class Translator {
 
 		const inner = ! graph.bindings && interfacename !== undefined && graph !== this.doc && ( values || type === 'filename' || type === 'string' )
 			? inputsOf( graph.element ).find( i => i.attrs.name === interfacename && i.attrs.value !== undefined ) : null;
-		if ( inner ) return out( this.valueLine( usd, type, inner.attrs.value, scoped( graph.context, inner ) ) );
+		// Marked as a copy of that input of the graph it sits in, so a setting changes both (USDScene.mtlxSettings).
+		if ( inner ) return out( withMeta( this.valueLine( usd, type, inner.attrs.value, scoped( graph.context, inner ) ), [ '    customData = {', `        string interface = ${quote( `inputs:${identifier( interfacename )}` )}`, '    }' ] ) );
 		const source = this.source( input, graph, scope, owner );
 		if ( source ) return out( `${usd}.connect = <${source}>` );
 		if ( input.attrs.value === undefined ) return;

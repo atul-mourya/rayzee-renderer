@@ -1810,3 +1810,58 @@ describe( 'reconciling completion with the limits', () => {
 	} );
 
 } );
+
+describe( 'MaterialX setting edits', () => {
+
+	it( 'runs one at a time, skipping one that a later value of the same setting replaced before it started', async () => {
+
+		const applied = [];
+		const app = Object.assign( Object.create( RayzeeRenderer.prototype ), {
+			assetLoader: { setMaterialXSetting: vi.fn( async ( material, key, value, options ) => {
+
+				applied.push( [ key, value, options?.draft ?? false ] );
+				return [ material ];
+
+			} ) },
+			rebuildMaterials: vi.fn( async () => {} ),
+		} );
+		const material = {};
+		const runs = [
+			app.setMaterialXSetting( material, 'a', 1, { draft: true } ),
+			app.setMaterialXSetting( material, 'a', 2, { draft: true } ),
+			app.setMaterialXSetting( material, 'b', 5 ),
+			app.setMaterialXSetting( material, 'a', 3 ),
+		];
+		expect( await Promise.all( runs ) ).toEqual( [ false, false, true, true ] );
+		expect( applied ).toEqual( [[ 'b', 5, false ], [ 'a', 3, false ]] );
+		expect( app.rebuildMaterials ).toHaveBeenCalledTimes( 2 );
+		// Another material's setting of the same key is its own.
+		expect( await Promise.all( [ app.setMaterialXSetting( {}, 'a', 4 ), app.setMaterialXSetting( material, 'a', 6 ) ] ) ).toEqual( [ true, true ] );
+
+	} );
+
+	it( 'brings the light list up to date with the emission of every material the edit changed', async () => {
+
+		const material = { uuid: 'm', emissive: { r: 1, g: 0.5, b: 0 }, emissiveIntensity: 3 };
+		const copy = { uuid: 'c', emissive: { r: 0, g: 1, b: 0 }, emissiveIntensity: 2 };
+		const payload = {};
+		const app = Object.assign( Object.create( RayzeeRenderer.prototype ), {
+			assetLoader: { setMaterialXSetting: vi.fn( async ( m, key ) => ( key === 'same' ? null : [ material, copy ] ) ) },
+			rebuildMaterials: vi.fn( async () => {} ),
+			_sdf: { materials: [ { uuid: 'other' }, { uuid: 'c' }, { uuid: 'm' } ], updateMaterialsEmissive: vi.fn( () => payload ) },
+			_uploadEmissivePayload: vi.fn(),
+		} );
+		expect( await app.setMaterialXSetting( material, 'glow', 3 ) ).toBe( true );
+		expect( app._sdf.updateMaterialsEmissive ).toHaveBeenCalledWith( [
+			{ materialIndex: 1, property: 'emissive', value: copy.emissive }, { materialIndex: 1, property: 'emissiveIntensity', value: 2 },
+			{ materialIndex: 2, property: 'emissive', value: material.emissive }, { materialIndex: 2, property: 'emissiveIntensity', value: 3 },
+		] );
+		expect( app._uploadEmissivePayload ).toHaveBeenCalledWith( payload );
+		// Nothing changed: no rebuild, the light list untouched.
+		expect( await app.setMaterialXSetting( material, 'same', 3 ) ).toBe( false );
+		expect( app.rebuildMaterials ).toHaveBeenCalledTimes( 1 );
+		expect( app._uploadEmissivePayload ).toHaveBeenCalledTimes( 1 );
+
+	} );
+
+} );

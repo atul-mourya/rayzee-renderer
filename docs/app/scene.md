@@ -104,6 +104,11 @@ Always shown: **Color**, **Roughness** (0 a mirror-like shine, 1 matte), **Metal
 **Diffuse Roughness** (a flat, powdery look, as on plaster or clay), **Specular Intensity**, **Specular Color**,
 **Emissive** (the colour it glows; black is none) and **Emissive Intensity**.
 
+A material from a MaterialX document (a `.mtlx` file, or one from **Assets → Materials → MaterialX**) shows its own
+settings above these, under **MaterialX**: the sliders, colours and switches its document offers, such as its tiling or
+a roughness range. The object changes while you drag, in less detail, and sharpens when you let go; *updating…* shows
+beside the heading meanwhile.
+
 Each switch below adds a layer and shows its settings:
 
 | Switch | For | Settings |

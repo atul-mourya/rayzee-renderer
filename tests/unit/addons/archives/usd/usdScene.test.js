@@ -570,7 +570,7 @@ ${extra}` ), 'wood.png': '', 'rough.png': '', 'normal.png': '', 'leather.png': '
 
 	} );
 
-	it( 'keeps a texture blended with a colour, falls back past a node it cannot read, and says so', async () => {
+	it( 'keeps a texture blended with a colour where its pixels cannot be read, and says so; bakes noise over the surface', async () => {
 
 		const { material, result } = await materialOf( scene( `    token outputs:mtlx:surface.connect = </mat/pbr.outputs:surface>
     def Shader "pbr"
@@ -597,9 +597,10 @@ ${extra}` ), 'wood.png': '', 'rough.png': '', 'normal.png': '', 'leather.png': '
     }` ), images );
 
 		expect( material.map.userData.usdPath ).toMatch( /leather\.png$/ );
-		expect( material.specularColor.toArray() ).toEqual( [ 1, 1, 1 ] );
 		expect( result.warnings.some( w => /mixes of a texture/.test( w ) ) ).toBe( true );
-		expect( result.warnings.some( w => /MaterialX node "noise3d"/.test( w ) ) ).toBe( true );
+		// Noise over the surface's position: baked into this mesh's uvs, the colour 1 under it.
+		expect( material.specularColorMap.name ).toMatch( /baked on a mesh/ );
+		expect( material.specularColor.toArray() ).toEqual( [ 1, 1, 1 ] );
 
 	} );
 
@@ -1038,13 +1039,13 @@ ${node( 'out', 'ND_clamp_float', [ link( 'in', 'cap' ), 'float inputs:low = 0.5'
 
 	} );
 
-	it( 'weighs two textures by the mean of their values as shaped, not the shape of their mean', async () => {
+	it( 'bakes a float graph of two textures texel by texel, each shaped first', async () => {
 
-		// max( B, 0.42 ) averages 0.4355; 4.386 R averages 0.43. Clamping B's mean (0.412) instead would keep R.
+		// max( max( B, 0.42 ), 4.386 R ): B 90…120, R 10…40.
 		const bytes = ( await roughnessBytes( `${node( 'floored', 'ND_max_float', [ link( 'in1', 'b' ), 'float inputs:in2 = 0.42' ] )}
 ${node( 'scaled', 'ND_multiply_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 4.386' ] )}
 ${node( 'out', 'ND_max_float', [ link( 'in1', 'floored' ), link( 'in2', 'scaled' ) ] )}` ) ).bytes;
-		expect( bytes ).toEqual( [ 110, 110, 110, 120 ] );
+		expect( bytes ).toEqual( [ 107, 107, 132, 175 ] );
 
 	} );
 
@@ -1113,22 +1114,20 @@ ${node( 'out', 'ND_add_float', [ 'float inputs:in1.connect = </mat/half.outputs:
 
 	} );
 
-	it( 'reads a float node of two textures as the one that decides it, the other at its mean', async () => {
+	it( 'bakes a float node of two textures as MaterialX computes it, texel by texel', async () => {
 
-		// max: B (90…120) is brighter than R (mean 25), which then floors nothing.
+		// R 10 20 30 40, G 50…, B 90… (of 255).
 		expect( ( await roughnessBytes( node( 'out', 'ND_max_float', [ link( 'in1', 'r' ), link( 'in2', 'b' ) ] ) ) ).bytes ).toEqual( [ 90, 100, 110, 120 ] );
-		// Decided by the values as shaped: 10 R (mean 250) beats B (105), floored at B's mean.
 		expect( ( await roughnessBytes( `${node( 'x10', 'ND_multiply_float', [ link( 'in1', 'r' ), 'float inputs:in2 = 10' ] )}
-${node( 'out', 'ND_max_float', [ link( 'in1', 'x10' ), link( 'in2', 'b' ) ] )}` ) ).bytes ).toEqual( [ 105, 200, 255, 255 ] );
-		// min: R is darker; B's mean (105) caps nothing.
+${node( 'out', 'ND_max_float', [ link( 'in1', 'x10' ), link( 'in2', 'b' ) ] )}` ) ).bytes ).toEqual( [ 100, 200, 255, 255 ] );
 		expect( ( await roughnessBytes( node( 'out', 'ND_min_float', [ link( 'in1', 'b' ), link( 'in2', 'r' ) ] ) ) ).bytes ).toEqual( [ 10, 20, 30, 40 ] );
-		// A mix by a constant keeps the side weighed more: 0.75 · R + 0.25 · mean( G ) (65).
+		// 0.75 R + 0.25 G.
 		const mixed = await roughnessBytes( node( 'out', 'ND_mix_float', [ link( 'fg', 'r' ), link( 'bg', 'g' ), 'float inputs:mix = 0.75' ] ) );
-		expect( mixed.bytes ).toEqual( [ 24, 31, 39, 46 ] );
-		expect( mixed.result.warnings.some( ( w ) => /mixes of two textures/.test( w ) ) ).toBe( true );
-		// A mix by a texture keeps the mask between the sides' means: mean( B ) + ( 1 − mean( B ) ) · R, in bytes 105 + 150 R / 255.
+		expect( mixed.bytes ).toEqual( [ 20, 30, 40, 50 ] );
+		expect( mixed.result.warnings.some( ( w ) => /MaterialX/.test( w ) ) ).toBe( false );
+		// B + ( 1 − B ) R.
 		const masked = await roughnessBytes( node( 'out', 'ND_mix_float', [ 'float inputs:fg = 1', link( 'bg', 'b' ), link( 'mix', 'r' ) ] ) );
-		expect( masked.bytes ).toEqual( [ 111, 117, 123, 129 ] );
+		expect( masked.bytes ).toEqual( [ 96, 112, 127, 141 ] );
 
 	} );
 

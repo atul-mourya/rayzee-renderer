@@ -991,8 +991,10 @@ Moana island measurements), and what Blender's glTF exporter loses of a scene's 
   parsers are not usable), on-demand composition (`USDStage.js`), translated into the pbrt builder's IR (`USDScene.js`).
   Past `USD_ELEMENT_PROMPT_BYTES` (1 GB) it throws `ARCHIVE_NEEDS_ELEMENT`; a counting pass fits curves and point
   instancers to the budgets (`USDSceneReader.fit`), and meshes are never thinned. MaterialX networks (`outputs:mtlx:surface`)
-  are read in `USDScene.js` (OpenPBR, Standard Surface, glTF PBR, BSDF graphs; values fold to constant / texture + gain +
-  UV matrix); three's MaterialXLoader is not used — it builds TSL materials the path tracer cannot run.
+  are read in `USDScene.js` (OpenPBR, Standard Surface, glTF PBR, BSDF graphs): a constant or placed image folds, any other
+  graph is run by `MaterialXGraph.js` and baked (over uv, or per mesh when it reads position; `MaterialXBakeWorker`), and
+  a `.mtlx`'s materials keep their settings editable (`setMaterialXSetting`); three's MaterialXLoader is not used — it
+  builds TSL materials the path tracer cannot run.
 - **Ptex** (`addons/archives/pbrt/Ptex.js`): pbrt's `ptex` textures and USD's `PxrPtexture` are planned onto shared
   4096² pages at build start (`_preparePtex`, `ptexMemory` 1 GiB; 0 = each map's mean) and written when packed
   (`PtexPages`, a `setImageReader` each): a face a rectangle with a one-texel border from its neighbours, every face halved

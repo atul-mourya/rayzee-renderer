@@ -27,6 +27,7 @@ import { blackbodyRGB, buildMaterial, illuminantRGB, pBool, pFloat, pString, pea
 import { Volume, VolumeGrid, unifyGrids } from '../../../scene/Volumes.js';
 import { makeLayer, sampleLayer, layerMean, planBake, bakeRows, bakeResult, combineOf, namedScalars, productOf, mixOf, srgbToLinear, linearToSRGB, hasAlpha, generateUV, uvKey } from './PBRTTextureBake.js';
 import BakeWorker from './BakeWorker.js?worker&inline';
+import MaterialXBakeWorker from '../usd/MaterialXBakeWorker.js?worker&inline';
 import { loopSubdivide, refineMesh, displaceRefined } from './LoopSubdivision.js';
 import { approximated, param } from './PBRTParser.js';
 import { octahedralToEquirect, SRGB_TO_LINEAR } from './EqualAreaOctahedral.js';
@@ -43,6 +44,8 @@ import { holdImages, releaseImages, setImageReader } from '../../../materials/Te
 // A bake of this many texels or more, its combine named as data, is split across workers by rows.
 const BAKE_WORKER_TEXELS = 1 << 20;
 const BAKE_COPY_BYTES = 2 << 20;
+// A MaterialX graph bake this large runs across workers (MaterialXBakeWorker).
+const GRAPH_WORKER_TEXELS = 1 << 16;
 
 function bakeHere( plan, combine, options ) {
 
@@ -1187,6 +1190,23 @@ export class PBRTSceneBuilder {
 		this._bakePool?.close();
 		// Null: a bake still running after a failed build bakes on the page rather than start a pool nobody closes.
 		this._bakePool = null;
+		this._graphPool?.close();
+		this._graphPool = null;
+
+	}
+
+	/** Lets go of the shared-memory copies bakes sent to workers. */
+	releaseShared() {
+
+		this._sharedArrays = undefined;
+
+	}
+
+	/** Lets the next bakes start the worker pools closePools closed (a MaterialX setting edited after the load); open ones stay. */
+	reopenPools() {
+
+		this._bakePool ||= undefined;
+		this._graphPool ||= undefined;
 
 	}
 
@@ -3767,6 +3787,9 @@ export class PBRTSceneBuilder {
 	 */
 	_dedupeMaterial( material ) {
 
+		// Materials whose MaterialX settings are kept stay apart: an edit of one must not reach another's meshes.
+		if ( this.keepMaterials ) return material;
+
 		const c = material.color, e = material.emissive;
 		const key = `${c.r},${c.g},${c.b}|${e.r},${e.g},${e.b}|${material.emissiveIntensity}|${material.emissiveMap?.uuid ?? '-'}|` +
 			`${material.map ? material.map.uuid : '-'}|${material.roughness}|${material.roughnessMap?.uuid ?? '-'}|${material.metalness}|` +
@@ -4063,6 +4086,77 @@ export class PBRTSceneBuilder {
 				this._bakePool = undefined;
 
 			}
+
+		}
+
+	}
+
+	/**
+	 * A MaterialX graph bake's rows in bands across workers (MaterialXBakeWorker): `message` its graph, images, bake and
+	 * mesh as the worker takes them (their large arrays put in shared memory here), `rows` its rows, `texels` its size.
+	 * Each band's result with its rows `{ j0, j1, … }`; null to bake on the page.
+	 */
+	async bakeGraphInWorkers( message, rows, texels ) {
+
+		if ( texels < GRAPH_WORKER_TEXELS ) return null;
+		if ( this._graphPool === undefined ) {
+
+			this._graphPool = null;
+			if ( hasWorkers() && typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated !== false ) {
+
+				this._graphPool = workerPool( MaterialXBakeWorker, Math.max( 1, hardwareThreads() - 1 ), ( job ) => [ job.message ] );
+
+			}
+
+		}
+
+		const pool = this._graphPool;
+		if ( ! pool ) return null;
+		// Each array once in shared memory, read in place by every worker; kept for the build's later bakes.
+		this._sharedArrays ??= new WeakMap();
+		const shared = ( data ) => {
+
+			if ( ! data || data.buffer instanceof SharedArrayBuffer ) return data;
+			let copy = this._sharedArrays.get( data );
+			if ( ! copy ) {
+
+				copy = new data.constructor( new SharedArrayBuffer( data.byteLength ) );
+				copy.set( data );
+				this._sharedArrays.set( data, copy );
+
+			}
+
+			return copy;
+
+		};
+
+		const { mesh } = message;
+		// More bands than workers: a band's cost follows the graph and the mesh, which vary across the map.
+		const step = Math.max( 1, Math.ceil( rows / ( 4 * pool.size ) ) );
+		try {
+
+			// Inside: shared memory that cannot be had bakes on the page.
+			const sent = {
+				...message,
+				images: message.images.map( ( image ) => ( { ...image, pixels: { ...image.pixels, data: shared( image.pixels.data ) } } ) ),
+				mesh: mesh && { P: shared( mesh.P ), I: shared( mesh.I ), UV: shared( mesh.UV ), N: shared( mesh.N ) },
+			};
+			const bands = [];
+			for ( let j0 = 0; j0 < rows; j0 += step ) {
+
+				const j1 = Math.min( rows, j0 + step );
+				bands.push( pool.run( { message: { ...sent, j0, j1 } } ).then( ( result ) => ( { ...result, j0, j1 } ) ) );
+
+			}
+
+			return await Promise.all( bands );
+
+		} catch {
+
+			// A failed worker is never idle again: the pool goes, and this bake and later ones run on the page.
+			pool.close();
+			if ( this._graphPool === pool ) this._graphPool = null;
+			return null;
 
 		}
 
@@ -4382,6 +4476,13 @@ export class PBRTSceneBuilder {
 		if ( ! this._heldImages.has( texture.source ) ) this._heldImages.set( texture.source, holdImages( [ texture ], () => this._failedImages.add( texture.source ) ) );
 		await this._heldImages.get( texture.source );
 		return this._failedImages.has( texture.source ) ? null : texturePixels( texture );
+
+	}
+
+	/** A texture's pixels (texturePixels), its image held until the build ends; null where it cannot be decoded here. */
+	pixels( texture ) {
+
+		return this._readPixels( texture );
 
 	}
 

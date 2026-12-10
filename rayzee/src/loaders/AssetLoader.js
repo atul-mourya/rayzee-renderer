@@ -584,6 +584,21 @@ export class AssetLoader extends EventDispatcher {
 
 	}
 
+	/** @see ArchiveImporter#materialXSettings — null before the archive add-on has read anything. */
+	materialXSettings( material ) {
+
+		return this.archives?.materialXSettings?.( material ) ?? null;
+
+	}
+
+	/** @see ArchiveImporter#setMaterialXSetting */
+	async setMaterialXSetting( material, key, value, options ) {
+
+		if ( ! this.archives?.setMaterialXSetting ) throw new Error( 'This material has no MaterialX settings' );
+		return await this.archives.setMaterialXSetting( material, key, value, options );
+
+	}
+
 	/** @see ArchiveImporter#inspectArchive */
 	async inspectArchive( file ) {
 

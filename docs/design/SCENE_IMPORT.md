@@ -433,11 +433,61 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   Strength × Distance, negative when inverted — taken to `bumpScale` per texel by the map's size; not `bumpDistance`,
   whose heights are scene units);
   under a coat, its own normal map (`geometry_coat_normal`, `coat_normal`, `clearcoat_normal`; a coat height map is dropped).
-  A `mix` a texture takes part in is baked into one colour map by the pbrt builder's baker (`bakeTextureMix`), elsewhere
-  read as its larger part. A float graph (`mix`, `max`, `min`, `add`, `subtract`, `multiply`, `divide`, `clamp`,
-  `invert` of one texture channel and constants) folds into that channel's shape, clamp( gain · v + offset, low, high ),
-  exactly; of two textures, the one deciding it (the brighter for `max`, the darker for `min`, the heavier side of a
-  mix, a mask between its sides) is kept and the other read as its mean (`mtlxScalarArithmetic`, `mtlxScalarMix`). A
+  A float graph of one texture channel and constants (`max`, `min`, `add`, `subtract`, `multiply`, `divide`, `clamp`,
+  `invert`) folds into that channel's shape, clamp( gain · v + offset, low, high ), exactly. **Any other graph is run**:
+  `MaterialXGraph.js` evaluates MaterialX 1.39's standard nodes point by point (maths, `mix` and the compositing
+  blends, `remap` / `range` / `smoothstep`, HSV and luminance, conditionals and `switch`, channels, `place2d` /
+  rotations, ramps, splits, checkerboard, Perlin / fractal / cell / Worley noise as `mx_noise.glsl` computes them —
+  `tests/gpu/materialxNoise.test.js` holds them to three's TSL port on the GPU — images bilinear with their address
+  modes, and the surface's position, normal, tangent and bitangent), and the input is baked (`mtlxRead` decides;
+  `mtlxKind` is what the readers fold exactly, and a graph that is that as written stays theirs). First
+  `simplifyGraph` takes out what constants switch off (a mix by 0 or 1, constant tests, × 1, + 0): AMD's library
+  carries scratch and dust layers at 0, and what is left may be a branch the readers fold, read as they would.
+  **Over texture coordinates** (`mtlxBake`): one period of the placement they share where the graph repeats with it
+  (an image graph: the images' size, the map placed as they were, its bytes the old copies'), else the unit uv square
+  (a procedural 1024²; images their size × the placement's stretch), at most 2048² (`MTLX_BAKE_MAX`; a 4096² map is
+  64 MB on the GPU — two AMD materials, Brass_Brushed and Granite, hit it). **Over the surface's position or frame**
+  (`mtlxMeshMaterial`, `mtlxBakeMesh`): per geometry, into its first uv set, 1024² (a height 512²): each triangle
+  drawn in uv, each texel the graph at the surface point there (the mesh's own space; `transform*` between spaces are
+  read as that space and said once), texels past a chart's edge filled from inside it (4 rings); a copy of the material
+  a geometry, at most 64 a material. A normal the graph computes (MuTracer's procedural bumps: `normalize` of a
+  perturbed `normal`) is written in that texel's tangent frame as a normal map. Stored as sRGB for a colour, a
+  scalar in all four channels (the engine reads roughness from G, metalness B, coat R, sheen roughness and specular
+  intensity A), a normal map's graph as its texels, a height spread over the bytes (the spread goes into
+  `bumpScale`); rows top first, `flipY` true. Bakes of 64k texels or more run in bands across a worker pool
+  (`MaterialXBakeWorker`, `PBRTSceneBuilder.bakeGraphInWorkers`, images and meshes in shared memory, closed with the
+  build); without shared memory they run on the page, a few rows between turns. Base colour, roughness, metalness,
+  emission, normal, coat weight and roughness, sheen (fuzz) colour and specular colour take maps; a scalar the engine
+  holds as one number (transmission, sheen weight…) takes the graph's mean over the unit square. Coverage
+  (`geometry_opacity`, `opacity`, glTF's `alpha`) from a graph over texture coordinates is baked with the base colour
+  into one map, colour in RGB and coverage in A (`mtlxCutout`): a cut-out (alphaTest ½) where 97 % of texels are 0 or
+  1, else blended; per mesh not yet. A graph nothing takes is said once. Not baked: an image that cannot be read here, and nodes the evaluator does
+  not run (`geompropvalue`, `hextiledimage`, `triplanarprojection`, `unifiednoise`, matrices); those fold as before and
+  say what they drop. **Settings** (`USDScene.mtlxSettings`, `MaterialXEditor` in `usd/index.js`): a load asked to
+  keep them (`keepMaterialX`: `readMaterials`, a document opened on its own) keeps its stage and reader, the read's
+  scene and caches let go (`forgetRead`), with a builder of its own for the bakes, for as long as one of its materials
+  lives (WeakMaps by material: a document's other materials are freed). A setting is a node graph's own input that the surface
+  reaches (MaterialX.js carries `uiname` / `uifolder` / ranges as `displayName` / `displayGroup` / `customData`; an
+  image's input bound to one is written in place, marked `customData.interface`, and set with it), else a named
+  `constant` node (never a string or file). Setting one puts the value over the stage (`USDStage.override`, a session
+  layer's opinion), reads the Material prim again (`buildSurface`), bakes for the geometry each material was first
+  placed on (each per-mesh copy for its own geometry, so a setting can switch on a graph over the surface), and copies
+  the result onto the same material object (`adoptMaterial`: uuid, name and the host's `userData` kept, the engine's own properties carried); a
+  failed read puts the value back. Between edits the editor keeps its bake workers, the image pixels its bakes read and
+  their shared copies, and lets them go 10 s after the last (`EDIT_KEEP_MS`; started again each time, the workers were
+  0.13–0.3 s of a brick edit's 0.25–0.4, decoding the images again 70 ms of an AMD resin floor's 485). A `draft` edit
+  bakes at half a side (`reader.mtlxDraft`), and the same value without it bakes in full. Materials are held weakly, a
+  load that keeps settings does not merge alike materials (`builder.keepMaterials`), documents on their own are neither
+  read from nor written to the scene-graph store, and `RayzeeRenderer.setMaterialXSetting` runs one edit and its
+  material rebuild at a time, skipping one a newer value of its setting replaced before it started, then brings the
+  light list's entries for the materials it changed up to date (`updateMaterialsEmissive`: the rebuild leaves that list
+  alone). A colour baked per mesh leaves the surface's own material at the input's default under its weight
+  (`mtlxMeshSettle`): what a mesh no copy is baked for takes (past 64, without uvs, curves). A cut-out's bake is named
+  for both its graphs and reads its coverage images as data. An edit in Chrome,
+  workers running: MuTracer's brick 0.16 s, a draft 0.06 s (a drag updates ~15 times a second); AMD's brass 0.05–0.1 s,
+  most of it the material rebuild packing its three 1024² maps. Cost, in Chrome
+  with the workers: AMD materials 0.12–0.5 s a material (Granite, two tilings,
+  0.5 s); six of MuTracer's procedurals on spheres 3.0 s together. A
   roughness or metalness from another channel than the engine reads (green, blue) — an `extract` of a packed map, a
   UsdUVTexture's `outputs:r` — or with a shape is that channel copied into all three, shaped, texel for texel
   (`bakeChannel`); kept as a constant only where the pixels cannot be read. Against each AMD library material's graph
@@ -449,7 +499,7 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   mixes them so (`bsdfSurface`), deeper ones split evenly. A lobe's `roughness` is GGX α (`roughness_anisotropy`, which
   Blender writes under each lobe, gives r²): the engine's roughness is √α. `hsvadjust` on a constant is MaterialX's, in HSV, saturation
   kept within [0, 1] (it was three's HSL: (1, 0.5, 0.5) at half saturation is (1, 0.75, 0.75), not (0.875, 0.625, 0.625));
-  hue shifts of a texture and procedural nodes (noise, ramps) are dropped — each said once. three's MaterialXLoader is not used: it reads `.mtlx` documents, translates only
+  on a texture it is baked, as MaterialX's graph computes it (a channel below 0 stored as 0). three's MaterialXLoader is not used: it reads `.mtlx` documents, translates only
   standard_surface / gltf_pbr / open_pbr (not Blender's BSDF graphs), and builds TSL materials the path tracer cannot run.
   **MaterialX documents** (`.mtlx`, `MaterialX.js`) are USD layers: `USDStage` turns one into USDA text laid out as
   OpenUSD's usdMtlx lays it out (`/MaterialX/Materials/<name>`, the surface shader beneath it, each node graph it reads
