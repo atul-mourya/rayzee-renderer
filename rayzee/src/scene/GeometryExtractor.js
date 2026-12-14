@@ -6,7 +6,7 @@ import { ISSUE_CODES } from '../EngineIssues.js';
 import { ChunkedRecords, SHARED_MEMORY_AVAILABLE } from '../memory/ChunkedRecords.js';
 import { createLogger, fmt, warnOnce } from '../Logger.js';
 import { GeometrySpill } from '../storage/GeometrySpill.js';
-import { colorWithAlphaMap } from '../materials/TextureCreator.js';
+import { withAlphaFrom } from '../materials/TextureCreator.js';
 
 const log = createLogger( 'geometry' );
 
@@ -105,16 +105,21 @@ function greenUp( texture, scale ) {
 
 const samePlacement = ( a, b ) => a.every( ( v, i ) => Math.abs( v - b[ i ] ) < 1e-6 );
 
+// three's node materials (three/webgpu) carry flags of their own.
+const isMaterial = ( material, kind ) => !! ( material[ `isMesh${kind}Material` ] || material[ `isMesh${kind}NodeMaterial` ] );
+
 export function resolveMaterialTextures( material ) {
 
-	const map = ( material.alphaMap && colorWithAlphaMap( material ) ) || material.map;
+	const map = ( material.alphaMap && withAlphaFrom( material.map, material.alphaMap, 1 ) ) || material.map;
+	// Phong's specular strength is its map's red; the slot reads alpha.
+	const phongSpecular = material.specularMap && isMaterial( material, 'Phong' ) ? withAlphaFrom( null, material.specularMap, 0 ) : null;
 	return {
 		map,
 		normalMap: material.normalMap,
 		bumpMap: material.bumpMap,
 		roughnessMap: material.roughnessMap,
 		metalnessMap: material.metalnessMap,
-		emissiveMap: material.emissiveMap ?? ( material.isMeshBasicMaterial ? map : undefined ),
+		emissiveMap: material.emissiveMap ?? ( isMaterial( material, 'Basic' ) ? map : undefined ),
 		displacementMap: material.displacementMap,
 		anisotropyMap: material.anisotropyMap,
 		clearcoatMap: material.clearcoatMap,
@@ -123,7 +128,7 @@ export function resolveMaterialTextures( material ) {
 		transmissionMap: material.transmissionMap,
 		sheenColorMap: material.sheenColorMap,
 		sheenRoughnessMap: material.sheenRoughnessMap,
-		specularIntensityMap: material.specularIntensityMap,
+		specularIntensityMap: material.specularIntensityMap ?? phongSpecular,
 		specularColorMap: material.specularColorMap,
 		diffuseTransmissionMap: material.diffuseTransmissionMap,
 		diffuseTransmissionColorMap: material.diffuseTransmissionColorMap,
@@ -170,9 +175,9 @@ export function deriveAlphaMode( material ) {
 
 	}
 
-	if ( material.transparent && ( material.alphaMap || material.map?.format === RGBAFormat ) ) {
+	if ( material.alphaHash || ( material.transparent && ( material.alphaMap || material.map?.format === RGBAFormat ) ) ) {
 
-		return 2; // BLEND - an alpha texture and the transparent flag
+		return 2; // BLEND - hashed alpha, or an alpha texture and the transparent flag
 
 	}
 
@@ -1330,12 +1335,7 @@ export class GeometryExtractor {
 	getMaterialType( material ) {
 
 		// Detect material type for appropriate property mapping
-		if ( material.isMeshPhysicalMaterial ) return 'physical';
-		if ( material.isMeshStandardMaterial ) return 'standard';
-		if ( material.isMeshPhongMaterial ) return 'phong';
-		if ( material.isMeshLambertMaterial ) return 'lambert';
-		if ( material.isMeshBasicMaterial ) return 'basic';
-		if ( material.isMeshToonMaterial ) return 'toon';
+		for ( const kind of [ 'Physical', 'Standard', 'Phong', 'Lambert', 'Basic', 'Toon' ] ) if ( isMaterial( material, kind ) ) return kind.toLowerCase();
 		return 'unknown';
 
 	}
@@ -1651,6 +1651,7 @@ export class GeometryExtractor {
 		const uvs = geometry.attributes.uv;
 		const box = uvs ? null : missingUV( geometry, positions );
 		const indices = geometry.index ? geometry.index.array : null;
+		const flat = mesh.material?.flatShading === true;
 
 		// Whole triangles only, as three.js draws them: a trailing vertex or two read past the end as NaN.
 		const triangleCount = Math.floor( ( indices ? indices.length : positions.count ) / 3 );
@@ -1668,7 +1669,7 @@ export class GeometryExtractor {
 				const normalMatrix = new Matrix3().getNormalMatrix( world );
 				this.extractTrianglesInBatch(
 					positions, normals, uvs, indices, triangleCount, materialIndex, meshIndex,
-					world, normalMatrix, determinant3( world.elements ) < 0, box
+					world, normalMatrix, determinant3( world.elements ) < 0, box, flat
 				);
 
 			}
@@ -1683,12 +1684,12 @@ export class GeometryExtractor {
 		// cross product yields would point into the surface. Swap two corners and it points out.
 		const flip = bake && determinant3( bakeMatrix.elements ) < 0;
 
-		this.extractTrianglesInBatch( positions, normals, uvs, indices, triangleCount, materialIndex, meshIndex, bakeMatrix, bakeNormal, flip, box );
+		this.extractTrianglesInBatch( positions, normals, uvs, indices, triangleCount, materialIndex, meshIndex, bakeMatrix, bakeNormal, flip, box, flat );
 
 	}
 
 	// triangle extraction that stores directly in texture format
-	extractTrianglesInBatch( positions, normals, uvs, indices, triangleCount, materialIndex, meshIndex, bakeMatrix = null, bakeNormal = null, flipWinding = false, box = null ) {
+	extractTrianglesInBatch( positions, normals, uvs, indices, triangleCount, materialIndex, meshIndex, bakeMatrix = null, bakeNormal = null, flipWinding = false, box = null, flat = false ) {
 
 		// Track per-material triangle count for sort-bin remap (item 41)
 		while ( this.materialTriangleCounts.length <= materialIndex ) this.materialTriangleCounts.push( 0 );
@@ -1699,7 +1700,7 @@ export class GeometryExtractor {
 
 		const deferred = this._fills && triangleCount > DEFER_FILL_TRIANGLES;
 		const job = {
-			positions, normals, uvs, indices, materialIndex, meshIndex, flipWinding, box, start: this.currentTriangleIndex,
+			positions, normals, uvs, indices, materialIndex, meshIndex, flipWinding, box, flat, start: this.currentTriangleIndex,
 			// Pooled matrices: a deferred fill keeps its own copy.
 			bm: deferred ? bakeMatrix?.elements.slice() : bakeMatrix?.elements, bn: deferred ? bakeNormal?.elements.slice() : bakeNormal?.elements,
 		};
@@ -1716,6 +1717,24 @@ export class GeometryExtractor {
 		const plain = plainAttribute( positions, 3 ) && plainAttribute( normals, 3 ) && ( ! uvs || plainAttribute( uvs, 2, 2 ) );
 		if ( plain ) this._fillPlain( job, from, to );
 		else this._fillGeneral( job, from, to );
+		if ( job.flat ) this._faceNormals( job.start + from, job.start + to );
+
+	}
+
+	/** three.js's flatShading: every corner takes its face's normal. @private */
+	_faceNormals( first, end ) {
+
+		const L = TRIANGLE_DATA_LAYOUT;
+		for ( let r = first; r < end; r ++ ) {
+
+			const f = this.triangleFloatChunks.chunkFor( r ), u = this.triangles.chunkFor( r ), o = this.triangles.baseOf( r );
+			const ax = f[ o + L.POSITION_A_OFFSET ], ay = f[ o + L.POSITION_A_OFFSET + 1 ], az = f[ o + L.POSITION_A_OFFSET + 2 ];
+			const bx = f[ o + L.POSITION_B_OFFSET ] - ax, by = f[ o + L.POSITION_B_OFFSET + 1 ] - ay, bz = f[ o + L.POSITION_B_OFFSET + 2 ] - az;
+			const cx = f[ o + L.POSITION_C_OFFSET ] - ax, cy = f[ o + L.POSITION_C_OFFSET + 1 ] - ay, cz = f[ o + L.POSITION_C_OFFSET + 2 ] - az;
+			const packed = packNormalOct( by * cz - bz * cy, bz * cx - bx * cz, bx * cy - by * cx );
+			u[ o + L.NORMAL_A_PACKED_OFFSET ] = u[ o + L.NORMAL_B_PACKED_OFFSET ] = u[ o + L.NORMAL_C_PACKED_OFFSET ] = packed;
+
+		}
 
 	}
 

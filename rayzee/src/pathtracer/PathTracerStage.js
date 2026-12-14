@@ -1577,13 +1577,14 @@ export class PathTracerStage extends RenderStage {
 	}
 
 	/**
-	 * Walk the parent chain to determine world-space visibility.
+	 * Walk the parent chain to determine world-space visibility; a hidden material hides its mesh, as in three.js.
 	 * @param {Object3D} object
 	 * @returns {boolean}
 	 * @private
 	 */
 	_isWorldVisible( object ) {
 
+		if ( object?.material?.visible === false ) return false;
 		while ( object ) {
 
 			if ( ! object.visible ) return false;

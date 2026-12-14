@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { DataTexture, MeshStandardMaterial, MeshBasicMaterial, SRGBColorSpace } from 'three';
+import { DataTexture, MeshStandardMaterial, MeshBasicMaterial, MeshPhongMaterial, SRGBColorSpace } from 'three';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
-import { TextureCreator, colorWithAlphaMap, holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
+import { TextureCreator, withAlphaFrom, holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
 import { GeometryExtractor, deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
 import { textureTransformSlots } from '@/core/materials/MaterialDataManager.js';
 import { IssueLog, ISSUE_CODES } from '@/core/EngineIssues.js';
@@ -31,6 +31,7 @@ async function pixelsOf( texture ) {
 }
 
 const alphas = ( data ) => data.filter( ( _, i ) => i % 4 === 3 );
+const colorWithAlphaMap = ( material ) => withAlphaFrom( material.map, material.alphaMap, 1 );
 
 describe( 'alpha maps', () => {
 
@@ -121,6 +122,21 @@ describe( 'alpha maps', () => {
 		expect( issues.list ).toHaveLength( 1 );
 		expect( issues.list[ 0 ] ).toMatchObject( { code: ISSUE_CODES.ASSET_PARAMETERS_IGNORED, severity: 'warning', detail: { entry: 'fence', approximated: { alphaMap: 1 } } } );
 		expect( extractor.maps[ 0 ] ).toBe( colorWithAlphaMap( material ) );
+
+	} );
+
+	it( 'carry a Phong material\'s specular map, whose red is its strength', async () => {
+
+		const specularMap = leftClear();
+		const material = new MeshPhongMaterial( { map: colour(), specularMap } );
+		const extractor = new GeometryExtractor();
+		const packed = extractor.createMaterialObject( material );
+		const strength = extractor.specularIntensityMaps[ packed.specularIntensityMap ];
+
+		expect( strength ).toBe( withAlphaFrom( null, specularMap, 0 ) );
+		expect( extractor.maps[ packed.map ] ).toBe( material.map );
+		expect( alphas( await pixelsOf( strength ) ) ).toEqual( [ 255, 0, 255, 0 ] );
+		expect( new GeometryExtractor().createMaterialObject( new MeshStandardMaterial( { specularMap } ) ).specularIntensityMap ).toBe( - 1 );
 
 	} );
 

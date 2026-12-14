@@ -414,6 +414,12 @@ colour map's alpha, shown only on a transparent or alpha-tested material. The en
 as the colour map (white where there is none). An alpha map placed otherwise is laid on the colour map's placement and
 reported as `asset.parameters_ignored`. A new alpha map, like any new map, needs `rebuildMaterials()`.
 
+Node materials from `three/webgpu` (`MeshStandardNodeMaterial` and the rest) are read as the material each stands for;
+their node graphs (`colorNode` and the like) are not. As in three.js, a `flatShading` material shows each face's own
+normal (read when the scene is built), an `alphaHash` one is see-through as a blended one is, a Phong material's
+`specularMap` sets its specular strength from its red, and a material with `visible` false hides its mesh (after
+changing it, call `updateAllMeshVisibility()`).
+
 A bump map follows three.js's `bumpScale` (negative presses it in) unless the material has a `bumpDistance` (set it on the three.js material,
 which three.js's `clone()` does not copy, or with `setMaterialProperty`): then the map is a height, its 0 → 1 spanning
 that many scene units (negative presses it in), and the shading follows the bumped surface's own slope whatever the

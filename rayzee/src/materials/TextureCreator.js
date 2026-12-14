@@ -1,4 +1,4 @@
-import { DataArrayTexture, DataTexture, RGBAFormat, RGFormat, RedFormat, LinearFilter, UnsignedByteType, UnsignedShortType, SRGBColorSpace, LinearSRGBColorSpace, RepeatWrapping, FloatType, HalfFloatType, DataUtils } from "three";
+import { DataArrayTexture, DataTexture, NoColorSpace, RGBAFormat, RGFormat, RedFormat, LinearFilter, UnsignedByteType, UnsignedShortType, SRGBColorSpace, LinearSRGBColorSpace, RepeatWrapping, FloatType, HalfFloatType, DataUtils } from "three";
 import { MATERIAL_DATA_LAYOUT, BVH_LEAF_MARKERS, assertBVHIndexFits, bvhIndexView } from '../scene/BufferLayout.js';
 import { alignBucketWidth, TEXTURE_CONSTANTS, planTextureBuckets, getTextureBucketId, packTextureIndex } from './TextureBuckets.js';
 import { packMaterial } from './MaterialPacking.js';
@@ -2301,7 +2301,7 @@ function thumbnailOf( image ) {
 
 // ── Alpha maps ───────────────────────────────────────────────────────
 
-// alphaMap source → the colour maps carrying it, by colour map and orientation
+// source → the maps carrying it in their alpha, by map, channel and orientation
 const alphaMerges = new WeakMap();
 
 const pixelSize = ( texture ) => {
@@ -2315,29 +2315,28 @@ const pixelSize = ( texture ) => {
 const readable = ( texture ) => !! pixelSize( texture ) && ( ! texture.isCompressedTexture || ( texture.format === RGBAFormat && !! texture.mipmaps[ 0 ].data ) );
 
 /**
- * `material.map` (white where there is none) with `material.alphaMap`'s green multiplied into its alpha, as three.js
- * reads them, placed as the map is; null without an alpha map or where a map's pixels cannot be read. Its pixels exist
+ * `map` (white where there is none) with `source`'s channel (0 red, 1 green) multiplied into its alpha, as three.js
+ * reads that channel, placed as `map` is (else as `source`); null where either's pixels cannot be read. Its pixels exist
  * only while it is packed.
  */
-export function colorWithAlphaMap( material ) {
+export function withAlphaFrom( map, source, channel ) {
 
-	const { map, alphaMap } = material;
-	if ( ! readable( alphaMap ) || ( map && ! readable( map ) ) ) return null;
+	if ( ! readable( source ) || ( map && ! readable( map ) ) ) return null;
 
-	const base = map ?? alphaMap;
-	const key = `${map?.source.uuid}:${base.flipY !== false}:${alphaMap.flipY !== false}:${base.colorSpace}:${alphaMap.colorSpace}`;
-	let merges = alphaMerges.get( alphaMap.source );
-	if ( ! merges ) alphaMerges.set( alphaMap.source, merges = new Map() );
+	const base = map ?? source;
+	const key = `${map?.source.uuid}:${channel}:${base.flipY !== false}:${source.flipY !== false}:${base.colorSpace}:${source.colorSpace}`;
+	let merges = alphaMerges.get( source.source );
+	if ( ! merges ) alphaMerges.set( source.source, merges = new Map() );
 	let texture = merges.get( key );
 	if ( ! texture ) {
 
-		const [ aw, ah ] = pixelSize( alphaMap ), [ cw, ch ] = pixelSize( base );
+		const [ aw, ah ] = pixelSize( source ), [ cw, ch ] = pixelSize( base );
 		const width = Math.max( aw, cw ), height = Math.max( ah, ch );
 		texture = new DataTexture( null, width, height );
 		texture.name = base.name;
 		texture.flipY = base.flipY !== false;
-		texture.colorSpace = map ? map.colorSpace : SRGBColorSpace;
-		setImageReader( texture, () => readWithAlpha( map, alphaMap, width, height ), { resident: false } );
+		texture.colorSpace = map ? map.colorSpace : NoColorSpace;
+		setImageReader( texture, () => readWithAlpha( map, source, channel, width, height ), { resident: false } );
 		merges.set( key, texture );
 
 	}
@@ -2352,25 +2351,31 @@ export function colorWithAlphaMap( material ) {
 
 }
 
-async function readWithAlpha( map, alphaMap, width, height ) {
+async function readWithAlpha( map, source, channel, width, height ) {
 
-	const textures = map ? [ map, alphaMap ] : [ alphaMap ];
+	const textures = map ? [ map, source ] : [ source ];
 	let failure = null;
 	await holdImages( textures, ( error ) => ( failure ??= error ) );
 	try {
 
 		if ( failure ) throw failure;
-		const color = map && rgba8Of( map ), alpha = rgba8Of( alphaMap );
-		if ( ! alpha || ( map && ! color ) ) throw new Error( `"${map?.name || alphaMap.name}": its colour or alpha map's pixels could not be read` );
+		const color = map && rgba8Of( map ), alpha = rgba8Of( source );
+		if ( ! alpha || ( map && ! color ) ) throw new Error( `"${map?.name || source.name}": its pixels could not be read` );
 
 		const out = new Uint8Array( width * height * 4 );
 		if ( color ) resampleRGBA8( color, out, 0, width, height );
 		else out.fill( 255 );
-		const green = new Uint8Array( width * height * 4 );
-		const flipped = !! map && ( map.flipY !== false ) !== ( alphaMap.flipY !== false );
-		resampleRGBA8( { ...alpha, flipY: flipped }, green, 0, width, height );
-		const curve = alphaMap.colorSpace === SRGBColorSpace ? srgbBytesToLinear() : null;
-		for ( let i = 3; i < out.length; i += 4 ) out[ i ] = Math.round( out[ i ] * ( curve ? curve[ green[ i - 2 ] ] : green[ i - 2 ] ) / 255 );
+		const from = new Uint8Array( width * height * 4 );
+		const flipped = !! map && ( map.flipY !== false ) !== ( source.flipY !== false );
+		resampleRGBA8( { ...alpha, flipY: flipped }, from, 0, width, height );
+		const curve = source.colorSpace === SRGBColorSpace ? srgbBytesToLinear() : null;
+		for ( let i = 3; i < out.length; i += 4 ) {
+
+			const v = from[ i - 3 + channel ];
+			out[ i ] = Math.round( out[ i ] * ( curve ? curve[ v ] : v ) / 255 );
+
+		}
+
 		return { data: out, width, height };
 
 	} finally {

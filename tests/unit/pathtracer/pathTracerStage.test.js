@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { BufferAttribute } from 'three';
+import { BufferAttribute, Group, Mesh, MeshStandardMaterial } from 'three';
 import { PathTracerStage, measureUploadPacing, textureLayerSink } from '@/core/pathtracer/PathTracerStage.js';
 import { UniformManager, LIGHT_FLOATS, LIGHT_LIST_STEP, lightListCapacity } from '@/core/pathtracer/UniformManager.js';
 
@@ -150,6 +150,24 @@ describe( 'PathTracerStage BVH uploads', () => {
 
 		expect( stage.bvhStorageAttr.updateRanges ).toEqual( [] );
 		expect( stage.bvhStorageAttr.version ).toBeGreaterThan( version );
+
+	} );
+
+} );
+
+describe( 'PathTracerStage visibility', () => {
+
+	it( 'hides a mesh whose material is hidden, as three.js does', () => {
+
+		const visible = ( object ) => PathTracerStage.prototype._isWorldVisible.call( null, object );
+		const mesh = new Mesh( undefined, new MeshStandardMaterial() );
+		new Group().add( mesh );
+		expect( visible( mesh ) ).toBe( true );
+		mesh.material.visible = false;
+		expect( visible( mesh ) ).toBe( false );
+		mesh.material.visible = true;
+		mesh.parent.visible = false;
+		expect( visible( mesh ) ).toBe( false );
 
 	} );
 
