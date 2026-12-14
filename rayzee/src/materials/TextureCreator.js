@@ -1,4 +1,4 @@
-import { DataArrayTexture, RGBAFormat, RGFormat, RedFormat, LinearFilter, UnsignedByteType, UnsignedShortType, SRGBColorSpace, LinearSRGBColorSpace, RepeatWrapping, FloatType, HalfFloatType, DataUtils } from "three";
+import { DataArrayTexture, DataTexture, RGBAFormat, RGFormat, RedFormat, LinearFilter, UnsignedByteType, UnsignedShortType, SRGBColorSpace, LinearSRGBColorSpace, RepeatWrapping, FloatType, HalfFloatType, DataUtils } from "three";
 import { MATERIAL_DATA_LAYOUT, BVH_LEAF_MARKERS, assertBVHIndexFits, bvhIndexView } from '../scene/BufferLayout.js';
 import { alignBucketWidth, TEXTURE_CONSTANTS, planTextureBuckets, getTextureBucketId, packTextureIndex } from './TextureBuckets.js';
 import { packMaterial } from './MaterialPacking.js';
@@ -2296,6 +2296,116 @@ function thumbnailOf( image ) {
 
 	const { width, height } = thumbnailSize( image );
 	return createImageBitmap( image, { resizeWidth: width, resizeHeight: height, resizeQuality: 'medium' } );
+
+}
+
+// ── Alpha maps ───────────────────────────────────────────────────────
+
+// alphaMap source → the colour maps carrying it, by colour map and orientation
+const alphaMerges = new WeakMap();
+
+const pixelSize = ( texture ) => {
+
+	const image = texture?.isCompressedTexture ? texture.mipmaps?.[ 0 ] : texture?.image;
+	const width = image?.width || image?.naturalWidth, height = image?.height || image?.naturalHeight;
+	return width > 0 && height > 0 ? [ width, height ] : null;
+
+};
+
+const readable = ( texture ) => !! pixelSize( texture ) && ( ! texture.isCompressedTexture || ( texture.format === RGBAFormat && !! texture.mipmaps[ 0 ].data ) );
+
+/**
+ * `material.map` (white where there is none) with `material.alphaMap`'s green multiplied into its alpha, as three.js
+ * reads them, placed as the map is; null without an alpha map or where a map's pixels cannot be read. Its pixels exist
+ * only while it is packed.
+ */
+export function colorWithAlphaMap( material ) {
+
+	const { map, alphaMap } = material;
+	if ( ! readable( alphaMap ) || ( map && ! readable( map ) ) ) return null;
+
+	const base = map ?? alphaMap;
+	const key = `${map?.source.uuid}:${base.flipY !== false}:${alphaMap.flipY !== false}:${base.colorSpace}:${alphaMap.colorSpace}`;
+	let merges = alphaMerges.get( alphaMap.source );
+	if ( ! merges ) alphaMerges.set( alphaMap.source, merges = new Map() );
+	let texture = merges.get( key );
+	if ( ! texture ) {
+
+		const [ aw, ah ] = pixelSize( alphaMap ), [ cw, ch ] = pixelSize( base );
+		const width = Math.max( aw, cw ), height = Math.max( ah, ch );
+		texture = new DataTexture( null, width, height );
+		texture.name = base.name;
+		texture.flipY = base.flipY !== false;
+		texture.colorSpace = map ? map.colorSpace : SRGBColorSpace;
+		setImageReader( texture, () => readWithAlpha( map, alphaMap, width, height ), { resident: false } );
+		merges.set( key, texture );
+
+	}
+
+	for ( const field of [ 'offset', 'repeat', 'center', 'matrix' ] ) texture[ field ].copy( base[ field ] );
+	texture.rotation = base.rotation;
+	texture.matrixAutoUpdate = base.matrixAutoUpdate;
+	texture.wrapS = base.wrapS;
+	texture.wrapT = base.wrapT;
+	texture.channel = base.channel;
+	return texture;
+
+}
+
+async function readWithAlpha( map, alphaMap, width, height ) {
+
+	const textures = map ? [ map, alphaMap ] : [ alphaMap ];
+	let failure = null;
+	await holdImages( textures, ( error ) => ( failure ??= error ) );
+	try {
+
+		if ( failure ) throw failure;
+		const color = map && rgba8Of( map ), alpha = rgba8Of( alphaMap );
+		if ( ! alpha || ( map && ! color ) ) throw new Error( `"${map?.name || alphaMap.name}": its colour or alpha map's pixels could not be read` );
+
+		const out = new Uint8Array( width * height * 4 );
+		if ( color ) resampleRGBA8( color, out, 0, width, height );
+		else out.fill( 255 );
+		const green = new Uint8Array( width * height * 4 );
+		const flipped = !! map && ( map.flipY !== false ) !== ( alphaMap.flipY !== false );
+		resampleRGBA8( { ...alpha, flipY: flipped }, green, 0, width, height );
+		const curve = alphaMap.colorSpace === SRGBColorSpace ? srgbBytesToLinear() : null;
+		for ( let i = 3; i < out.length; i += 4 ) out[ i ] = Math.round( out[ i ] * ( curve ? curve[ green[ i - 2 ] ] : green[ i - 2 ] ) / 255 );
+		return { data: out, width, height };
+
+	} finally {
+
+		releaseImages( textures );
+
+	}
+
+}
+
+// A map's pixels as RGBA8, rows as stored: data as it is, a drawable through a 2D canvas.
+function rgba8Of( texture ) {
+
+	const [ width, height ] = pixelSize( texture );
+	const data = texture.isCompressedTexture ? texture.mipmaps[ 0 ].data : rgba8Pixels( texture );
+	if ( data ) return { data, width, height, flipY: false };
+
+	const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas( width, height ) : globalThis.document?.createElement( 'canvas' );
+	const context = canvas && Object.assign( canvas, { width, height } ).getContext( '2d', { willReadFrequently: true } );
+	if ( ! context ) return null;
+	context.drawImage( texture.image, 0, 0 );
+	return { data: new Uint8Array( context.getImageData( 0, 0, width, height ).data.buffer ), width, height, flipY: false };
+
+}
+
+let srgbCurve = null;
+
+function srgbBytesToLinear() {
+
+	return srgbCurve ??= Uint8Array.from( { length: 256 }, ( _, i ) => {
+
+		const c = i / 255;
+		return Math.round( 255 * ( c <= 0.04045 ? c / 12.92 : ( ( c + 0.055 ) / 1.055 ) ** 2.4 ) );
+
+	} );
 
 }
 

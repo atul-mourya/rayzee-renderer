@@ -1,0 +1,142 @@
+import { describe, it, expect } from 'vitest';
+import { DataTexture, MeshStandardMaterial, MeshBasicMaterial, SRGBColorSpace } from 'three';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
+import { TextureCreator, colorWithAlphaMap, holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
+import { GeometryExtractor, deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
+import { textureTransformSlots } from '@/core/materials/MaterialDataManager.js';
+import { IssueLog, ISSUE_CODES } from '@/core/EngineIssues.js';
+
+// A texture whose texel ( x, y ), rows as stored, is texel( x, y ); stored as TextureLoader's are (flipY).
+function image( width, height, texel, { flipY = true } = {} ) {
+
+	const data = new Uint8Array( width * height * 4 );
+	for ( let i = 0; i < width * height; i ++ ) data.set( texel( i % width, Math.floor( i / width ) ), i * 4 );
+	const texture = new DataTexture( data, width, height );
+	texture.flipY = flipY;
+	return texture;
+
+}
+
+const colour = ( alpha = () => 255 ) => Object.assign( image( 2, 2, ( x, y ) => [ 200, 100, 50, alpha( x, y ) ] ), { colorSpace: SRGBColorSpace } );
+// Green clear in the left column; red and blue say the opposite, so only green can pass.
+const leftClear = () => image( 2, 2, ( x ) => ( x === 0 ? [ 255, 0, 255, 255 ] : [ 0, 255, 0, 255 ] ) );
+
+async function pixelsOf( texture ) {
+
+	await holdImages( [ texture ] );
+	const data = Array.from( texture.image.data );
+	releaseImages( [ texture ] );
+	return data;
+
+}
+
+const alphas = ( data ) => data.filter( ( _, i ) => i % 4 === 3 );
+
+describe( 'alpha maps', () => {
+
+	it( 'multiply their green into the colour map\'s alpha, decoded only while packed', async () => {
+
+		const material = new MeshStandardMaterial( { map: colour( ( x, y ) => ( x === 1 && y === 1 ? 128 : 255 ) ), alphaMap: leftClear(), transparent: true } );
+		const merged = colorWithAlphaMap( material );
+
+		expect( merged.image.data ).toBeNull();
+		expect( colorWithAlphaMap( material ) ).toBe( merged );
+		expect( [ merged.flipY, merged.colorSpace ] ).toEqual( [ true, SRGBColorSpace ] );
+
+		const data = await pixelsOf( merged );
+		expect( data.slice( 0, 3 ) ).toEqual( [ 200, 100, 50 ] );
+		expect( alphas( data ) ).toEqual( [ 0, 255, 0, 128 ] );
+		expect( merged.image.data ).toBeNull();
+
+	} );
+
+	it( 'reach the texture arrays through the packer', async () => {
+
+		const material = new MeshStandardMaterial( { map: colour(), alphaMap: leftClear(), transparent: true } );
+		const packed = await new TextureCreator().createTexturesToDataTexture( [ colorWithAlphaMap( material ) ], { srgbPool: true } );
+
+		// The layer is padded to the bucket's size: clear down its left edge, solid down its right.
+		const { data, width, height } = packed.image;
+		const alpha = ( x, y ) => data[ ( y * width + x ) * 4 + 3 ];
+		expect( [ alpha( 0, 0 ), alpha( 0, height - 1 ), alpha( width - 1, 0 ), alpha( width - 1, height - 1 ) ] ).toEqual( [ 0, 0, 255, 255 ] );
+
+	} );
+
+	it( 'line up with a colour map stored the other way up, at the larger size, an sRGB one decoded', async () => {
+
+		const map = Object.assign( image( 4, 4, () => [ 9, 9, 9, 255 ] ), { flipY: false } );
+		const upright = image( 2, 2, ( _, y ) => [ 0, y === 0 ? 255 : 0, 0, 255 ] );
+		const merged = colorWithAlphaMap( new MeshStandardMaterial( { map, alphaMap: upright } ) );
+
+		expect( [ merged.image.width, merged.image.height, merged.flipY ] ).toEqual( [ 4, 4, false ] );
+		const rows = alphas( await pixelsOf( merged ) ).filter( ( _, i ) => i % 4 === 0 );
+		expect( rows[ 0 ] ).toBe( 0 );
+		expect( rows[ 3 ] ).toBe( 255 );
+
+		const grey = Object.assign( image( 1, 1, () => [ 0, 128, 0, 255 ] ), { colorSpace: SRGBColorSpace } );
+		expect( alphas( await pixelsOf( colorWithAlphaMap( new MeshStandardMaterial( { map: colour(), alphaMap: grey } ) ) ) ) ).toEqual( [ 55, 55, 55, 55 ] );
+
+	} );
+
+	it( 'make a white colour map placed as the alpha map where there is none', async () => {
+
+		const alphaMap = leftClear();
+		alphaMap.repeat.set( 3, 3 );
+		const material = new MeshStandardMaterial( { alphaMap, transparent: true } );
+		const extractor = new GeometryExtractor();
+		const packed = extractor.createMaterialObject( material );
+		const merged = extractor.maps[ packed.map ];
+
+		expect( merged ).toBe( colorWithAlphaMap( material ) );
+		expect( packed.alphaMode ).toBe( 2 );
+		expect( Array.from( packed.mapMatrix ) ).toEqual( Array.from( alphaMap.matrix.elements ) );
+		expect( textureTransformSlots( material, alphaMap ) ).toEqual( [ 'map' ] );
+		expect( await pixelsOf( merged ) ).toEqual( [ 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 255, 255 ] );
+
+	} );
+
+	it( 'take the colour map\'s slots, its emission\'s too, and follow edits of its placement', () => {
+
+		const map = colour();
+		const material = new MeshBasicMaterial( { map, alphaMap: leftClear() } );
+		const extractor = new GeometryExtractor();
+		const packed = extractor.createMaterialObject( material );
+
+		expect( extractor.maps[ packed.map ] ).toBe( colorWithAlphaMap( material ) );
+		expect( extractor.emissiveMaps[ packed.emissiveMap ] ).toBe( colorWithAlphaMap( material ) );
+		expect( textureTransformSlots( material, map ) ).toEqual( [ 'map', 'emissiveMap' ] );
+		expect( packed.alphaMode ).toBe( 0 ); // three.js shows alpha only on a transparent or cut-out material
+
+	} );
+
+	it( 'say once when the alpha map is placed otherwise than the colour map', () => {
+
+		const issues = new IssueLog();
+		const material = new MeshStandardMaterial( { name: 'fence', map: colour(), alphaMap: leftClear(), alphaTest: 0.5 } );
+		material.alphaMap.repeat.set( 2, 2 );
+		const extractor = new GeometryExtractor( { issues } );
+		extractor.createMaterialObject( material );
+		extractor.createMaterialObject( material );
+
+		expect( issues.list ).toHaveLength( 1 );
+		expect( issues.list[ 0 ] ).toMatchObject( { code: ISSUE_CODES.ASSET_PARAMETERS_IGNORED, severity: 'warning', detail: { entry: 'fence', approximated: { alphaMap: 1 } } } );
+		expect( extractor.maps[ 0 ] ).toBe( colorWithAlphaMap( material ) );
+
+	} );
+
+	it( 'cut out an OBJ material\'s map_d', async () => {
+
+		const files = { 'leaf.png': colour(), 'leaf_alpha.png': leftClear() };
+		const creator = new MTLLoader().parse( 'newmtl leaf\nKd 1 1 1\nmap_Kd leaf.png\nmap_d leaf_alpha.png\n', '' );
+		creator.loadTexture = ( url ) => files[ url ];
+		const material = creator.create( 'leaf' );
+
+		expect( [ material.alphaMap, material.transparent ] ).toEqual( [ files[ 'leaf_alpha.png' ], true ] );
+		expect( deriveAlphaMode( material ) ).toBe( 2 );
+		const extractor = new GeometryExtractor();
+		const packed = extractor.createMaterialObject( material );
+		expect( alphas( await pixelsOf( extractor.maps[ packed.map ] ) ) ).toEqual( [ 0, 255, 0, 255 ] );
+
+	} );
+
+} );

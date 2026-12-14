@@ -136,7 +136,7 @@ const TEXTURE_TIPS = {
 	emissiveMap: 'Where the surface glows, and in what colour.',
 	bumpMap: 'Adds small bumps from a black-and-white image. The shape itself does not change.',
 	displacementMap: 'Adds deeper relief from a black-and-white image: light parts look raised, dark parts sunken. The shape itself does not change.',
-	alphaMap: 'Where the surface is see-through. This app does not use it.',
+	alphaMap: 'Where the surface is see-through: dark parts are clear. Shown while the material is transparent or cut out.',
 	specularMap: 'Where the surface reflects, for other apps. This app does not use it.',
 	envMap: 'A picture of the surroundings to reflect, for other apps. This app does not use it.',
 	lightMap: 'Lighting painted onto the surface, for other apps. This app does not use it.',

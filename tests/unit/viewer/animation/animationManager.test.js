@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Mock Three.js dependencies before importing AnimationManager
-vi.mock( 'three', () => {
+vi.mock( 'three', async ( importOriginal ) => {
 
 	const LoopRepeat = 2201;
 	const LoopOnce = 2200;
@@ -179,7 +179,7 @@ vi.mock( 'three', () => {
 		}
 	};
 
-	return { AnimationMixer, Clock, Timer, Vector3, LoopRepeat, LoopOnce, EventDispatcher, PropertyBinding };
+	return { ...await importOriginal(), AnimationMixer, Clock, Timer, Vector3, LoopRepeat, LoopOnce, EventDispatcher, PropertyBinding };
 
 } );
 

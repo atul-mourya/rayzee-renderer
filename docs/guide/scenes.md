@@ -409,6 +409,11 @@ Raising `transmission` above 0 makes the material double-sided, as a load does, 
 `alphaTest`, `transparent` or `opacity` does not re-derive it: set `alphaMode` too (0 opaque, 1 mask, 2 blend), as
 the app does after each of those controls.
 
+An `alphaMap` (OBJ's `map_d`, FBX and Rhino transparency maps) is read as three.js reads it: its green multiplies the
+colour map's alpha, shown only on a transparent or alpha-tested material. The engine packs the two as one image, placed
+as the colour map (white where there is none). An alpha map placed otherwise is laid on the colour map's placement and
+reported as `asset.parameters_ignored`. A new alpha map, like any new map, needs `rebuildMaterials()`.
+
 A bump map follows three.js's `bumpScale` (negative presses it in) unless the material has a `bumpDistance` (set it on the three.js material,
 which three.js's `clone()` does not copy, or with `setMaterialProperty`): then the map is a height, its 0 → 1 spanning
 that many scene units (negative presses it in), and the shading follows the bumped surface's own slope whatever the

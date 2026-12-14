@@ -48,7 +48,9 @@ const TEXTURE_TRANSFORM_SLOTS = Object.keys( TRANSFORM_OFFSETS );
 export function textureTransformSlots( material, texture ) {
 
 	const t = resolveMaterialTextures( material );
-	return TEXTURE_TRANSFORM_SLOTS.filter( ( slot ) => ( slot === 'normalMap' ? t.normalMap ?? t.clearcoatNormalMap : t[ slot ] ) === texture );
+	// A colour map carrying the alpha map is placed as the map it was made from.
+	const placed = ( x ) => ( x && x === t.map && x !== material.map ? material.map ?? material.alphaMap : x );
+	return TEXTURE_TRANSFORM_SLOTS.filter( ( slot ) => placed( slot === 'normalMap' ? t.normalMap ?? t.clearcoatNormalMap : t[ slot ] ) === texture );
 
 }
 

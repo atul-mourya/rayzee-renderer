@@ -6,6 +6,7 @@ import { ISSUE_CODES } from '../EngineIssues.js';
 import { ChunkedRecords, SHARED_MEMORY_AVAILABLE } from '../memory/ChunkedRecords.js';
 import { createLogger, fmt, warnOnce } from '../Logger.js';
 import { GeometrySpill } from '../storage/GeometrySpill.js';
+import { colorWithAlphaMap } from '../materials/TextureCreator.js';
 
 const log = createLogger( 'geometry' );
 
@@ -102,15 +103,18 @@ function greenUp( texture, scale ) {
 
 }
 
+const samePlacement = ( a, b ) => a.every( ( v, i ) => Math.abs( v - b[ i ] ) < 1e-6 );
+
 export function resolveMaterialTextures( material ) {
 
+	const map = ( material.alphaMap && colorWithAlphaMap( material ) ) || material.map;
 	return {
-		map: material.map,
+		map,
 		normalMap: material.normalMap,
 		bumpMap: material.bumpMap,
 		roughnessMap: material.roughnessMap,
 		metalnessMap: material.metalnessMap,
-		emissiveMap: material.emissiveMap ?? ( material.isMeshBasicMaterial ? material.map : undefined ),
+		emissiveMap: material.emissiveMap ?? ( material.isMeshBasicMaterial ? map : undefined ),
 		displacementMap: material.displacementMap,
 		anisotropyMap: material.anisotropyMap,
 		clearcoatMap: material.clearcoatMap,
@@ -166,10 +170,9 @@ export function deriveAlphaMode( material ) {
 
 	}
 
-	// Check for alpha in diffuse texture
-	if ( material.map && material.map.format === RGBAFormat && material.transparent ) {
+	if ( material.transparent && ( material.alphaMap || material.map?.format === RGBAFormat ) ) {
 
-		return 2; // BLEND - has alpha texture and transparent flag
+		return 2; // BLEND - an alpha texture and the transparent flag
 
 	}
 
@@ -419,6 +422,7 @@ export class GeometryExtractor {
 
 		this._issues = issues;
 		this._droppedTextures = 0;
+		this._alphaMapsNoted = new WeakSet();
 
 		// Object pools for reusing objects
 		this._vectorPool = {
@@ -1422,6 +1426,7 @@ export class GeometryExtractor {
 		const materialType = this.getMaterialType( material );
 		const legacyMapping = this.mapLegacyMaterialToPhysical( material, materialType );
 		const textures = resolveMaterialTextures( material );
+		if ( material.alphaMap ) this._noteAlphaMap( material, textures.map );
 		const sources = {};
 
 		// three's iridescenceThicknessRange is a deprecated getter that warns; read its two numbers instead.
@@ -1558,6 +1563,21 @@ export class GeometryExtractor {
 			sources,
 			originalType: materialType
 		};
+
+	}
+
+	/** Records an alpha map the colour map does not carry as three.js places it, once a material. @private */
+	_noteAlphaMap( material, map ) {
+
+		const carried = map !== material.map;
+		const { alphaMap } = material;
+		if ( carried && ( ! material.map || samePlacement( this.getTextureMatrix( material.map ), this.getTextureMatrix( alphaMap ) ) && material.map.channel === alphaMap.channel ) ) return;
+		if ( this._alphaMapsNoted.has( material ) ) return;
+		this._alphaMapsNoted.add( material );
+		const name = material.name || 'material';
+		this._issues?.warn( ISSUE_CODES.ASSET_PARAMETERS_IGNORED,
+			carried ? `"${name}": its alpha map is placed as its colour map, not as its own` : `"${name}": its alpha map's pixels cannot be read; drawn without it`,
+			{ entry: name, unused: carried ? {} : { alphaMap: 1 }, approximated: carried ? { alphaMap: 1 } : {} } );
 
 	}
 
