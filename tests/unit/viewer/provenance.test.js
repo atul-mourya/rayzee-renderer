@@ -56,11 +56,11 @@ describe( 'getProvenance', () => {
 
 		app.denoisingManager = {
 			denoiserStrategy: 'oidn', finalDenoise: true, oidnQuality: 'high',
-			denoiser: { currentTZAUrl: 'https://cdn/oidn/rt_hdr_calb_cnrm_large.tza', getRuntimeInfo: () => ( { precision: 'fp16' } ), _activeTileSize: 1056 },
+			denoiser: { currentTZAUrl: 'https://cdn/oidn/rt_hdr_calb_cnrm_large.tza', getRuntimeInfo: () => ( { precision: 'fp16' } ), maxTileSize: 1024, lastRoute: { route: 'whole', parts: 1 } },
 		};
 		expect( app.getProvenance().denoise ).toEqual( {
 			live: 'oidn',
-			final: { quality: 'high', weights: 'rt_hdr_calb_cnrm_large.tza', precision: 'fp16', tileSize: 1056 },
+			final: { quality: 'high', weights: 'rt_hdr_calb_cnrm_large.tza', precision: 'fp16', tileSize: 1024, route: 'whole' },
 		} );
 
 	} );

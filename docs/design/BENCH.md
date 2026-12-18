@@ -244,10 +244,10 @@ regenerating and the compensation drifts back out of calibration — which the r
 `npm run bench:perf` records GPU milliseconds of the compute passes — the path tracer — (WebGPU timestamp queries) to `baselines/perf.jsonl` as a **monitored trend, not a gate**. A stored number is thermally meaningless on a laptop and would produce false alarms until people ignore it. The trend log is what catches the every-PR-is-+2 % drift that per-run thresholds never see. Each line records the commit it measured and `dirty: true` when the working tree differed from it (the bench's own `baselines/` excluded).
 
 The run ends with **OIDN**: `oidn-fast` and `oidn-high` are the network's GPU milliseconds for one 1920×1080 denoise
-(four tiles at the default cap), every tile's layers summed by the library's own timestamps — packing and the output pass
+(row strips at the default cap; four tiles before oidn-webgpu 0.7.1), every part's layers summed by the library's own timestamps — packing and the output pass
 are not in it (`measureDenoiseGPU` in `harness/boot.js`, `PERF.denoise`). Their workload names the model, precision and
 tile: another model or tile size breaks the line, and a library upgrade shows as a step in it. `bench:perf -- --only oidn` measures just these. 2026-10-25 (oidn-webgpu
-0.6.0, M5 Pro, Chrome): 49.1 and 223.1 ms. `npm run bench:oidn` (Node) compares OIDN's kernels on whatever GPU it runs
+0.6.0, M5 Pro, Chrome): 49.1 and 223.1 ms; 2026-12-19 (0.7.1): 32.2 and 189.3 ms. `npm run bench:oidn` (Node) compares OIDN's kernels on whatever GPU it runs
 on — the default against the experimental subgroup-matrix kernel, speed and pixel difference — for trying a new GPU
 (the farm's NVIDIA L4) before the engine changes its choice.
 

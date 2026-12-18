@@ -5,7 +5,7 @@ import { DENOISE_BLEND, DENOISE_BLEND_WGSL, denoiseBlendWeight } from './Denoise
 
 const log = createLogger( 'oidn' );
 
-// The tile alignment oidn-webgpu's own planner uses (its tileScheduler.js).
+// The alignment oidn-webgpu pads an image to (its tileScheduler.js).
 const OIDN_TILE_ALIGNMENT = 16;
 
 // Mirrored around the frame: at the network's own boundary (zero padding, or oidn-webgpu's repeated
@@ -13,11 +13,9 @@ const OIDN_TILE_ALIGNMENT = 16;
 // the frame on the network's pooling grid, so pixels away from the edges denoise as before.
 const OIDN_BORDER = 16;
 
-// The first layer dispatches a workgroup per 64 pixels in one dimension, at most 65,535 (WebGPU's
-// default): a larger tile is rejected without an error and comes back undenoised.
-const OIDN_MAX_TILE_PIXELS = 65535 * 64;
-// Half the large model's receptive field, rounded up to 16: what a tile adds on each shared edge.
-const OIDN_TILE_HALO = 112;
+// GPU ms oidn-webgpu aims a submission at. It times each to the queue's completion, render frames queued between
+// included, so at its default (16) a refresh beside the render loop shrinks to tiny submissions and takes seconds.
+const OIDN_SUBMIT_MS = 1000;
 
 const INPUT_NAMES = [ 'color', 'albedo', 'normal' ];
 
@@ -29,18 +27,19 @@ function oidnInputSize( width, height ) {
 
 }
 
-let _initUNetFromBuffer = null;
-async function getInitUNetFromBuffer() {
+let _loadDenoiser = null;
+async function getLoadDenoiser() {
 
-	if ( ! _initUNetFromBuffer ) {
+	if ( ! _loadDenoiser ) {
 
-		// The bundle, not the package main: that is raw tsc output with extensionless imports,
-		// which Node's ESM resolver refuses.
-		_initUNetFromBuffer = ( await import( 'oidn-webgpu/dist/oidn.js' ) ).initUNetFromBuffer;
+		// The bundle, the path hosts map in their import maps and webpack externals (getting-started.md).
+		const { loadDenoiser } = await import( 'oidn-webgpu/dist/oidn.js' );
+		if ( typeof loadDenoiser !== 'function' ) throw new Error( 'OIDN needs oidn-webgpu 0.7.1 or later' );
+		_loadDenoiser = loadDenoiser;
 
 	}
 
-	return _initUNetFromBuffer;
+	return _loadDenoiser;
 
 }
 
@@ -64,8 +63,8 @@ const MODEL_CONFIG = {
 	DEFAULT_OPTIONS: {
 		enableOIDN: true,
 		oidnQuality: 'fast',
-		// A cap on the frame, not a tile size: a frame no larger in area than this square is one
-		// tile, with no overlap. The area bounds the network's activation memory.
+		// A frame no larger in area than this square is denoised whole, in one submission; a larger
+		// one as row strips oidn-webgpu sizes. Whole is faster and holds the frame's activations at once.
 		tileSize: 1024
 	}
 };
@@ -358,8 +357,11 @@ export class OIDNDenoiser extends EventDispatcher {
 		this._enabled = this.config.enableOIDN;
 		this.quality = this.config.oidnQuality;
 		this.maxTileSize = this.config.tileSize;
-		// The size actually baked into the live UNet, so a change forces a rebuild.
-		this._activeTileSize = 0;
+		// How the last completed denoise ran: { route: 'whole' | 'strips' | 'tiles', parts }.
+		this.lastRoute = null;
+		// Set by profileNextDenoise(), consumed by the next run; its per-layer timings land in _lastProfile.
+		this._profileNext = false;
+		this._lastProfile = null;
 
 		// State management
 		this.state = {
@@ -368,8 +370,8 @@ export class OIDNDenoiser extends EventDispatcher {
 			abortController: null
 		};
 
-		// Tiles written into the output picture by the run in flight; zero means the library gave
-		// no per-tile progress and the whole image has to be written at the end.
+		// Parts written into the output picture by the run in flight; zero means the library gave
+		// no progress and the whole image has to be written at the end.
 		this._tilesWritten = 0;
 
 		// Identifies the live run. A run superseded by abort() must not clear the state its
@@ -441,7 +443,9 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	profileNextDenoise() {
 
-		return this.unet?.profileNextExecution?.() ?? false;
+		this._lastProfile = null;
+		this._profileNext = !! this.unet && !! this.gpuDevice?.features?.has( 'timestamp-query' );
+		return this._profileNext;
 
 	}
 
@@ -451,30 +455,21 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	async getLastDenoiseProfile() {
 
-		return ( await this.unet?.getLastExecutionProfile?.() ) ?? null;
+		return this._lastProfile;
 
 	}
 
 	/**
-	 * Largest tile that still covers the frame, bounded by the configured cap. One tile means
-	 * zero overlap, which is the cheapest configuration oidn-webgpu has.
-	 * @returns {number}
+	 * `'throughput'` (the whole frame in one submission) for a frame no larger in area than the cap's
+	 * square, border included, so a wide frame that fits stays whole; `'responsive'` (row strips) past it.
+	 * oidn-webgpu falls back to strips by itself where a whole frame passes the device's limits.
+	 * @returns {'throughput'|'responsive'}
 	 */
-	_resolveTileSize() {
+	_priority( width, height ) {
 
-		const cap = Math.min( this.maxTileSize, Math.floor( Math.sqrt( OIDN_MAX_TILE_PIXELS ) ) - 2 * OIDN_TILE_HALO );
-		const tiled = Math.max( OIDN_TILE_ALIGNMENT, Math.floor( cap / OIDN_TILE_ALIGNMENT ) * OIDN_TILE_ALIGNMENT );
-		if ( ! this._renderWidth || ! this._renderHeight ) return tiled;
-
-		// One tile for any frame no larger in area than the square the cap allows: oidn-webgpu's memory
-		// follows the tile's area, not its longest side, so a wide frame needs no split. The cap is on
-		// the frame, so the border never splits a frame that fits.
-		const input = oidnInputSize( this._renderWidth, this._renderHeight );
+		const input = oidnInputSize( width, height );
 		const largest = oidnInputSize( this.maxTileSize, this.maxTileSize );
-		const area = input.width * input.height;
-		if ( area <= largest.width * largest.height && area <= OIDN_MAX_TILE_PIXELS ) return Math.max( input.width, input.height );
-
-		return tiled;
+		return input.width * input.height <= largest.width * largest.height ? 'throughput' : 'responsive';
 
 	}
 
@@ -545,10 +540,7 @@ export class OIDNDenoiser extends EventDispatcher {
 	async _loadUNetWeights() {
 
 		const tzaUrl = this._generateTzaUrl();
-		const tileSize = this._resolveTileSize();
-
-		// maxTileSize is a constructor arg, so comparing the URL alone left tileSize changes inert.
-		if ( this.currentTZAUrl === tzaUrl && this._activeTileSize === tileSize && this.unet ) return;
+		if ( this.currentTZAUrl === tzaUrl && this.unet ) return;
 
 		this.dispatchEvent( { type: 'loading', message: 'Loading UNet denoiser...' } );
 
@@ -565,27 +557,12 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		// GPU-native path: share the existing GPUDevice so oidn-webgpu uses the
 		// same device as the renderer — no second device, no CPU roundtrip for inputs.
-		let backendParams;
-		if ( this.backendParamsGetter ) {
+		if ( this.backendParamsGetter ) this.gpuDevice = this.backendParamsGetter()?.device ?? null;
 
-			const params = this.backendParamsGetter();
-			this.gpuDevice = params?.device ?? null;
-			backendParams = params?.device ? { device: params.device } : undefined;
-
-		}
-
-		const initFn = await getInitUNetFromBuffer();
-		this.unet = await initFn( await this._fetchWeights( tzaUrl ), backendParams, {
-			aux: true,
-			hdr: true,
-			maxTileSize: tileSize,
-			// Adaptive tiling ignores maxTileSize, starts at 384, and cannot see that overlap
-			// padding only vanishes once a tile covers the image — so it settles smaller.
-			dynamicTile: false
-		} );
+		const loadDenoiser = await getLoadDenoiser();
+		this.unet = await loadDenoiser( await this._fetchWeights( tzaUrl ), { device: this.gpuDevice ?? undefined, hdr: true, targetSubmitMs: OIDN_SUBMIT_MS } );
 
 		this.currentTZAUrl = tzaUrl;
-		this._activeTileSize = tileSize;
 		this.dispatchEvent( { type: 'loaded' } );
 		log.debug( 'UNet weights loaded:', tzaUrl );
 
@@ -656,14 +633,6 @@ export class OIDNDenoiser extends EventDispatcher {
 		if ( ! this.enabled || this.state.isDenoising ) {
 
 			return false;
-
-		}
-
-		// The tile tracks the frame size, so a resolution change since the last build has to be
-		// rebuilt into the UNet before denoising — otherwise the frame tiles when it need not.
-		if ( this.unet && ! this.state.isLoading && this._activeTileSize !== this._resolveTileSize() ) {
-
-			await this._setupUNetDenoiser();
 
 		}
 
@@ -1354,106 +1323,55 @@ export class OIDNDenoiser extends EventDispatcher {
 
 
 	/**
-	 * Promise wrapper around tileExecute for the GPU path. Each tile is written straight into the
-	 * output picture on the card; 'tileProgress' is what puts it on screen.
+	 * The GPU path's denoise. Each part is written straight into the output picture on the card;
+	 * 'tileProgress' is what puts it on screen.
 	 */
-	_executeWithAbortGPU( config, continuous = false, blend = null ) {
+	async _executeWithAbortGPU( config, continuous = false, blend = null ) {
 
-		return new Promise( ( resolve, reject ) => {
+		const profile = this._profileNext;
+		this._profileNext = false;
+		this._tilesWritten = 0;
 
-			if ( this.state.abortController?.signal.aborted ) {
+		const result = await this.unet.denoise( config, {
+			signal: this.state.abortController.signal,
+			profile,
+			priority: this._priority( this._frameWidth, this._frameHeight ),
+			// Refreshes share the GPU with the render; the closing denoise has it to itself.
+			scheduling: continuous ? 'animation-frame' : 'event-loop',
+			progress: ( { output, region } ) => {
 
-				reject( new DOMException( 'Aborted', 'AbortError' ) );
-				return;
+				// `output` is the whole image, so the unpack pass reads the part's rectangle straight out
+				// of it. The part in frame pixels, without the border:
+				const { width: frameWidth, height: frameHeight } = this._gpuInputBufferSize;
+				const x = Math.max( region.x - OIDN_BORDER, 0 );
+				const y = Math.max( region.y - OIDN_BORDER, 0 );
+				const width = Math.min( region.x + region.width - OIDN_BORDER, frameWidth ) - x;
+				const height = Math.min( region.y + region.height - OIDN_BORDER, frameHeight ) - y;
+				if ( width <= 0 || height <= 0 ) return;
+
+				const rect = { x, y, width, height };
+
+				this._unpackToTexture( output.data, rect, true, blend );
+				this._tilesWritten ++;
+
+				this.dispatchEvent( {
+					type: 'tileProgress',
+					tile: rect,
+					imageWidth: frameWidth,
+					imageHeight: frameHeight,
+					continuous
+				} );
 
 			}
-
-			let abortDenoise = null;
-
-			// Fresh per-run list of tile-blit promises (the progress callback appends to it).
-			this._tilesWritten = 0;
-
-			const abortHandler = () => {
-
-				if ( abortDenoise ) {
-
-					abortDenoise();
-					abortDenoise = null;
-
-				}
-
-				reject( new DOMException( 'Aborted', 'AbortError' ) );
-
-			};
-
-			const signal = this.state.abortController.signal;
-			signal.addEventListener( 'abort', abortHandler, { once: true } );
-
-			abortDenoise = this.unet.tileExecute( {
-				...config,
-				// Refreshes share the GPU with the render; the closing denoise has it to itself.
-				scheduling: continuous ? 'animation-frame' : 'event-loop',
-				error: ( reason ) => {
-
-					signal.removeEventListener( 'abort', abortHandler );
-					abortDenoise = null;
-					reject( reason );
-
-				},
-				done: async ( output ) => {
-
-					signal.removeEventListener( 'abort', abortHandler );
-					abortDenoise = null;
-
-					try {
-
-						// Nothing to wait for on the normal path: the progress callback wrote every
-						// tile straight into the output picture, and tiles cover the image exactly.
-						if ( this._tilesWritten === 0 ) this._displayGPUOutput( output, blend );
-
-						// DENOISING_END (which gates screenshot/video capture) fires only after this
-						// resolves, so what a capture reads is always a complete picture.
-						resolve();
-
-					} catch ( err ) {
-
-						reject( err );
-
-					}
-
-				},
-				progress: ( outputData, _tileData, tile ) => {
-
-					// oidn-webgpu GPU path: tileData is null, but outputData holds the assembled
-					// full-image buffer updated after each tile. The unpack pass reads that tile's
-					// rectangle straight out of it, so there are no row-by-row buffer copies.
-					if ( ! outputData?.data || ! tile ) return;
-
-					// The tile in frame pixels, without the border.
-					const { width: frameWidth, height: frameHeight } = this._gpuInputBufferSize;
-					const x = Math.max( tile.x - OIDN_BORDER, 0 );
-					const y = Math.max( tile.y - OIDN_BORDER, 0 );
-					const width = Math.min( tile.x + tile.width - OIDN_BORDER, frameWidth ) - x;
-					const height = Math.min( tile.y + tile.height - OIDN_BORDER, frameHeight ) - y;
-					if ( width <= 0 || height <= 0 ) return;
-
-					const rect = { x, y, width, height };
-
-					this._unpackToTexture( outputData.data, rect, true, blend );
-					this._tilesWritten ++;
-
-					this.dispatchEvent( {
-						type: 'tileProgress',
-						tile: rect,
-						imageWidth: frameWidth,
-						imageHeight: frameHeight,
-						continuous
-					} );
-
-				}
-			} );
-
 		} );
+
+		this.lastRoute = { route: result.stats.route, parts: result.stats.parts };
+		if ( profile ) this._lastProfile = result.profile ?? null;
+
+		// Normally every part is already in the output picture: the parts cover the image exactly.
+		// DENOISING_END (which gates screenshot/video capture) fires only after this resolves, so what
+		// a capture reads is always a complete picture.
+		if ( this._tilesWritten === 0 ) this._displayGPUOutput( result.output, blend );
 
 	}
 
@@ -1526,18 +1444,11 @@ export class OIDNDenoiser extends EventDispatcher {
 		// The old measurement describes the old size, and callers size their policy on it.
 		this.lastDenoiseMs = 0;
 
-		// Reinitialize denoiser if tile size changes relative to image size
-		this._setupUNetDenoiser().catch( error => {
-
-			log.error( 'reinitialize after size change failed:', error );
-
-		} );
-
 	}
 
 	/**
-	 * Denoises frames of this size from the next run on, the network and buffers staying sized for the render
-	 * (oidn-webgpu keeps a plan for each of two sizes). The picture already made stays up; a larger frame is a resize.
+	 * Denoises frames of this size from the next run on, the buffers staying sized for the render. The picture
+	 * already made stays up; a larger frame is a resize.
 	 * @param {number} width
 	 * @param {number} height
 	 */

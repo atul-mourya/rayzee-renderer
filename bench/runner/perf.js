@@ -176,9 +176,9 @@ async function measureDenoise( bench, log ) {
 
 	for ( const quality of qualities ) {
 
-		const { ms, tileSize, model, precision } = await bench.measureDenoiseGPU( { quality, width, height, runs } );
+		const { ms, tileSize, route, model, precision } = await bench.measureDenoiseGPU( { quality, width, height, runs } );
 		const summary = summarise( ms );
-		log( `  oidn-${quality} ${width}×${height}\n    ${summary.median.toFixed( 1 )} ms network GPU (${model}, ${precision}, tile ${tileSize}, n ${summary.n})` );
+		log( `  oidn-${quality} ${width}×${height}\n    ${summary.median.toFixed( 1 )} ms network GPU (${model}, ${precision}, cap ${tileSize}, ${route}, n ${summary.n})` );
 		results.push( {
 			scene: `oidn-${quality}`,
 			measure: 'oidn',

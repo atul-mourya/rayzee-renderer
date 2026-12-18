@@ -21,14 +21,14 @@ const { values: args } = parseArgs( { options: {
 const MODELS = { fast: 'rt_hdr_alb_nrm_small', balance: 'rt_hdr_calb_cnrm', high: 'rt_hdr_calb_cnrm_large' };
 const VARIANTS = {
 	default: {},
-	'subgroup-matrix f32': { kernel: 'subgroup-matrix' },
-	'subgroup-matrix f16': { kernel: 'subgroup-matrix', subgroupMatrix: { accumulation: 'f16' } },
+	'subgroup-matrix f32': { experimental: { kernel: 'subgroup-matrix' } },
+	'subgroup-matrix f16': { experimental: { kernel: 'subgroup-matrix', subgroupMatrix: { accumulation: 'f16' } } },
 };
 
 Object.assign( globalThis, globals );
 // Held by navigator: Dawn crashes the process if this is collected while a device lives.
 Object.defineProperty( globalThis.navigator, 'gpu', { value: create( [ 'enable-dawn-features=allow_unsafe_apis' ] ), configurable: true } );
-const { initUNetFromBuffer } = await import( 'oidn-webgpu/dist/oidn.js' );
+const { loadDenoiser } = await import( 'oidn-webgpu/dist/oidn.js' );
 
 const adapter = await navigator.gpu.requestAdapter();
 const info = adapter.info;
@@ -44,11 +44,11 @@ const device = await adapter.requestDevice( {
 // dawn.node 0.6.1 leaves the device's subgroupMatrixConfigs empty; the library reads them there.
 Object.defineProperty( device, 'adapterInfo', { value: info } );
 
-// As OIDNDenoiser sizes it: the frame inside a 16 px border, sides a multiple of 16, one tile up to 1056².
+// As OIDNDenoiser sizes it: the frame inside a 16 px border, sides a multiple of 16, whole up to 1056².
 const [ w, h ] = args.size.split( 'x' ).map( Number );
 const align = ( n ) => Math.ceil( ( n + 32 ) / 16 ) * 16;
 const W = align( w ), H = align( h );
-const tile = W * H <= 1056 * 1056 ? Math.max( W, H ) : 1024;
+const priority = W * H <= 1056 * 1056 ? 'throughput' : 'responsive';
 
 // A noisy picture with clean guides: shapes under a light gradient, exponential noise and a few fireflies.
 let seed = 1;
@@ -81,23 +81,20 @@ const upload = ( data ) => {
 };
 const images = { color: upload( color ), albedo: upload( albedo ), normal: upload( normal ) };
 
-function denoise( unet, read ) {
+async function denoise( unet, read ) {
 
-	return new Promise( ( resolve, reject ) => unet.tileExecute( { ...images, scheduling: 'event-loop', error: reject, done: async ( out ) => {
-
-		await device.queue.onSubmittedWorkDone();
-		if ( ! read ) return resolve( null );
-		const map = device.createBuffer( { size: out.data.size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST } );
-		const encoder = device.createCommandEncoder();
-		encoder.copyBufferToBuffer( out.data, 0, map, 0, out.data.size );
-		device.queue.submit( [ encoder.finish() ] );
-		await map.mapAsync( GPUMapMode.READ );
-		const pixels = new Float32Array( map.getMappedRange().slice( 0 ) );
-		map.unmap();
-		map.destroy();
-		resolve( pixels );
-
-	} } ) );
+	const { output: out, stats } = await unet.denoise( images, { priority } );
+	await device.queue.onSubmittedWorkDone();
+	if ( ! read ) return null;
+	const map = device.createBuffer( { size: out.data.size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST } );
+	const encoder = device.createCommandEncoder();
+	encoder.copyBufferToBuffer( out.data, 0, map, 0, out.data.size );
+	device.queue.submit( [ encoder.finish() ] );
+	await map.mapAsync( GPUMapMode.READ );
+	const pixels = new Float32Array( map.getMappedRange().slice( 0 ) );
+	map.unmap();
+	map.destroy();
+	return { pixels, route: `${stats.route} ×${stats.parts}` };
 
 }
 
@@ -118,7 +115,7 @@ function levels( a, b ) {
 
 const median = ( list ) => [ ...list ].sort( ( p, q ) => p - q )[ list.length >> 1 ];
 const base = args.weights ? `file://${path.resolve( args.weights )}/` : getAssetConfig().oidnWeightsBaseUrl;
-console.log( `${w}×${h} (${W}×${H} with the border, tile ${tile}), median of ${args.runs}\n` );
+console.log( `${w}×${h} (${W}×${H} with the border, ${priority}), median of ${args.runs}\n` );
 
 for ( const name of args.models.split( ',' ) ) {
 
@@ -129,9 +126,9 @@ for ( const name of args.models.split( ',' ) ) {
 	for ( const [ variant, options ] of Object.entries( VARIANTS ) ) {
 
 		if ( variant !== 'default' && ! matrix ) continue;
-		const unet = await initUNetFromBuffer( bytes.slice( 0 ), { device }, { aux: true, hdr: true, maxTileSize: tile, dynamicTile: false, ...options } );
-		const engaged = unet.getRuntimeInfo().kernel?.subgroupMatrix;
-		const out = await denoise( unet, true );
+		const unet = await loadDenoiser( bytes.slice( 0 ), { device, hdr: true, ...options } );
+		const engaged = unet.getRuntimeInfo().debug.kernel?.subgroupMatrix;
+		const { pixels: out, route } = await denoise( unet, true );
 		for ( let i = 0; i < 3; i ++ ) await denoise( unet );
 		const times = [];
 		for ( let i = 0; i < Number( args.runs ); i ++ ) {
@@ -148,7 +145,7 @@ for ( const name of args.models.split( ',' ) ) {
 		defaultMs ??= ms;
 		const diff = variant === 'default' ? '' : `, ${levels( out, reference ).mean.toFixed( 3 )} levels mean (max ${levels( out, reference ).max}) from the default`;
 		const note = variant !== 'default' && ! engaged ? ' — did not engage, ran the default' : '';
-		console.log( `  ${name.padEnd( 7 )} ${variant.padEnd( 20 )} ${ms.toFixed( 1 ).padStart( 7 )} ms${variant === 'default' ? '' : ` (${( ( ms / defaultMs - 1 ) * 100 ).toFixed( 1 )} %)`}${diff}${note}` );
+		console.log( `  ${name.padEnd( 7 )} ${variant.padEnd( 20 )} ${ms.toFixed( 1 ).padStart( 7 )} ms${variant === 'default' ? ` (${route})` : ` (${( ( ms / defaultMs - 1 ) * 100 ).toFixed( 1 )} %)`}${diff}${note}` );
 
 	}
 

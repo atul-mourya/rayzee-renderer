@@ -1014,9 +1014,8 @@ async function setDenoiser( strategy, preset, options = {} ) {
 		normalDepth: !! s.normalDepth?.enabled,
 		motionVector: !! s.motionVector?.enabled,
 		oidn: !! dm.denoiser?.enabled,
-		// The tile edge actually baked into the live UNet, so a rung can assert it rather than
-		// trust that the cap took effect.
-		oidnTile: dm.denoiser?._activeTileSize ?? null,
+		// The cap the denoiser holds, so a rung can assert it rather than trust that it took effect.
+		oidnTile: dm.denoiser?.maxTileSize ?? null,
 	};
 
 }
@@ -1053,10 +1052,10 @@ async function settleDenoiser( timeoutMs = 180000 ) {
 }
 
 /**
- * OIDN's network GPU time a denoise at `width`×`height`: every tile's layers, by the library's own timestamps
+ * OIDN's network GPU time a denoise at `width`×`height`: every part's layers, by the library's own timestamps
  * (packing and the output pass excluded). Puts the render size and the denoiser back after.
  *
- * @returns {Promise<{ ms: number[], tileSize: number, model: string, precision: string }>}
+ * @returns {Promise<{ ms: number[], tileSize: number, route: string, model: string, precision: string }>}
  */
 async function measureDenoiseGPU( { quality = 'fast', width = 1920, height = 1080, runs = 9 } = {} ) {
 
@@ -1068,17 +1067,18 @@ async function measureDenoiseGPU( { quality = 'fast', width = 1920, height = 108
 		await setDenoiser( 'oidn', quality );
 		await app.renderFrames( 1, { reset: true } );
 		const ms = [];
-		// The first run builds the network's pipelines for this size.
+		// The first run builds the network's pipelines for this size, unprofiled: oidn-webgpu does not
+		// set up row strips for a size under a profiled run, so profiling it would time its tiles instead.
 		for ( let i = 0; i <= runs; i ++ ) {
 
-			if ( ! dm.denoiser.profileNextDenoise() ) throw new Error( '__bench.measureDenoiseGPU: no timestamp-query' );
+			if ( i > 0 && ! dm.denoiser.profileNextDenoise() ) throw new Error( '__bench.measureDenoiseGPU: no timestamp-query' );
 			if ( ! await app.runFinalDenoise() ) throw new Error( '__bench.measureDenoiseGPU: the denoise produced no picture' );
 			if ( i > 0 ) ms.push( ( await dm.denoiser.getLastDenoiseProfile() ).totalMs );
 
 		}
 
 		const { model, precision } = dm.denoiser.getRuntimeInfo();
-		return { ms, tileSize: dm.denoiser._activeTileSize, model, precision };
+		return { ms, tileSize: dm.denoiser.maxTileSize, route: dm.denoiser.lastRoute?.route ?? null, model, precision };
 
 	} finally {
 

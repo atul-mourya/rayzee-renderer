@@ -512,7 +512,8 @@ export class PathTracerApp extends RayzeeRenderer {
 				quality: dm.oidnQuality,
 				weights: oidn.currentTZAUrl?.split( '/' ).pop() ?? null,
 				precision: oidn.getRuntimeInfo()?.precision ?? null,
-				tileSize: oidn._activeTileSize || null,
+				tileSize: oidn.maxTileSize ?? null,
+				route: oidn.lastRoute?.route ?? null,
 			} : null,
 		};
 		return provenance;

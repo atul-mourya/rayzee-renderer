@@ -871,13 +871,14 @@ environment's exact table (`environment/EnvironmentExactTable.js`) serves both i
   reference (four scenes, 250×140 to 1500×844, 1–64 spp): 0.4–0.7× of 0.4.0's error; 0.5.0 alone was 1.3× worse at
   the bottom at 4 spp. A multiple of 16 keeps the frame on the network's pooling grid, so pixels away from the edges
   denoise exactly as without it (an 8 px border moved them ±2 %). One compute pass packs all three inputs, border
-  included (`_copyInputs`); autoexposure meters the frame only; the tile cap applies to the frame, so the border
-  never splits a frame that fits one tile. Cost: 3–11 % more denoise time, most on small frames. The cap is an area
-  (`tileSize`² with the border): oidn-webgpu's cost and memory follow the tile's area, so a wide frame that fits stays
-  one tile (1280×720: 22 ms, against 33 ms as two). ⚠️ No tile may pass `OIDN_MAX_TILE_PIXELS` (65,535 × 64, halo
-  included): its first layer dispatches a workgroup per 64 pixels in one dimension, and past that the GPU rejects the
-  work with no `error` callback and `done` reports a denoise that never ran (a 2560×1600 frame at `tileSize: 2048`).
-  `_resolveTileSize` clamps any cap to 1808. The pack also zeroes NaN and ±Inf (0.6.0 makes +Inf the largest float,
+  included (`_copyInputs`); autoexposure meters the frame only. Cost: 3–11 % more denoise time, most on small frames.
+  A frame within `tileSize`² (border included, so a wide frame that fits too) runs whole (`_priority`: `'throughput'`,
+  one submission); a larger one as oidn-webgpu 0.7's row strips (`'responsive'`, ≤ 448 MiB), faster and smaller than
+  0.6's tiles; past the GPU's dispatch limit the library takes strips itself. Whole is 3–8 % faster than strips at
+  1920×1080 for 2.9× the memory. ⚠️ `OIDN_SUBMIT_MS` (1000): oidn-webgpu times a submission to the queue's completion,
+  render frames included, so at its 16 ms default a 1920×1080 refresh beside the render loop took 13–44 s. ⚠️ It sets
+  strips up for a size only in an unprofiled run (`measureDenoiseGPU` warms up unprofiled).
+  The pack also zeroes NaN and ±Inf (0.6.0 makes +Inf the largest float,
   which blew up into a blob) and counts them per input: `denoiser.non_finite_input`, once until a clean frame.
 
 ### Auto exposure (`viewer/picture/AutoExposure.js`, viewer)

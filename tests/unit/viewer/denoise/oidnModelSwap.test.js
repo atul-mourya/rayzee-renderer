@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 const nets = [];
 vi.mock( 'oidn-webgpu', () => ( {
-	initUNetFromBuffer: async () => {
+	loadDenoiser: async () => {
 
 		const net = { disposed: false, dispose: vi.fn( function () {
 

@@ -72,9 +72,10 @@ try {
 `denoise: true` turns OIDN on before accumulating (it reads the albedo and normal buffers, which
 are written only while it is on), runs **one** final denoise with `app.runFinalDenoise()`, and reads
 it back with `renderToBuffer( { source: 'display' } )`. Driving it yourself is the same three calls.
-`denoise: { quality: 'high', tileSize: 2048 }` also picks the model (the default is `'fast'`) and the tile cap: with no
-live view to keep smooth, a larger cap is faster for more GPU memory — 1920×1080 as one tile instead of four took 27 %
-less time on an M5 Pro. A tile never grows past what the GPU can dispatch (~2000² with its border), whatever the cap.
+`denoise: { quality: 'high', tileSize: 2048 }` also picks the model (the default is `'fast'`) and the cap up to which a
+frame is denoised whole rather than as strips: with no live view to keep smooth, a larger cap is faster for more GPU
+memory — 1920×1080 whole took 3–8 % less time than as strips on an M5 Pro, for 2.9× the memory. A frame too large for
+the GPU to take whole runs as strips whatever the cap.
 Calls to `renderToBuffer` run one at a time: a second call waits for the first to finish, failed or not.
 `renderToBuffer` reports the picture it read as `source`, and records `output.source_fallback` when
 `'display'` was asked for, a denoiser is in use, and nothing had published — so a strict host cannot
@@ -94,7 +95,7 @@ here, or `engine.settings` before loading the model.
 **Provenance.** `engine.getProvenance()` — also `frame.provenance` from `captureHeadless` — is plain
 JSON naming what produced the image: engine and three.js versions, the adapter, every live setting with its source, the colour pipeline, the render size and
 samples, whether it ran headless, strict, deterministic or lockstepped, the denoisers (`denoise.live`, and
-`denoise.final`: the OIDN tier, weights file, precision and tile), and the camera as it was rendered (`camera`:
+`denoise.final`: the OIDN tier, weights file, precision, cap and `route` — `'whole'`, `'strips'` or `'tiles'`), and the camera as it was rendered (`camera`:
 `position`, `worldToCamera`, `projection` — three.js's column-major matrices, looking down −z, a mirrored camera's
 mirror kept — `fov`, `aspect`, `near`, `far`, `orthographic`). An exported EXR also carries the camera as OpenEXR's
 standard `worldToCamera` and `worldToNDC` attributes (see Saving a file in rendering.md).

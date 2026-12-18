@@ -1,5 +1,6 @@
-// Mock for oidn-webgpu — its ESM exports use extensionless imports (./tza)
-// which break in Node.js strict ESM resolution.
-export default {};
-export const OIDNDevice = class {};
-export const OIDNFilter = class {};
+// Stands in for oidn-webgpu, which needs a GPU device to load weights.
+export const loadDenoiser = async () => ( {
+	denoise: async () => ( { output: { data: null }, stats: { route: 'whole', parts: 1 } } ),
+	getRuntimeInfo: () => ( {} ),
+	dispose() {},
+} );

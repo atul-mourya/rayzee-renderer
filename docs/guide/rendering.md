@@ -418,7 +418,7 @@ console.log(engine.getReservedRenderResolution());   // 4096, or 2048 if the dev
 
 | Package | Purpose | Install needed? |
 |---|---|---|
-| `oidn-webgpu` | Intel Open Image Denoise for high-quality final renders | Yes — `npm install oidn-webgpu` (**>=0.6.0**; it was `oidn-web` up to 0.5.0) |
+| `oidn-webgpu` | Intel Open Image Denoise for high-quality final renders | Yes — `npm install oidn-webgpu` (**>=0.7.1**; it was `oidn-web` up to 0.5.0) |
 | `onnxruntime-web` | AI-powered upscaling | No — fetched from a CDN at runtime (`ortRuntimeUrl` / `ortWasmPaths` in [Configuring Assets](getting-started.md#configuring-assets-cdn-urls--cache-namespace) point it at your own copy) |
 | `@bb-studio/ocio` | OpenColorIO runtime for [Colour Management](#colour-management) (~6 MB WebAssembly) | Only to load colour configs — `npm install @bb-studio/ocio`, then pass it as `ocioRuntimeFactory` |
 
@@ -604,13 +604,12 @@ RMSE). Once the guide converges it wins by a few percent — but `'high'` beats 
 `'fast'` for previews and `'high'` for output; `'fast-clean'` is for the narrow case of denoising a
 converged frame on a budget.
 
-Denoise cost scales with frame area, and the tile tracks the frame so that a frame fitting inside one
-tile pays no overlap padding — at 1024x1024 that is roughly 1.8x faster than tiling it. A cap
-(default 1024) bounds the one-time activation allocation, so larger frames tile and stay
-memory-bounded. Raise or lower it with
-`engine.denoisingManager.denoiser.updateConfiguration({ tileSize: 2048 })`: a frame no larger in area than
-`tileSize`² is one tile, a larger one is split into tiles of at most `tileSize`, and no tile grows past what the GPU
-can dispatch (about 2000² with its border and overlap) — past that the denoise would silently do nothing.
+Denoise cost scales with frame area. A frame no larger in area than `tileSize`² (default 1024) is denoised whole, in
+one submission; a larger one runs as row strips that oidn-webgpu sizes within a 448 MiB budget, so a large frame stays
+memory-bounded. Raising the cap trades memory for time: 1920×1080 whole took 3–8 % less time than as strips on an
+M5 Pro, for 2.9× the GPU memory (fast: 34 ms and 389 MB, against 37 ms and 133 MB). Change it with
+`engine.denoisingManager.denoiser.updateConfiguration({ tileSize: 2048 })`. A frame too large for the GPU to take in one
+pass runs as strips whatever the cap.
 
 > **Note:** The neural network model is downloaded on first use. Subsequent runs use the browser cache. OIDN also works with `configureForMode('production')`, which enables it automatically alongside high-quality render settings.
 
