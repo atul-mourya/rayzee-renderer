@@ -190,24 +190,24 @@
 	},
 	"dispersion-glass": {
 		"truth": {
-			"meanR": 0.08738534244736229,
-			"meanG": 0.2139560124196862,
-			"meanB": 0.30082998727920085,
-			"meanLuminance": 0.193319388968428,
+			"meanR": 0.08738188875088326,
+			"meanG": 0.21394757216916105,
+			"meanB": 0.30081766201271876,
+			"meanLuminance": 0.19331172836114072,
 			"maxLuminance": 0.5114748338997364,
 			"nonFinite": 0,
 			"samples": 1024
 		},
 		"golden": {
-			"meanR": 0.08736336287516622,
-			"meanG": 0.21396429647705872,
-			"meanB": 0.30085997160506395,
-			"meanLuminance": 0.19332280573753885,
+			"meanR": 0.08735952350068743,
+			"meanG": 0.21395465860339868,
+			"meanB": 0.3008472343505275,
+			"meanLuminance": 0.19331417684950605,
 			"maxLuminance": 0.51112771589756,
 			"nonFinite": 0,
 			"samples": 96
 		},
-		"rmseVsTruth": 0.00749586434099293
+		"rmseVsTruth": 0.007496160698021229
 	},
 	"iridescence-thinfilm": {
 		"truth": {
@@ -1139,24 +1139,24 @@
 	},
 	"glass-tinted-light": {
 		"truth": {
-			"meanR": 0.16840645336134996,
-			"meanG": 0.1941442049055665,
-			"meanB": 0.19772564160577777,
-			"meanLuminance": 0.18893093865702254,
+			"meanR": 0.1683008392390729,
+			"meanG": 0.19414342429645237,
+			"meanB": 0.19761115379855299,
+			"meanLuminance": 0.188899660783305,
 			"maxLuminance": 0.5529166948467493,
 			"nonFinite": 0,
 			"samples": 2048
 		},
 		"golden": {
-			"meanR": 0.16868195995082824,
-			"meanG": 0.19375603179153783,
-			"meanB": 0.19762952115156995,
-			"meanLuminance": 0.18870495004999877,
+			"meanR": 0.1686141497618172,
+			"meanG": 0.1937555122217065,
+			"meanB": 0.1975567036016228,
+			"meanLuminance": 0.18868490458036558,
 			"maxLuminance": 0.5529166948467493,
 			"nonFinite": 0,
 			"samples": 64
 		},
-		"rmseVsTruth": 0.0060802443610681045
+		"rmseVsTruth": 0.00609317471498997
 	},
 	"volume-furnace": {
 		"truth": {

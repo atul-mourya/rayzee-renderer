@@ -154,7 +154,7 @@ export const MATERIAL_DATA_LAYOUT = {
 	// Slot 12: bumpScale + displacementScale + displacementMapIndex + displacementBias
 	BUMP_SCALE: 48, DISPLACEMENT_SCALE: 49, DISPLACEMENT_MAP_INDEX: 50, DISPLACEMENT_BIAS: 51,
 
-	// ── Transform float offsets (8 floats each: Matrix3 elements 0–7; the GPU rebuilds the 9th) ──
+	// ── Transform float offsets (8 floats each: Matrix3 elements 0–7; the GPU rebuilds the 9th; 2 and 5 hold the map's wrap codes) ──
 	ALBEDO_TRANSFORM: 52,
 	NORMAL_TRANSFORM: 60,
 	ROUGHNESS_TRANSFORM: 68,

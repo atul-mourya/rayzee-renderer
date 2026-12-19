@@ -13,7 +13,7 @@ import {
 	TRIANGLE_DATA_LAYOUT as T, TRI_MATERIAL_MASK, TRI_SIDE_SHIFT, TRI_BLOCKER_SHIFT, TRI_EMIT_SIDE_SHIFT, shadowBlockerBits,
 	MATERIAL_DATA_LAYOUT as M, normalizeAttenuationDistance,
 } from '../scene/BufferLayout.js';
-import { packMaterial, UNIT_RANGE_PROPERTIES, clampUnit } from './MaterialPacking.js';
+import { packMaterial, UNIT_RANGE_PROPERTIES, clampUnit, WRAP_CODE_OFFSETS } from './MaterialPacking.js';
 import { resolveMaterialTextures, MATERIAL_VALUE_SOURCE } from '../scene/GeometryExtractor.js';
 import { convertLinearTriple, convertLinearTriples, getWorkingMatrixSpace } from '../color/WorkingMatrix.js';
 import { createLogger, fmt } from '../Logger.js';
@@ -458,6 +458,22 @@ export class MaterialDataManager {
 
 	}
 
+	/** Whether some map clamps or mirrors (a wrap code in its transform): only then do the kernels read the codes. */
+	hasWrapModes() {
+
+		const data = this.materialStorageAttr?.array;
+		if ( ! data ) return false;
+		for ( let i = 0; i < this.materialCount; i ++ ) {
+
+			const at = i * M.FLOATS_PER_MATERIAL;
+			for ( const offset of Object.values( TRANSFORM_OFFSETS ) ) for ( const code of WRAP_CODE_OFFSETS ) if ( data[ at + offset + code ] !== 0 ) return true;
+
+		}
+
+		return false;
+
+	}
+
 	/** Whether some transmissive or subsurface material has a relative IOR: only then do the kernels read the flag. */
 	hasRelativeIOR() {
 
@@ -814,10 +830,10 @@ export class MaterialDataManager {
 		}
 
 		// 8 floats per slot (matrix elements[0..7]); element[8]=1 is GPU-reconstructed.
-		// Writing 9 would clobber the next transform slot's first element.
+		// Writing 9 would clobber the next transform slot's first element. The wrap codes stay.
 		for ( let i = 0; i < 8; i ++ ) {
 
-			if ( stride + offset + i < data.length ) {
+			if ( stride + offset + i < data.length && ! WRAP_CODE_OFFSETS.includes( i ) ) {
 
 				data[ stride + offset + i ] = transformMatrix[ i ];
 

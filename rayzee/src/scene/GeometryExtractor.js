@@ -7,6 +7,7 @@ import { ChunkedRecords, SHARED_MEMORY_AVAILABLE } from '../memory/ChunkedRecord
 import { createLogger, fmt, warnOnce } from '../Logger.js';
 import { GeometrySpill } from '../storage/GeometrySpill.js';
 import { withAlphaFrom } from '../materials/TextureCreator.js';
+import { withWrapCodes } from '../materials/MaterialPacking.js';
 
 const log = createLogger( 'geometry' );
 
@@ -1587,7 +1588,7 @@ export class GeometryExtractor {
 		// GLTFLoader writes `matrix` itself for a rotated KHR_texture_transform (glTF is
 		// T·R·S, three is T·S·R) and clears the flag; updateMatrix() ignores the flag.
 		if ( texture.matrixAutoUpdate ) texture.updateMatrix();
-		return texture.matrix.elements;
+		return withWrapCodes( texture.matrix.elements, texture );
 
 	}
 

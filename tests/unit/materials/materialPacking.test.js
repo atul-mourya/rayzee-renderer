@@ -7,6 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
 	Color, Texture, MeshStandardMaterial, MeshPhysicalMaterial, MeshBasicMaterial, MeshPhongMaterial, MeshLambertMaterial, MeshToonMaterial, MeshNormalMaterial,
 	DataTexture, Mesh, PlaneGeometry, Scene, FrontSide, BackSide, DoubleSide, Vector2,
+	RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping,
 } from 'three';
 
 vi.mock( 'three/webgpu', () => ( {
@@ -31,7 +32,7 @@ import { fromPortable } from '@/core/Portable.js';
 import {
 	TRIANGLE_DATA_LAYOUT as T, TRI_BLOCKER_SHIFT, TRI_SIDE_SHIFT, TRI_EMIT_SIDE_SHIFT, shadowBlockerBits, MATERIAL_DATA_LAYOUT as M,
 } from '@/core/scene/BufferLayout.js';
-import { packMaterial } from '@/core/materials/MaterialPacking.js';
+import { packMaterial, wrapCode, withWrapCodes } from '@/core/materials/MaterialPacking.js';
 import { GeometryExtractor, MATERIAL_VALUE_SOURCE } from '@/core/scene/GeometryExtractor.js';
 import { TextureCreator } from '@/core/materials/TextureCreator.js';
 import { MaterialDataManager, textureTransformSlots } from '@/core/materials/MaterialDataManager.js';
@@ -471,6 +472,44 @@ describe( 'MaterialDataManager', () => {
 		manager.updateTextureTransform( 0, 'bumpMap', [ 2, 0, 0, 0, 2, 0, 0.5, 0.5 ] );
 		expect( [ data[ M.BUMP_MAP_WIDTH ], data[ M.BUMP_MAP_HEIGHT ] ] ).toEqual( [ 512, 256 ] );
 		expect( data[ M.BUMP_TRANSFORM ] ).toBe( 2 );
+
+	} );
+
+	it( 'packs each map\'s wrap mode beside its transform, and keeps it through a transform edit', () => {
+
+		const wrapped = ( s, t ) => Object.assign( new DataTexture( new Uint8Array( 64 ), 4, 4 ), { wrapS: s, wrapT: t } );
+		const map = wrapped( ClampToEdgeWrapping, MirroredRepeatWrapping );
+		const material = new MeshPhysicalMaterial( { map, normalMap: wrapped( RepeatWrapping, RepeatWrapping ) } );
+		const extractor = new GeometryExtractor();
+		const packed = extractor.createMaterialObject( material );
+		expect( [ packed.mapMatrix[ 2 ], packed.mapMatrix[ 5 ] ] ).toEqual( [ 1, 2 ] );
+		expect( [ packed.normalMapMatrices[ 2 ], packed.normalMapMatrices[ 5 ] ] ).toEqual( [ 0, 0 ] );
+		expect( map.matrix.elements[ 2 ] ).toBe( 0 );
+
+		const manager = managerWith( extractor );
+		manager.updateMaterial( 0, material );
+		const data = manager.materialStorageAttr.array;
+		expect( [ data[ M.ALBEDO_TRANSFORM + 2 ], data[ M.ALBEDO_TRANSFORM + 5 ] ] ).toEqual( [ 1, 2 ] );
+		expect( manager.hasWrapModes() ).toBe( true );
+
+		manager.updateTextureTransform( 0, 'map', [ 2, 0, 0, 0, 2, 0, 0.5, 0.5 ] );
+		expect( data[ M.ALBEDO_TRANSFORM ] ).toBe( 2 );
+		expect( data[ M.ALBEDO_TRANSFORM + 6 ] ).toBe( 0.5 );
+		expect( [ data[ M.ALBEDO_TRANSFORM + 2 ], data[ M.ALBEDO_TRANSFORM + 5 ] ] ).toEqual( [ 1, 2 ] );
+
+		manager.updateMaterial( 0, new MeshPhysicalMaterial( { map: wrapped( RepeatWrapping, RepeatWrapping ) } ) );
+		expect( manager.hasWrapModes() ).toBe( false );
+		manager.updateMaterial( 0, new MeshPhysicalMaterial() );
+		expect( manager.hasWrapModes() ).toBe( false );
+
+	} );
+
+	it( 'codes three.js wrap modes as the shaders read them', () => {
+
+		expect( [ RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, undefined ].map( wrapCode ) ).toEqual( [ 0, 1, 2, 0 ] );
+		const elements = [ 1, 0, 0, 0, 1, 0, 0.25, 0.5, 1 ];
+		expect( withWrapCodes( elements, { wrapS: MirroredRepeatWrapping, wrapT: ClampToEdgeWrapping } ) ).toEqual( [ 1, 0, 2, 0, 1, 1, 0.25, 0.5, 1 ] );
+		expect( elements[ 2 ] ).toBe( 0 );
 
 	} );
 

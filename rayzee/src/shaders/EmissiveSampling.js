@@ -27,7 +27,7 @@ import {
 } from 'three/tsl';
 
 import { sceneResources, usesEmissionMaps } from './SceneResources.js';
-import { sampleBucket, getTransformedUV } from './TextureSampling.js';
+import { sampleBucket, mapUV, mapWrap } from './TextureSampling.js';
 import {
 	MIN_PDF, getDatafromStorageBuffer, powerHeuristic, MATERIAL_SLOTS, MATERIAL_SLOT, arrayToMat3,
 	computeDotProductsAniso, instanceRows, instanceNormalToWorld, instancePointToWorld,
@@ -322,7 +322,7 @@ export const emissionMapAt = Fn( ( [ lightData, triangleBuffer, triangleIndex, m
 			data1: getDatafromStorageBuffer( materials, materialIndex, int( MATERIAL_SLOT.EMISSIVE_TRANSFORM_A ), MATERIAL_SLOTS ),
 			data2: getDatafromStorageBuffer( materials, materialIndex, int( MATERIAL_SLOT.EMISSIVE_TRANSFORM_B ), MATERIAL_SLOTS ),
 		} );
-		tint.assign( sampleBucket( srgbBuckets, mapIndex, getTransformedUV( { uv, transform } ) ).rgb );
+		tint.assign( sampleBucket( srgbBuckets, mapIndex, mapUV( uv, transform ), mapWrap( builder, transform ) ).rgb );
 
 	} );
 

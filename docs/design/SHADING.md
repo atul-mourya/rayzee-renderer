@@ -217,6 +217,15 @@ the shadow terminator, shadow-ray picking, sized lights and fog. CLAUDE.md keeps
   and `cornell-bidirectional` ran 4 % faster without it, the rest unchanged. ⚠️ The normal-map frame keeps its old shape
   (inline helpers, no matrix passed between functions): as functions passing a mat3 it cost Shade 1.2–1.8 % in scenes
   with no map at all. `tests/gpu/bump.test.js`, `tests/gpu/uvTangent.test.js`; no bench scene has a bump map.
+- **Wrap modes** (`wrapUV`, `mapWrap`, `mapUV` in `shaders/TextureSampling.js`): a map's `wrapS` / `wrapT` as three.js
+  reads them (0 repeat, 1 clamp to edge, 2 mirrored repeat), packed into its transform's third row, Matrix3 elements 2
+  and 5, which a uv transform leaves 0 (`withWrapCodes`, `MaterialPacking.js`; a transform edit keeps them). The arrays'
+  sampler repeats, so `sampleBucket` folds and clamps the coordinates itself, half a texel of the layer inside its edge;
+  uvs are then left unwrapped (no `fract`). Extension maps read the colour map's, as they read its transform. Compiled
+  in only while some map clamps or mirrors (`wrapModes` in the build context, `MaterialDataManager.hasWrapModes()`): a
+  scene whose maps all repeat builds the same WGSL as before. ⚠️ three's `Texture` defaults to clamp: a texture the
+  engine or the app makes to tile sets `RepeatWrapping` (PolyHaven maps, Ptex pages, the pbrt and USD importers).
+  `tests/gpu/textureWrap.test.js`.
 - **Displacement** (`shaders/Displacement.js`) — three.js's meaning: height = map × `displacementScale` + `displacementBias`,
   scene units, along the normal (packed at 49 and 51). No tessellation: Shade marches the height field from the base hit
   (a step per 4 texels crossed, 8–64 for camera rays, 16 for bounces) and shades with the marched UV and the field's slope

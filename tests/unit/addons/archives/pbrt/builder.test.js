@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BufferGeometry, DataTexture, DoubleSide, EquirectangularReflectionMapping, Float32BufferAttribute, FloatType, FrontSide, Matrix4, Mesh, NoColorSpace, OrthographicCamera, PerspectiveCamera, RGBAFormat, SRGBColorSpace, Texture, Vector3 } from 'three';
+import { BufferGeometry, DataTexture, DoubleSide, EquirectangularReflectionMapping, Float32BufferAttribute, FloatType, FrontSide, Matrix4, Mesh, NoColorSpace, OrthographicCamera, PerspectiveCamera, RGBAFormat, SRGBColorSpace, Texture, Vector3, RepeatWrapping, ClampToEdgeWrapping } from 'three';
 import { loadPBRTScene, pickEntryPath, PBRTParser, PBRTSceneBuilder, sceneText } from '@/core/addons/archives/pbrt/index.js';
 import { deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
 import { viewMatrixOf } from '@/core/scene/ViewCamera.js';
@@ -552,6 +552,41 @@ describe( 'PBRT scene builder', () => {
 		// 3) mix(amount=0.8): lerp(Red, Blue, 0.8) → (0.2, 0, 0.8)
 		expect( spheres[ 2 ].material.color.r ).toBeCloseTo( 0.2, 5 );
 		expect( spheres[ 2 ].material.color.b ).toBeCloseTo( 0.8, 5 );
+
+	} );
+
+	it( 'clamps an imagemap whose wrap is clamp, per texture, and reports black as approximated', async () => {
+
+		const enc = new TextEncoder();
+		const scene = `
+			Camera "perspective" "float fov" 30
+			Film "rgb" "integer xresolution" 64 "integer yresolution" 64
+			WorldBegin
+			Texture "label" "spectrum" "imagemap" "string filename" "wood.png" "string wrap" "clamp"
+			Texture "tile" "spectrum" "imagemap" "string filename" "wood.png"
+			Texture "dark" "spectrum" "imagemap" "string filename" "wood.png" "string wrap" "black"
+			Material "diffuse" "texture reflectance" "label"
+			Shape "sphere" "float radius" 1
+			Material "diffuse" "texture reflectance" "tile"
+			Shape "sphere" "float radius" 2
+			Material "diffuse" "texture reflectance" "dark"
+			Shape "sphere" "float radius" 3
+		`;
+		const stubTex = new Texture();
+		stubTex.wrapS = stubTex.wrapT = RepeatWrapping;
+		const r = await loadPBRTScene( {
+			vfs: { 'scene.pbrt': enc.encode( scene ), 'wood.png': enc.encode( 'x' ) },
+			plyParser: () => null,
+			imageFromBytes: async () => stubTex
+		} );
+
+		const maps = r.group.children.filter( c => c instanceof Mesh ).map( ( m ) => m.material.map );
+		expect( maps.map( ( map ) => [ map.wrapS, map.wrapT ] ) ).toEqual( [
+			[ ClampToEdgeWrapping, ClampToEdgeWrapping ], [ RepeatWrapping, RepeatWrapping ], [ RepeatWrapping, RepeatWrapping ],
+		] );
+		expect( maps.every( ( map ) => map.source === stubTex.source ) ).toBe( true );
+		expect( r.parameters.approximated ).toEqual( { 'Texture imagemap: wrap': 1 } );
+		expect( Object.keys( r.parameters.unused ).filter( ( key ) => /wrap/.test( key ) ) ).toEqual( [] );
 
 	} );
 

@@ -415,6 +415,10 @@ Raising `transmission` above 0 makes the material double-sided, as a load does, 
 `alphaTest`, `transparent` or `opacity` does not re-derive it: set `alphaMode` too (0 opaque, 1 mask, 2 blend), as
 the app does after each of those controls.
 
+A map's `wrapS` / `wrapT` is read as three.js reads it: `RepeatWrapping`, `ClampToEdgeWrapping` (three's default for a
+`Texture` made in code) or `MirroredRepeatWrapping`. glTF's samplers and the importers set their own; a texture you make
+yourself and mean to tile needs `RepeatWrapping`, as in three.js. Changing a wrap mode needs `rebuildMaterials()`.
+
 An `alphaMap` (OBJ's `map_d`, FBX and Rhino transparency maps) is read as three.js reads it: its green multiplies the
 colour map's alpha, shown only on a transparent or alpha-tested material. The engine packs the two as one image, placed
 as the colour map (white where there is none). An alpha map placed otherwise is laid on the colour map's placement and

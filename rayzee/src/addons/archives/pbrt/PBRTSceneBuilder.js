@@ -21,7 +21,7 @@ import {
 	DataTexture, FloatType, RGBAFormat, LinearFilter, EquirectangularReflectionMapping,
 	SRGBColorSpace, NoColorSpace, LinearSRGBColorSpace, AnimationClip, VectorKeyframeTrack, QuaternionKeyframeTrack,
 	NumberKeyframeTrack, BooleanKeyframeTrack, DirectionalLight, PointLight, SpotLight, FrontSide, DoubleSide,
-	RepeatWrapping, UnsignedByteType, DataUtils, Color
+	RepeatWrapping, ClampToEdgeWrapping, UnsignedByteType, DataUtils, Color
 } from 'three';
 import { blackbodyRGB, buildMaterial, illuminantRGB, pBool, pFloat, pString, peakBlackbodyRGB, resolveSpectrum, sampledEmissionRGB } from './PBRTMaterials.js';
 import { Volume, VolumeGrid, unifyGrids } from '../../../scene/Volumes.js';
@@ -192,7 +192,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 55;
+export const PBRT_BUILD_REVISION = 56;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -290,6 +290,7 @@ class PtexPages {
 
 			const page = new DataTexture( null, size, size, RGBAFormat, UnsignedByteType );
 			page.colorSpace = SRGBColorSpace;
+			page.wrapS = page.wrapT = RepeatWrapping;
 			page.name = `ptex_page_${i}`;
 			setImageReader( page, () => this.write( i ), { resident: false } );
 			return page;
@@ -4268,6 +4269,10 @@ export class PBRTSceneBuilder {
 		const texture = color === image ? image.clone() : color;
 		texture.userData.pbrtImage = filename;
 		setMapping( texture, mapping );
+		// pbrt's clamp is three's; black (0 outside) and octahedralsphere have none.
+		const wrap = pString( def.params, 'wrap', 'repeat' );
+		if ( wrap === 'clamp' ) texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
+		else if ( wrap !== 'repeat' ) approximated( def.params, 'wrap' );
 		texture.needsUpdate = true;
 		return scale < 1 ? { texture, constant: [ scale, scale, scale ] } : { texture };
 

@@ -4,6 +4,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { TextureCreator, withAlphaFrom, holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
 import { GeometryExtractor, deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
 import { textureTransformSlots } from '@/core/materials/MaterialDataManager.js';
+import { withWrapCodes } from '@/core/materials/MaterialPacking.js';
 import { IssueLog, ISSUE_CODES } from '@/core/EngineIssues.js';
 
 // A texture whose texel ( x, y ), rows as stored, is texel( x, y ); stored as TextureLoader's are (flipY).
@@ -129,7 +130,9 @@ describe( 'alpha maps', () => {
 
 		expect( merged ).toBe( colorWithAlphaMap( material ) );
 		expect( packed.alphaMode ).toBe( 2 );
-		expect( Array.from( packed.mapMatrix ) ).toEqual( Array.from( alphaMap.matrix.elements ) );
+		alphaMap.updateMatrix();
+		expect( Array.from( packed.mapMatrix ) ).toEqual( withWrapCodes( alphaMap.matrix.elements, alphaMap ) );
+		expect( packed.mapMatrix[ 0 ] ).toBe( 3 );
 		expect( textureTransformSlots( material, alphaMap ) ).toEqual( [ 'map' ] );
 		expect( await pixelsOf( merged ) ).toEqual( [ 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 255, 255 ] );
 

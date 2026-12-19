@@ -19,6 +19,7 @@
  * @property {boolean} [transmissionMaps] - some material has a transmission map; false = shadow rays never sample one
  * @property {boolean} [clearcoatNormals] - some coated material has a normal or bump map; false = every coat follows N
  * @property {boolean} [bumpMaps] - some material has a bump map; false = no shading reads one
+ * @property {boolean} [wrapModes] - some map clamps or mirrors; false = every map repeats
  * @property {boolean} [emissionMaps] - some emitting material has an emission map; false = light sampling takes each
  *   triangle's flat emission
  * @property {boolean} [relativeIOR] - some transmissive or subsurface material has a relative IOR; false = every IOR is absolute
@@ -125,6 +126,16 @@ export function usesClearcoatNormals( builder ) {
 export function usesEmissionMaps( builder ) {
 
 	return builder.context[ KEY ]?.emissionMaps ?? false;
+
+}
+
+/**
+ * Whether the kernel being built reads maps' wrap modes (else every map repeats). Outside a scene kernel (a test) it does
+ * not: a test's material may carry no transforms.
+ */
+export function usesWrapModes( builder ) {
+
+	return builder.context[ KEY ]?.wrapModes ?? false;
 
 }
 

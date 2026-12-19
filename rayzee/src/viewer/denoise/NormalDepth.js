@@ -152,8 +152,10 @@ export class NormalDepth extends RenderStage {
 		const triSwapped = pt.triangleGeoAttr && pt.triangleGeoAttr !== this._lastTriAttr;
 		const bvhSwapped = pt.bvhStorageAttr && pt.bvhStorageAttr !== this._lastBvhAttr;
 		const matSwapped = matAttr && matAttr !== this._lastMatAttr;
+		// Maps wrapped as the path tracer's kernels wrap them.
+		const wrapChanged = !! pt._compiledWrapModes !== !! this._wrapModes;
 
-		if ( triSwapped || bvhSwapped || matSwapped ) {
+		if ( triSwapped || bvhSwapped || matSwapped || wrapChanged ) {
 
 			// Buffer identity changed → compute's bind group is stale; rebuild.
 			this._computeNode?.dispose?.();
@@ -206,9 +208,10 @@ export class NormalDepth extends RenderStage {
 		// Independent linear-pool bucket nodes for this pipeline (normal + bump), in its kernel's build
 		// context (SceneResources.js). The sRGB pool is never sampled here, so it gets placeholders.
 		this._linearBuckets = buildBucketTextureNodes( this.pathTracer?.materialData?.linearBuckets );
+		this._wrapModes = !! this.pathTracer?._compiledWrapModes;
 		const resources = {
 			srgbBuckets: buildBucketTextureNodes( null ), linearBuckets: this._linearBuckets,
-			shadowAlbedoMaps: null, goboMaps: null, iesProfiles: null, alphaShadows: null,
+			shadowAlbedoMaps: null, goboMaps: null, iesProfiles: null, alphaShadows: null, wrapModes: this._wrapModes,
 		};
 		const camWorld = this.cameraWorldMatrix;
 		const camProjInv = this.cameraProjectionMatrixInverse;

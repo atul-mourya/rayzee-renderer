@@ -1,3 +1,4 @@
+import { ClampToEdgeWrapping, MirroredRepeatWrapping } from 'three';
 import { MATERIAL_DEFAULTS as D } from '../EngineDefaults.js';
 import { MATERIAL_DATA_LAYOUT as M, normalizeAttenuationDistance } from '../scene/BufferLayout.js';
 
@@ -13,6 +14,27 @@ const TRANSFORMS = [
 	[ 'bumpMapMatrices', M.BUMP_TRANSFORM ],
 	[ 'displacementMapMatrices', M.DISPLACEMENT_TRANSFORM ],
 ];
+
+const WRAP_CODES = { [ ClampToEdgeWrapping ]: 1, [ MirroredRepeatWrapping ]: 2 };
+
+/** A three.js wrap mode as the shaders read it: 0 repeat, 1 clamp to edge, 2 mirrored repeat. */
+export const wrapCode = ( wrap ) => WRAP_CODES[ wrap ] ?? 0;
+
+/**
+ * `elements` (a uv transform's Matrix3) with `texture`'s wrap codes in its third row, elements 2 (s) and 5 (t), which a
+ * uv transform leaves 0: the shaders read a map's wrap beside its transform.
+ */
+export function withWrapCodes( elements, texture ) {
+
+	const out = Array.from( elements );
+	out[ 2 ] = wrapCode( texture?.wrapS );
+	out[ 5 ] = wrapCode( texture?.wrapT );
+	return out;
+
+}
+
+/** Float offsets, within a transform's 8, of its wrap codes (s, t). */
+export const WRAP_CODE_OFFSETS = Object.freeze( [ 2, 5 ] );
 
 /**
  * Weights and roughnesses, [0, 1] in glTF and three.js. Past 1 an energy split like

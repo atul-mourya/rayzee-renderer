@@ -1,4 +1,4 @@
-import { sceneResources, materialLayers, usesBumpMaps } from './SceneResources.js';
+import { sceneResources, materialLayers, usesBumpMaps, usesWrapModes } from './SceneResources.js';
 import { Fn, wgslFn, float, vec2, vec3, vec4, int, mat3, If, max, normalize, cross, dot, length, sign, abs, atan, mix, clamp, select, texture, textureSize, uintBitsToFloat } from 'three/tsl';
 import { DataArrayTexture, LinearFilter } from 'three';
 
@@ -52,14 +52,31 @@ const withBucket = ( buckets, packedIndex, fn ) => {
 
 };
 
-// Sample the bucket a packed index points to. Caller must guard packedIndex >= 0.
-export const sampleBucket = ( buckets, packedIndex, uv ) => {
+// `uv` under a map's wrap codes (0 repeat, 1 clamp to edge, 2 mirrored repeat; per axis) in a layer of `size` texels.
+// The arrays' sampler repeats, so clamping keeps half a texel inside: bilinear never reaches the opposite edge.
+const wrapUV = /*@__PURE__*/ wgslFn( `
+	fn wrapUV( uv: vec2f, codes: vec2f, size: vec2f ) -> vec2f {
+		let h = vec2f( 0.5 ) / size;
+		let folded = vec2f( 1.0 ) - abs( uv - 2.0 * floor( uv * 0.5 ) - vec2f( 1.0 ) );
+		let inside = select( uv, folded, codes > vec2f( 1.5 ) );
+		return select( uv, clamp( inside, h, vec2f( 1.0 ) - h ), codes > vec2f( 0.5 ) );
+	}
+` );
+
+// Sample the bucket a packed index points to, under `wrap` (mapWrap) when given. Caller must guard packedIndex >= 0.
+export const sampleBucket = ( buckets, packedIndex, uv, wrap = null ) => {
 
 	const result = vec4( 0.0 ).toVar();
-	withBucket( buckets, packedIndex, ( node, layer ) => result.assign( texture( node, uv ).depth( layer ) ) );
+	withBucket( buckets, packedIndex, ( node, layer ) => result.assign( texture( node, wrap ? wrapUV( { uv, codes: wrap, size: vec2( textureSize( node ) ) } ) : uv ).depth( layer ) ) );
 	return result;
 
 };
+
+/**
+ * A map's wrap codes (s, t), which MaterialPacking keeps in its transform's third row, or null while every map repeats
+ * (the kernel compiles none of it).
+ */
+export const mapWrap = ( builder, transform ) => ( usesWrapModes( builder ) ? vec2( transform[ 0 ].z, transform[ 1 ].z ) : null );
 
 // Per-axis texel size (1/dims) of the bucket a packed displacement/bump index points to,
 // for finite-difference derivative steps. Caller must guard packedIndex >= 0.
@@ -143,6 +160,24 @@ export const getTransformedUV = /*@__PURE__*/ wgslFn( `
 	}
 `, [ isIdentityTransform ] );
 
+// getTransformedUV without the wrap into [0, 1): sampleBucket wraps clamped and mirrored maps itself.
+const getTransformedUVUnwrapped = /*@__PURE__*/ wgslFn( `
+	fn getTransformedUVUnwrapped( uv: vec2f, transform: mat3x3f ) -> vec2f {
+		if ( !isIdentityTransform( transform ) ) {
+			return vec2f(
+				transform[0][0] * uv.x + transform[1][0] * uv.y + transform[2][0],
+				transform[0][1] * uv.x + transform[1][1] * uv.y + transform[2][1]
+			);
+		}
+		return uv;
+	}
+`, [ isIdentityTransform ] );
+
+/** `uv` through a map's transform; left unwrapped while some map clamps or mirrors (sampleBucket wraps it then). */
+export const mapUV = Fn( ( [ uv, transform ], builder ) => ( usesWrapModes( builder )
+	? getTransformedUVUnwrapped( { uv, transform } )
+	: getTransformedUV( { uv, transform } ) ) );
+
 const materialHasTextures = Fn( ( [ material ] ) => {
 
 	return material.albedoMapIndex.greaterThanEqual( int( 0 ) )
@@ -200,7 +235,7 @@ export const computeUVCache = Fn( ( [ baseUV, material ] ) => {
 
 	If( allSameUV, () => {
 
-		const sharedUV = getTransformedUV( { uv: baseUV, transform: material.albedoTransform } );
+		const sharedUV = mapUV( baseUV, material.albedoTransform );
 		albedoUV.assign( sharedUV );
 		normalUV.assign( sharedUV );
 		metalnessUV.assign( sharedUV );
@@ -211,11 +246,11 @@ export const computeUVCache = Fn( ( [ baseUV, material ] ) => {
 	} ).Else( () => {
 
 		// Always compute albedo as reference
-		albedoUV.assign( getTransformedUV( { uv: baseUV, transform: material.albedoTransform } ) );
+		albedoUV.assign( mapUV( baseUV, material.albedoTransform ) );
 
 		// Reuse albedo UV for matching hashes
-		normalUV.assign( albedoNormalSame.select( albedoUV, getTransformedUV( { uv: baseUV, transform: material.normalTransform } ) ) );
-		emissiveUV.assign( albedoEmissiveSame.select( albedoUV, getTransformedUV( { uv: baseUV, transform: material.emissiveTransform } ) ) );
+		normalUV.assign( albedoNormalSame.select( albedoUV, mapUV( baseUV, material.normalTransform ) ) );
+		emissiveUV.assign( albedoEmissiveSame.select( albedoUV, mapUV( baseUV, material.emissiveTransform ) ) );
 
 		// Handle bump UV with dependency chain optimization
 		If( normalBumpSame, () => {
@@ -228,14 +263,14 @@ export const computeUVCache = Fn( ( [ baseUV, material ] ) => {
 
 		} ).Else( () => {
 
-			bumpUV.assign( getTransformedUV( { uv: baseUV, transform: material.bumpTransform } ) );
+			bumpUV.assign( mapUV( baseUV, material.bumpTransform ) );
 
 		} );
 
 		// Handle metalness/roughness pair
 		If( metalRoughSame, () => {
 
-			metalnessUV.assign( getTransformedUV( { uv: baseUV, transform: material.metalnessTransform } ) );
+			metalnessUV.assign( mapUV( baseUV, material.metalnessTransform ) );
 			roughnessUV.assign( metalnessUV );
 
 		} ).Else( () => {
@@ -250,7 +285,7 @@ export const computeUVCache = Fn( ( [ baseUV, material ] ) => {
 
 			} ).Else( () => {
 
-				metalnessUV.assign( getTransformedUV( { uv: baseUV, transform: material.metalnessTransform } ) );
+				metalnessUV.assign( mapUV( baseUV, material.metalnessTransform ) );
 
 			} );
 
@@ -268,7 +303,7 @@ export const computeUVCache = Fn( ( [ baseUV, material ] ) => {
 
 			} ).Else( () => {
 
-				roughnessUV.assign( getTransformedUV( { uv: baseUV, transform: material.roughnessTransform } ) );
+				roughnessUV.assign( mapUV( baseUV, material.roughnessTransform ) );
 
 			} );
 
@@ -303,7 +338,7 @@ export const processAlbedo = Fn( ( [ material, uvCache ], builder ) => {
 
 	If( material.albedoMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		const albedoSample = sampleBucket( srgbBuckets, material.albedoMapIndex, uvCache.albedoUV ).toVar();
+		const albedoSample = sampleBucket( srgbBuckets, material.albedoMapIndex, uvCache.albedoUV, mapWrap( builder, material.albedoTransform ) ).toVar();
 		// sRGB→linear handled by GPU hardware (sRGB bucket arrays carry SRGBColorSpace → rgba8unorm-srgb)
 		result.assign( vec4( material.color.rgb.mul( albedoSample.rgb ), material.color.a.mul( albedoSample.a ) ) );
 
@@ -323,7 +358,7 @@ export const processMetalnessRoughness = Fn( ( [ material, uvCache ], builder ) 
 	If( material.metalnessMapIndex.greaterThanEqual( int( 0 ) ).and( material.metalnessMapIndex.equal( material.roughnessMapIndex ) ), () => {
 
 		// Same packed index → same bucket layer (e.g. ORM) → sample once.
-		const sample = sampleBucket( linearBuckets, material.metalnessMapIndex, uvCache.metalnessUV );
+		const sample = sampleBucket( linearBuckets, material.metalnessMapIndex, uvCache.metalnessUV, mapWrap( builder, material.metalnessTransform ) );
 		metalness.assign( material.metalness.mul( sample.b ) );
 		roughness.assign( material.roughness.mul( sample.g ) );
 
@@ -331,14 +366,14 @@ export const processMetalnessRoughness = Fn( ( [ material, uvCache ], builder ) 
 
 		If( material.metalnessMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-			const metSample = sampleBucket( linearBuckets, material.metalnessMapIndex, uvCache.metalnessUV );
+			const metSample = sampleBucket( linearBuckets, material.metalnessMapIndex, uvCache.metalnessUV, mapWrap( builder, material.metalnessTransform ) );
 			metalness.assign( material.metalness.mul( metSample.b ) );
 
 		} );
 
 		If( material.roughnessMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-			const rghSample = sampleBucket( linearBuckets, material.roughnessMapIndex, uvCache.roughnessUV );
+			const rghSample = sampleBucket( linearBuckets, material.roughnessMapIndex, uvCache.roughnessUV, mapWrap( builder, material.roughnessTransform ) );
 			roughness.assign( material.roughness.mul( rghSample.g ) );
 
 		} );
@@ -527,12 +562,15 @@ function tangentFrame( geometryNormal, uvTangent ) {
 
 }
 
-/** The normal a normal map (packed linear-bucket index `mapIndex`, caller-guarded >= 0) gives `geometryNormal` at `uv`. */
-export const perturbNormal = Fn( ( [ geometryNormal, mapIndex, scale, uv, uvTangent ], builder ) => {
+/**
+ * The normal a normal map (packed linear-bucket index `mapIndex`, caller-guarded >= 0) gives `geometryNormal` at `uv`,
+ * wrapped as `transform` says.
+ */
+export const perturbNormal = Fn( ( [ geometryNormal, mapIndex, scale, uv, uvTangent, transform ], builder ) => {
 
 	const { linearBuckets } = sceneResources( builder );
 
-	const normalSample = sampleBucket( linearBuckets, mapIndex, uv );
+	const normalSample = sampleBucket( linearBuckets, mapIndex, uv, mapWrap( builder, transform ) );
 	const normalMap = normalSample.xyz.mul( 2.0 ).sub( 1.0 ).toVar();
 	// A negative scale is a map whose green runs along +dP/dv (MaterialPacking's greenSign).
 	normalMap.x.mulAssign( abs( scale ) );
@@ -552,7 +590,7 @@ export const processNormal = Fn( ( [ geometryNormal, material, uvCache, uvTangen
 
 	If( material.normalMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		result.assign( perturbNormal( geometryNormal, material.normalMapIndex, material.normalScale.x, uvCache.normalUV, uvTangent ) );
+		result.assign( perturbNormal( geometryNormal, material.normalMapIndex, material.normalScale.x, uvCache.normalUV, uvTangent, material.normalTransform ) );
 
 	} );
 
@@ -579,13 +617,15 @@ export const processBump = Fn( ( [ currentNormal, material, uvCache, axes ], bui
 		// Height change over one texel along U and V.
 		const slope = vec2( 0.0 ).toVar();
 		const texelSize = vec2( 1.0 ).toVar();
+		const wrap = mapWrap( builder, material.bumpTransform );
 		withBucket( linearBuckets, material.bumpMapIndex, ( node, layer ) => {
 
 			const native = material.bumpMapSize;
 			texelSize.assign( vec2( 1.0 ).div( select( native.x.greaterThan( 0.0 ), native, vec2( textureSize( node ) ) ) ) );
-			const h_c = texture( node, uvCache.bumpUV ).depth( layer ).r;
-			const h_u = texture( node, vec2( uvCache.bumpUV.x.add( texelSize.x ), uvCache.bumpUV.y ) ).depth( layer ).r;
-			const h_v = texture( node, vec2( uvCache.bumpUV.x, uvCache.bumpUV.y.add( texelSize.y ) ) ).depth( layer ).r;
+			const at = ( uv ) => ( wrap ? wrapUV( { uv, codes: wrap, size: vec2( textureSize( node ) ) } ) : uv );
+			const h_c = texture( node, at( uvCache.bumpUV ) ).depth( layer ).r;
+			const h_u = texture( node, at( vec2( uvCache.bumpUV.x.add( texelSize.x ), uvCache.bumpUV.y ) ) ).depth( layer ).r;
+			const h_v = texture( node, at( vec2( uvCache.bumpUV.x, uvCache.bumpUV.y.add( texelSize.y ) ) ) ).depth( layer ).r;
 			slope.assign( vec2( h_u.sub( h_c ), h_v.sub( h_c ) ) );
 
 		} );
@@ -627,7 +667,7 @@ export const processAnisotropyMap = Fn( ( [ material, uv ], builder ) => {
 
 	const result = vec2( material.anisotropy, material.anisotropyRotation ).toVar();
 
-	const s = sampleBucket( linearBuckets, material.anisotropyMapIndex, uv ).toVar();
+	const s = sampleBucket( linearBuckets, material.anisotropyMapIndex, uv, mapWrap( builder, material.albedoTransform ) ).toVar();
 	const texDir = s.rg.mul( 2.0 ).sub( 1.0 ).toVar();
 	const dlen = texDir.length().toVar();
 
@@ -659,6 +699,7 @@ export const applyExtensionMaps = Fn( ( [ material, uv ], builder ) => {
 
 	const { srgbBuckets, linearBuckets } = sceneResources( builder );
 	const layers = materialLayers( builder );
+	const wrap = mapWrap( builder, material.albedoTransform );
 
 	const r = ExtMapResult( {
 		transmission: material.transmission,
@@ -677,66 +718,66 @@ export const applyExtensionMaps = Fn( ( [ material, uv ], builder ) => {
 
 	If( material.transmissionMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.transmission.assign( r.transmission.mul( sampleBucket( linearBuckets, material.transmissionMapIndex, uv ).r ) );
+		r.transmission.assign( r.transmission.mul( sampleBucket( linearBuckets, material.transmissionMapIndex, uv, wrap ).r ) );
 
 	} );
 	if ( layers.clearcoat ) If( material.clearcoatMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.clearcoat.assign( r.clearcoat.mul( sampleBucket( linearBuckets, material.clearcoatMapIndex, uv ).r ) );
+		r.clearcoat.assign( r.clearcoat.mul( sampleBucket( linearBuckets, material.clearcoatMapIndex, uv, wrap ).r ) );
 
 	} );
 	if ( layers.clearcoat ) If( material.clearcoatRoughnessMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.clearcoatRoughness.assign( r.clearcoatRoughness.mul( sampleBucket( linearBuckets, material.clearcoatRoughnessMapIndex, uv ).g ) );
+		r.clearcoatRoughness.assign( r.clearcoatRoughness.mul( sampleBucket( linearBuckets, material.clearcoatRoughnessMapIndex, uv, wrap ).g ) );
 
 	} );
 	if ( layers.sheen ) If( material.sheenColorMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.sheenColor.assign( r.sheenColor.mul( sampleBucket( srgbBuckets, material.sheenColorMapIndex, uv ).rgb ) );
+		r.sheenColor.assign( r.sheenColor.mul( sampleBucket( srgbBuckets, material.sheenColorMapIndex, uv, wrap ).rgb ) );
 
 	} );
 	if ( layers.sheen ) If( material.sheenRoughnessMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
 		// clamp to [0.05,1] to keep parity with the sample/PDF floor applied in ShadeKernel
-		r.sheenRoughness.assign( clamp( r.sheenRoughness.mul( sampleBucket( linearBuckets, material.sheenRoughnessMapIndex, uv ).a ), 0.05, 1.0 ) );
+		r.sheenRoughness.assign( clamp( r.sheenRoughness.mul( sampleBucket( linearBuckets, material.sheenRoughnessMapIndex, uv, wrap ).a ), 0.05, 1.0 ) );
 
 	} );
 	if ( layers.iridescence ) If( material.iridescenceMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.iridescence.assign( r.iridescence.mul( sampleBucket( linearBuckets, material.iridescenceMapIndex, uv ).r ) );
+		r.iridescence.assign( r.iridescence.mul( sampleBucket( linearBuckets, material.iridescenceMapIndex, uv, wrap ).r ) );
 
 	} );
 	if ( layers.iridescence ) If( material.iridescenceThicknessMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		const g = sampleBucket( linearBuckets, material.iridescenceThicknessMapIndex, uv ).g;
+		const g = sampleBucket( linearBuckets, material.iridescenceThicknessMapIndex, uv, wrap ).g;
 		r.iridescenceThickness.assign( mix( material.iridescenceThicknessRange.x, material.iridescenceThicknessRange.y, g ) );
 
 	} );
 	If( material.specularIntensityMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.specularIntensity.assign( r.specularIntensity.mul( sampleBucket( linearBuckets, material.specularIntensityMapIndex, uv ).a ) );
+		r.specularIntensity.assign( r.specularIntensity.mul( sampleBucket( linearBuckets, material.specularIntensityMapIndex, uv, wrap ).a ) );
 
 	} );
 	If( material.specularColorMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.specularColor.assign( r.specularColor.mul( sampleBucket( srgbBuckets, material.specularColorMapIndex, uv ).rgb ) );
+		r.specularColor.assign( r.specularColor.mul( sampleBucket( srgbBuckets, material.specularColorMapIndex, uv, wrap ).rgb ) );
 
 	} );
 	// KHR_materials_diffuse_transmission: the factor from the map's alpha, the colour from its RGB.
 	if ( layers.diffuseTransmission ) If( material.diffuseTransmissionMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.diffuseTransmission.assign( r.diffuseTransmission.mul( sampleBucket( linearBuckets, material.diffuseTransmissionMapIndex, uv ).a ) );
+		r.diffuseTransmission.assign( r.diffuseTransmission.mul( sampleBucket( linearBuckets, material.diffuseTransmissionMapIndex, uv, wrap ).a ) );
 
 	} );
 	if ( layers.diffuseTransmission ) If( material.diffuseTransmissionColorMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.diffuseTransmissionColor.assign( r.diffuseTransmissionColor.mul( sampleBucket( srgbBuckets, material.diffuseTransmissionColorMapIndex, uv ).rgb ) );
+		r.diffuseTransmissionColor.assign( r.diffuseTransmissionColor.mul( sampleBucket( srgbBuckets, material.diffuseTransmissionColorMapIndex, uv, wrap ).rgb ) );
 
 	} );
 	// KHR_materials_diffuse_roughness: the factor × the map's red channel.
 	if ( layers.diffuseRoughness ) If( material.diffuseRoughnessMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		r.diffuseRoughness.assign( r.diffuseRoughness.mul( sampleBucket( linearBuckets, material.diffuseRoughnessMapIndex, uv ).r ) );
+		r.diffuseRoughness.assign( r.diffuseRoughness.mul( sampleBucket( linearBuckets, material.diffuseRoughnessMapIndex, uv, wrap ).r ) );
 
 	} );
 
@@ -752,7 +793,7 @@ const processEmissive = Fn( ( [ material, uvCache ], builder ) => {
 
 	If( material.emissiveMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		const emissiveSample = sampleBucket( srgbBuckets, material.emissiveMapIndex, uvCache.emissiveUV ).toVar();
+		const emissiveSample = sampleBucket( srgbBuckets, material.emissiveMapIndex, uvCache.emissiveUV, mapWrap( builder, material.emissiveTransform ) ).toVar();
 		// sRGB→linear handled by GPU hardware (sRGB bucket arrays carry SRGBColorSpace → rgba8unorm-srgb)
 		emissionBase.assign( emissionBase.mul( emissiveSample.rgb ) );
 
@@ -815,8 +856,7 @@ export const sampleDisplacementMap = Fn( ( [ displacementMapIndex, uv, transform
 
 	If( displacementMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		const transformedUV = getTransformedUV( { uv, transform } );
-		result.assign( sampleBucket( linearBuckets, displacementMapIndex, transformedUV ).r );
+		result.assign( sampleBucket( linearBuckets, displacementMapIndex, mapUV( uv, transform ), mapWrap( builder, transform ) ).r );
 
 	} );
 

@@ -1,6 +1,7 @@
 import {
 	MeshPhysicalMaterial,
 	TextureLoader,
+	RepeatWrapping,
 	Color,
 	DoubleSide,
 	FrontSide,
@@ -39,8 +40,9 @@ export class PolyHavenMaterialLoader {
 
 			const texture = await this.textureLoader.loadAsync( url );
 
-			// Configure texture
+			// Configure texture: PolyHaven maps tile.
 			texture.flipY = false;
+			texture.wrapS = texture.wrapT = RepeatWrapping;
 			texture.generateMipmaps = true;
 			texture.needsUpdate = true;
 

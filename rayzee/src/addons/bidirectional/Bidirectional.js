@@ -12,7 +12,7 @@ import {
 
 import { getMaterial, MIN_ROUGHNESS, REC709_LUMINANCE_COEFFICIENTS } from '../../shaders/Common.js';
 import { RayTracingMaterial, MaterialSamples, ExtMapResult } from '../../shaders/Struct.js';
-import { sampleAllMaterialTextures, processAnisotropyMap, applyExtensionMaps, getTransformedUV, NO_UV_AXES } from '../../shaders/TextureSampling.js';
+import { sampleAllMaterialTextures, processAnisotropyMap, applyExtensionMaps, mapUV, NO_UV_AXES } from '../../shaders/TextureSampling.js';
 import { SAMPLER_DIM_AUX_BASE } from '../../shaders/Random.js';
 
 // 1D dimensions of a camera vertex's bounce block (Random.js budget) picking its connection.
@@ -171,7 +171,7 @@ export function resolveSurfaceMaterial( materialIndex, uv, N, materialBuffer ) {
 	material.roughness.assign( samples.roughness.clamp( MIN_ROUGHNESS, 1.0 ) );
 	material.sheenRoughness.assign( material.sheenRoughness.clamp( 0.05, 1.0 ) );
 
-	const extUV = getTransformedUV( { uv, transform: material.albedoTransform } ).toVar();
+	const extUV = mapUV( uv, material.albedoTransform ).toVar();
 
 	If( material.anisotropyMapIndex.greaterThanEqual( int( 0 ) ), () => {
 

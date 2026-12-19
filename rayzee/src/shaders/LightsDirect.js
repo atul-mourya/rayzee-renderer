@@ -39,7 +39,7 @@ import {
 } from './Common.js';
 import { fresnelDielectric } from './Fresnel.js';
 import { calculateBeerLawAbsorption } from './MaterialTransmission.js';
-import { getTransformedUV, sampleBucket } from './TextureSampling.js';
+import { mapUV, mapWrap, sampleBucket } from './TextureSampling.js';
 import { fogTransmittance } from './Fog.js';
 import { volumeTransmittance } from './Volume.js';
 import { shadowSurfaceLane, traverseBVHShadow, traverseBVHShadowCameraCulled } from './BVHTraversal.js';
@@ -93,7 +93,7 @@ const makeTraceShadowRay = ( refractiveBlocks, shadowWalk = traverseBVHShadow ) 
 			const uvData1 = uintBitsToFloat( triangleRow( triangleBuffer, shadowHit.triangleIndex, 3 ) );
 			const uvData2 = uintBitsToFloat( triangleRow( triangleBuffer, shadowHit.triangleIndex, 4 ).xy );
 			const hitUV = uvData1.xy.mul( baryW ).add( uvData1.zw.mul( baryU ) ).add( uvData2.mul( baryV ) );
-			return getTransformedUV( { uv: hitUV, transform: shadowMaterial.albedoTransform } );
+			return mapUV( hitUV, shadowMaterial.albedoTransform );
 
 		};
 
@@ -115,7 +115,7 @@ const makeTraceShadowRay = ( refractiveBlocks, shadowWalk = traverseBVHShadow ) 
 
 				If( shadowMaterial.albedoMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-					texAlpha.assign( sampleBucket( shadowAlbedoMaps, shadowMaterial.albedoMapIndex, hitTextureUV() ).a );
+					texAlpha.assign( sampleBucket( shadowAlbedoMaps, shadowMaterial.albedoMapIndex, hitTextureUV(), mapWrap( builder, shadowMaterial.albedoTransform ) ).a );
 
 				} );
 
@@ -174,7 +174,7 @@ const makeTraceShadowRay = ( refractiveBlocks, shadowWalk = traverseBVHShadow ) 
 				const mapIndex = int( getDatafromStorageBuffer( materialBuffer, shadowHit.materialIndex, int( MATERIAL_SLOT.EXT_MAP_INDICES_A ), int( MATERIAL_SLOTS ) ).r ).toVar();
 				If( mapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-					transmission.mulAssign( sampleBucket( linearBuckets, mapIndex, hitTextureUV() ).r );
+					transmission.mulAssign( sampleBucket( linearBuckets, mapIndex, hitTextureUV(), mapWrap( builder, shadowMaterial.albedoTransform ) ).r );
 
 				} );
 
@@ -213,7 +213,7 @@ const makeTraceShadowRay = ( refractiveBlocks, shadowWalk = traverseBVHShadow ) 
 			const tint = getDatafromStorageBuffer( materialBuffer, shadowHit.materialIndex, int( MATERIAL_SLOT.COLOR_METALNESS ), int( MATERIAL_SLOTS ) ).rgb.toVar();
 			if ( shadowAlbedoMaps ) If( shadowMaterial.albedoMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-				tint.mulAssign( sampleBucket( shadowAlbedoMaps, shadowMaterial.albedoMapIndex, hitTextureUV() ).rgb );
+				tint.mulAssign( sampleBucket( shadowAlbedoMaps, shadowMaterial.albedoMapIndex, hitTextureUV(), mapWrap( builder, shadowMaterial.albedoTransform ) ).rgb );
 
 			} );
 

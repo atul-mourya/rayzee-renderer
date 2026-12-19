@@ -18,7 +18,7 @@ import {
 import { sampleEnvironment, groundProjectedEnvDir, sampleEnvironmentExact, environmentPdfExact } from '../Environment.js';
 import { getMaterial, powerHeuristic, balanceHeuristic, classifyMaterial, REC709_LUMINANCE_COEFFICIENTS, PI_INV, EPSILON, diffuseGroundMaterial, offsetRayOrigin, SHADOW_END, triangleRow, MIN_ROUGHNESS, MIN_PDF, passesLight, transmissionTint, regularizeRoughness } from '../Common.js';
 import { cosineWeightedSample } from '../MaterialSampling.js';
-import { sampleAllMaterialTextures, processAnisotropyMap, applyExtensionMaps, getTransformedUV, triangleUVTangent, triangleUVAxes, NO_UV_AXES, perturbNormal } from '../TextureSampling.js';
+import { sampleAllMaterialTextures, processAnisotropyMap, applyExtensionMaps, mapUV, triangleUVTangent, triangleUVAxes, NO_UV_AXES, perturbNormal } from '../TextureSampling.js';
 import { evaluateMaterialResponse } from '../MaterialEvaluation.js';
 import {
 	calculateDirectLightingUnified, calculateDirectLightingThroughSurfaces, calculateMaterialPDF,
@@ -1131,7 +1131,7 @@ export function buildShadeKernel( params ) {
 		// albedo UV-transform (KHR_texture_transform). Extension/aniso textures nearly always share the
 		// base UV set + transform, so this aligns tiled/offset maps (e.g. SheenCloth's 30× sheen weave)
 		// instead of sampling at raw 1× UV. Identity albedo transform → same as raw UV (safe no-op).
-		const extUV = getTransformedUV( { uv: samplingUV, transform: material.albedoTransform } ).toVar();
+		const extUV = mapUV( samplingUV, material.albedoTransform ).toVar();
 
 		// Fold the anisotropy texture (if any) into the scalar anisotropy/rotation used by the BRDF
 		if ( layers.anisotropy ) If( material.anisotropyMapIndex.greaterThanEqual( int( 0 ) ), () => {
@@ -1200,7 +1200,7 @@ export function buildShadeKernel( params ) {
 
 				const smoothN = normalize( hitNormal ).toVar();
 				const mapped = perturbNormal( smoothN, material.clearcoatNormalMapIndex, material.clearcoatNormalScale,
-					getTransformedUV( { uv: samplingUV, transform: material.normalTransform } ), uvTangent ).toVar();
+					mapUV( samplingUV, material.normalTransform ), uvTangent, material.normalTransform ).toVar();
 				material.clearcoatNormal.assign( select( displaced, normalize( displacedNormal.add( mapped.sub( smoothN ) ) ), mapped ) );
 
 			} );
