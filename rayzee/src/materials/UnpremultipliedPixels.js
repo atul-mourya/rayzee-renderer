@@ -203,6 +203,9 @@ let gpuWaited = false;
 async function gpuPixels( device, image, width, height ) {
 
 	const row = Math.ceil( width * 4 / 256 ) * 256;
+	// Past the device's limits the copy fails and the buffer reads back zeros: left to WebGL2.
+	const { maxTextureDimension2D: side, maxBufferSize } = device.limits;
+	if ( width > side || height > side || row * height > maxBufferSize ) return null;
 	const texture = device.createTexture( { size: [ width, height ], format: 'rgba8unorm', usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT } );
 	const buffer = device.createBuffer( { size: row * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ } );
 	try {

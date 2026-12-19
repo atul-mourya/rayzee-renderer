@@ -441,12 +441,14 @@ describe( 'TextureCreator — a canvas pack keeps colour under alpha', () => {
 describe( 'exactPixels — WebGPU where its check passes', () => {
 
 	// A WebGPU device copying a source's straight pixels (or premultiplied, as Firefox's does), rows padded to 256 bytes.
-	function fakeGPU( { premultiplies = false, adapterDelay = 0 } = {} ) {
+	function fakeGPU( { premultiplies = false, adapterDelay = 0, limits } = {} ) {
 
 		const log = { copies: 0, destroyed: 0, buffers: [] };
 		let lose;
 		const device = {
 			lost: new Promise( ( resolve ) => lose = resolve ),
+			// WebGPU's defaults, which requestDevice() with no limits asked for gives.
+			limits: { maxTextureDimension2D: 8192, maxBufferSize: 268435456, ...limits },
 			createTexture: ( { size } ) => ( { size, destroy: () => log.destroyed ++ } ),
 			createBuffer: ( { size } ) => {
 
@@ -518,6 +520,25 @@ describe( 'exactPixels — WebGPU where its check passes', () => {
 		expect( log.copies ).toBe( 2 );
 		expect( log.destroyed ).toBe( 4 );
 		expect( gl.source ).toBeUndefined();
+
+	} );
+
+	it( 'leaves a bitmap past the device\'s limits to WebGL2: the copy fails there and reads back zeros', async () => {
+
+		for ( const limits of [ { maxTextureDimension2D: 2 }, { maxBufferSize: 256 } ] ) {
+
+			const { log } = fakeGPU( { limits } );
+			const gl = new FakeGL();
+			stubWebGL( gl );
+			const { exactPixels } = await fresh();
+			const read = { ...source, straight: source.pixels };
+			expect( Array.from( await exactPixels( read ) ) ).toEqual( Array.from( source.pixels ) );
+			expect( gl.source ).toBe( read );
+			// The probe alone: 3 texels wide is past the first, two rows of 256 bytes past the second.
+			expect( log.copies ).toBe( 1 );
+			expect( log.buffers ).toHaveLength( 1 );
+
+		}
 
 	} );
 
