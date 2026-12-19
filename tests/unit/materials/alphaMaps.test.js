@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { DataTexture, MeshStandardMaterial, MeshBasicMaterial, MeshPhongMaterial, SRGBColorSpace, Texture } from 'three';
+import { DataTexture, LinearFilter, MeshStandardMaterial, MeshBasicMaterial, MeshPhongMaterial, NearestFilter, SRGBColorSpace, Texture } from 'three';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { TextureCreator, withAlphaFrom, holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
 import { GeometryExtractor, deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
 import { textureTransformSlots } from '@/core/materials/MaterialDataManager.js';
-import { withWrapCodes } from '@/core/materials/MaterialPacking.js';
+import { isNearest, withWrapCodes } from '@/core/materials/MaterialPacking.js';
 import { IssueLog, ISSUE_CODES } from '@/core/EngineIssues.js';
 
 // A texture whose texel ( x, y ), rows as stored, is texel( x, y ); stored as TextureLoader's are (flipY).
@@ -116,6 +116,32 @@ describe( 'alpha maps', () => {
 			vi.unstubAllGlobals();
 
 		}
+
+	} );
+
+	it( 'keep a nearest map sharp, its texels whole at the larger size, and the same map placed smooth apart', async () => {
+
+		// Marked a decoded image: a DataTexture's own nearest is read linear.
+		const filtered = ( texture, filter ) => Object.assign( texture, { magFilter: filter, userData: { __rayzeeImage: true } } );
+		const sharp = filtered( image( 2, 2, ( x ) => ( x === 0 ? [ 0, 0, 0, 255 ] : [ 200, 200, 200, 255 ] ) ), NearestFilter );
+		const smooth = filtered( sharp.clone(), LinearFilter );
+		const solid = image( 4, 4, () => [ 255, 255, 255, 255 ] );
+		const reds = ( data ) => data.filter( ( _, i ) => i % 4 === 0 ).slice( 0, 4 );
+
+		const merged = withAlphaFrom( sharp, solid, 1 );
+		expect( isNearest( merged ) ).toBe( true );
+		expect( reds( await pixelsOf( merged ) ) ).toEqual( [ 0, 0, 200, 200 ] );
+
+		const blended = withAlphaFrom( smooth, solid, 1 );
+		expect( blended ).not.toBe( merged );
+		expect( isNearest( blended ) ).toBe( false );
+		expect( reds( await pixelsOf( blended ) ) ).toEqual( [ 0, 50, 150, 200 ] );
+
+		// A nearest alpha map's texels stay whole under a smooth colour map.
+		const grid = filtered( leftClear(), NearestFilter );
+		const cut = withAlphaFrom( filtered( image( 4, 4, () => [ 9, 9, 9, 255 ] ), LinearFilter ), grid, 1 );
+		expect( isNearest( cut ) ).toBe( false );
+		expect( alphas( await pixelsOf( cut ) ).slice( 0, 4 ) ).toEqual( [ 0, 0, 255, 255 ] );
 
 	} );
 

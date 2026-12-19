@@ -1,4 +1,4 @@
-import { DataArrayTexture, DataTexture, NoColorSpace, RGBAFormat, RGFormat, RedFormat, LinearFilter, UnsignedByteType, UnsignedShortType, SRGBColorSpace, LinearSRGBColorSpace, RepeatWrapping, FloatType, HalfFloatType, DataUtils } from "three";
+import { DataArrayTexture, DataTexture, NoColorSpace, RGBAFormat, RGFormat, RedFormat, LinearFilter, NearestFilter, UnsignedByteType, UnsignedShortType, SRGBColorSpace, LinearSRGBColorSpace, RepeatWrapping, FloatType, HalfFloatType, DataUtils } from "three";
 import { MATERIAL_DATA_LAYOUT, BVH_LEAF_MARKERS, assertBVHIndexFits, bvhIndexView } from '../scene/BufferLayout.js';
 import { alignBucketWidth, TEXTURE_CONSTANTS, planTextureBuckets, getTextureBucketId, packTextureIndex } from './TextureBuckets.js';
 import { packMaterial, isNearest } from './MaterialPacking.js';
@@ -2318,7 +2318,8 @@ export function withAlphaFrom( map, source, channel ) {
 	if ( ! readable( source ) || ( map && ! readable( map ) ) ) return null;
 
 	const base = map ?? source;
-	const key = `${map?.source.uuid}:${channel}:${base.flipY !== false}:${source.flipY !== false}:${base.colorSpace}:${source.colorSpace}`;
+	const nearest = isNearest( base ), alphaNearest = isNearest( source );
+	const key = `${map?.source.uuid}:${channel}:${base.flipY !== false}:${source.flipY !== false}:${base.colorSpace}:${source.colorSpace}:${nearest}:${alphaNearest}`;
 	let merges = alphaMerges.get( source.source );
 	if ( ! merges ) alphaMerges.set( source.source, merges = new Map() );
 	let texture = merges.get( key );
@@ -2330,6 +2331,9 @@ export function withAlphaFrom( map, source, channel ) {
 		texture.name = base.name;
 		texture.flipY = base.flipY !== false;
 		texture.colorSpace = map ? map.colorSpace : NoColorSpace;
+		// Filtered as `base` is, as a decoded image is (a DataTexture starts nearest, read linear).
+		texture.magFilter = nearest ? NearestFilter : LinearFilter;
+		texture.userData.__rayzeeImage = true;
 		setImageReader( texture, () => readWithAlpha( map, source, channel, width, height ), { resident: false } );
 		merges.set( key, texture );
 
@@ -2357,11 +2361,12 @@ async function readWithAlpha( map, source, channel, width, height ) {
 		if ( ! alpha || ( map && ! color ) ) throw new Error( `"${map?.name || source.name}": its pixels could not be read` );
 
 		const out = new Uint8Array( width * height * 4 );
-		if ( color ) resampleRGBA8( color, out, 0, width, height );
+		// Each brought to the larger size as it is sampled: a nearest map's texels kept whole.
+		if ( color ) resampleRGBA8( { ...color, nearest: isNearest( map ) }, out, 0, width, height );
 		else out.fill( 255 );
 		const from = new Uint8Array( width * height * 4 );
 		const flipped = !! map && ( map.flipY !== false ) !== ( source.flipY !== false );
-		resampleRGBA8( { ...alpha, flipY: flipped }, from, 0, width, height );
+		resampleRGBA8( { ...alpha, flipY: flipped, nearest: isNearest( source ) }, from, 0, width, height );
 		const curve = source.colorSpace === SRGBColorSpace ? srgbBytesToLinear() : null;
 		for ( let i = 3; i < out.length; i += 4 ) {
 
