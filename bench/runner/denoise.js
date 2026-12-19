@@ -122,9 +122,7 @@ export async function runDenoise( bench, { bless = false, only, log = () => {} }
 			for ( const strategy of DENOISE_GATES.strategies ) {
 
 				const name = strategy.label ?? strategy.id;
-				const state = await bench.setDenoiser( strategy.id, strategy.preset, {
-					tileCap: strategy.tileCap,
-				} );
+				const state = await bench.setDenoiser( strategy.id, strategy.preset );
 
 				// A typo'd strategy name hits the switch's default branch and silently leaves
 				// every denoiser off — the suite would then compare raw against raw, report a
@@ -135,17 +133,6 @@ export async function runDenoise( bench, { bless = false, only, log = () => {} }
 					throw new Error(
 						`setDenoiser('${strategy.id}') enabled no stages — the strategy name is ` +
 						`probably wrong. Got: ${JSON.stringify( state )}`
-					);
-
-				}
-
-				// A dropped tile cap would quietly re-run the single-tile rung under a second
-				// name, and the two would ratchet against each other forever.
-				if ( strategy.tileCap && state.oidnTile !== strategy.tileCap ) {
-
-					throw new Error(
-						`${name}: tile cap ${strategy.tileCap} did not take effect — the live UNet ` +
-						`is built for ${state.oidnTile}. The rung would measure the untiled path.`
 					);
 
 				}
@@ -257,11 +244,48 @@ export async function runDenoise( bench, { bless = false, only, log = () => {} }
 
 	}
 
+	results.push( await checkSplit( bench, scenes[ 0 ] ) );
+
 	// Leave the engine as every other suite expects to find it.
 	await bench.setDenoiser( 'none' );
 
 	if ( bless ) await writeJSON( PATHS.denoise, next );
 
 	return { results, passed: results.every( ( r ) => r.pass !== false ) };
+
+}
+
+/**
+ * The split path: one render denoised whole and then in parts must run in more than one part and give the same
+ * picture. Absolute, nothing blessed. After the ladder, so its size change cannot reach a ratcheted rung.
+ */
+async function checkSplit( bench, scene ) {
+
+	const { width, height, spp, tileCap, maxRmse } = DENOISE_GATES.split;
+	const entry = { scene: scene.id, strategy: 'oidn-split', spp, pass: true, failures: [] };
+	const fail = ( message ) => {
+
+		entry.pass = false;
+		entry.failures.push( message );
+
+	};
+
+	try {
+
+		await bench.loadScene( scene.id );
+		const { whole, split } = await bench.denoiseWholeAndSplit( { width, height, spp, tileCap } );
+		const { rmse } = compare( decodeDataURL( split.png ), decodeDataURL( whole.png ) );
+		entry.note = `${split.route} ×${split.parts} at ${width}x${height} against whole, rmse ${rmse.toFixed( 5 )}`;
+		if ( whole.route !== 'whole' ) fail( `the reference denoise ran as ${whole.route} ×${whole.parts}, not whole` );
+		if ( ! ( split.parts > 1 ) ) fail( `the split denoise ran as ${split.route} ×${split.parts}: the split path did not run` );
+		if ( ! ( rmse <= maxRmse ) ) fail( `split and whole pictures differ (rmse ${rmse.toFixed( 5 )}, limit ${maxRmse}): a part was lost or misplaced` );
+
+	} catch ( error ) {
+
+		fail( `split check failed: ${error.message}` );
+
+	}
+
+	return entry;
 
 }

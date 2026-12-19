@@ -59,42 +59,7 @@
 		"rawRmse": 0.0032560669657627824,
 		"denoisedRmse": 0.0030011158708645102
 	},
-	"spheres-gradient/oidn-tiled/1": {
-		"ratio": 0.5532182274920826,
-		"rawRmse": 0.04258404316656793,
-		"denoisedRmse": 0.023558268880055043
-	},
-	"spheres-gradient/oidn-tiled/64": {
-		"ratio": 0.9210082523054328,
-		"rawRmse": 0.0032560669657627824,
-		"denoisedRmse": 0.002998864545526634
-	},
-	"glass-transmission/oidn-tiled/1": {
-		"ratio": 0.5039543655854118,
-		"rawRmse": 0.05286895199808961,
-		"denoisedRmse": 0.02664353916336284
-	},
-	"glass-transmission/oidn-tiled/64": {
-		"ratio": 0.6475720265563591,
-		"rawRmse": 0.0032182495390410035,
-		"denoisedRmse": 0.0020840483759608512
-	},
-	"textured-normalmap/oidn-tiled/1": {
-		"ratio": 0.5036089067681239,
-		"rawRmse": 0.07114570347459323,
-		"denoisedRmse": 0.03582960994808901
-	},
-	"textured-normalmap/oidn-tiled/64": {
-		"ratio": 0.8380084274219158,
-		"rawRmse": 0.0060445557811296905,
-		"denoisedRmse": 0.005065388684608542
-	},
 	"arealight-analytic/oidn/1": {
-		"ratio": 0.09929575993330685,
-		"rawRmse": 0.02330259215304434,
-		"denoisedRmse": 0.002313848596252451
-	},
-	"arealight-analytic/oidn-tiled/1": {
 		"ratio": 0.09929575993330685,
 		"rawRmse": 0.02330259215304434,
 		"denoisedRmse": 0.002313848596252451
@@ -104,17 +69,7 @@
 		"rawRmse": 0.0016044580535732136,
 		"denoisedRmse": 0.000331774643235627
 	},
-	"arealight-analytic/oidn-tiled/64": {
-		"ratio": 0.20678299597596034,
-		"rawRmse": 0.0016044580535732136,
-		"denoisedRmse": 0.000331774643235627
-	},
 	"arealights-two/oidn/1": {
-		"ratio": 0.22973521678082687,
-		"rawRmse": 0.08077784593028592,
-		"denoisedRmse": 0.01855751594588247
-	},
-	"arealights-two/oidn-tiled/1": {
 		"ratio": 0.22973521678082687,
 		"rawRmse": 0.08077784593028592,
 		"denoisedRmse": 0.01855751594588247
@@ -123,11 +78,6 @@
 		"ratio": 0.2533640749070906,
 		"rawRmse": 0.04378542962408696,
 		"denoisedRmse": 0.011093654871116314
-	},
-	"arealights-two/oidn-tiled/64": {
-		"ratio": 0.2534474540188718,
-		"rawRmse": 0.04378542962408696,
-		"denoisedRmse": 0.01109730566134733
 	},
 	"spheres-gradient/nrd/1": {
 		"ratio": 0.9348044978676439,
@@ -169,11 +119,6 @@
 		"rawRmse": 0.10770034737241917,
 		"denoisedRmse": 0.016811217757242786
 	},
-	"instanced-storage/oidn-tiled/1": {
-		"ratio": 0.156092511931377,
-		"rawRmse": 0.10770034737241917,
-		"denoisedRmse": 0.016811217757242786
-	},
 	"instanced-storage/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.010889432514554044,
@@ -184,22 +129,12 @@
 		"rawRmse": 0.010889432514554044,
 		"denoisedRmse": 0.0036007061196527573
 	},
-	"instanced-storage/oidn-tiled/64": {
-		"ratio": 0.33087471422954123,
-		"rawRmse": 0.010889432514554044,
-		"denoisedRmse": 0.0036030378713749443
-	},
 	"spheres-procedural-sky/nrd/1": {
 		"ratio": 0.8833698055102385,
 		"rawRmse": 0.029161542582568634,
 		"denoisedRmse": 0.02576042619954219
 	},
 	"spheres-procedural-sky/oidn/1": {
-		"ratio": 0.5569990591352516,
-		"rawRmse": 0.029161542582568634,
-		"denoisedRmse": 0.016242951781423303
-	},
-	"spheres-procedural-sky/oidn-tiled/1": {
 		"ratio": 0.5569990591352516,
 		"rawRmse": 0.029161542582568634,
 		"denoisedRmse": 0.016242951781423303
@@ -214,22 +149,12 @@
 		"rawRmse": 0.006284494354860942,
 		"denoisedRmse": 0.0057914276314875055
 	},
-	"spheres-procedural-sky/oidn-tiled/64": {
-		"ratio": 0.9215423396805094,
-		"rawRmse": 0.006284494354860942,
-		"denoisedRmse": 0.0057914276314875055
-	},
 	"anisotropy-brushed/nrd/1": {
 		"ratio": 0.8522493525624978,
 		"rawRmse": 0.0438772714700192,
 		"denoisedRmse": 0.03739437620253282
 	},
 	"anisotropy-brushed/oidn/1": {
-		"ratio": 0.2958373217997283,
-		"rawRmse": 0.0438772714700192,
-		"denoisedRmse": 0.012980534479570108
-	},
-	"anisotropy-brushed/oidn-tiled/1": {
 		"ratio": 0.2958373217997283,
 		"rawRmse": 0.0438772714700192,
 		"denoisedRmse": 0.012980534479570108
@@ -244,22 +169,12 @@
 		"rawRmse": 0.0067097056752331175,
 		"denoisedRmse": 0.003280745933900399
 	},
-	"anisotropy-brushed/oidn-tiled/64": {
-		"ratio": 0.48895526759248126,
-		"rawRmse": 0.0067097056752331175,
-		"denoisedRmse": 0.003280745933900399
-	},
 	"iridescence-thinfilm/nrd/1": {
 		"ratio": 0.6625603779682051,
 		"rawRmse": 0.02026499652080004,
 		"denoisedRmse": 0.013426783754345636
 	},
 	"iridescence-thinfilm/oidn/1": {
-		"ratio": 0.37833884764058984,
-		"rawRmse": 0.02026499652080004,
-		"denoisedRmse": 0.0076670354311200485
-	},
-	"iridescence-thinfilm/oidn-tiled/1": {
 		"ratio": 0.37833884764058984,
 		"rawRmse": 0.02026499652080004,
 		"denoisedRmse": 0.0076670354311200485
@@ -274,22 +189,12 @@
 		"rawRmse": 0.00534698729270394,
 		"denoisedRmse": 0.003549454117626299
 	},
-	"iridescence-thinfilm/oidn-tiled/64": {
-		"ratio": 0.6638231817886668,
-		"rawRmse": 0.00534698729270394,
-		"denoisedRmse": 0.003549454117626299
-	},
 	"sheen-velvet/nrd/1": {
 		"ratio": 0.6497279854784495,
 		"rawRmse": 0.020403727783676384,
 		"denoisedRmse": 0.013256872949138725
 	},
 	"sheen-velvet/oidn/1": {
-		"ratio": 0.3342900176059481,
-		"rawRmse": 0.020403727783676384,
-		"denoisedRmse": 0.006820762520032151
-	},
-	"sheen-velvet/oidn-tiled/1": {
 		"ratio": 0.3342900176059481,
 		"rawRmse": 0.020403727783676384,
 		"denoisedRmse": 0.006820762520032151
@@ -304,22 +209,12 @@
 		"rawRmse": 0.001612782895808317,
 		"denoisedRmse": 0.001389426487994105
 	},
-	"sheen-velvet/oidn-tiled/64": {
-		"ratio": 0.8615303442626467,
-		"rawRmse": 0.001612782895808317,
-		"denoisedRmse": 0.0013894614034466477
-	},
 	"clearcoat-carpaint/nrd/1": {
 		"ratio": 0.648911143169738,
 		"rawRmse": 0.025722947320831267,
 		"denoisedRmse": 0.016691907151655565
 	},
 	"clearcoat-carpaint/oidn/1": {
-		"ratio": 0.30321979520041614,
-		"rawRmse": 0.025722947320831267,
-		"denoisedRmse": 0.00779970681857355
-	},
-	"clearcoat-carpaint/oidn-tiled/1": {
 		"ratio": 0.30321979520041614,
 		"rawRmse": 0.025722947320831267,
 		"denoisedRmse": 0.00779970681857355
@@ -334,22 +229,12 @@
 		"rawRmse": 0.004537706908142103,
 		"denoisedRmse": 0.0021895085989270587
 	},
-	"clearcoat-carpaint/oidn-tiled/64": {
-		"ratio": 0.48251441620410934,
-		"rawRmse": 0.004537706908142103,
-		"denoisedRmse": 0.002189508999687541
-	},
 	"furnace-diffuse-transmission/nrd/1": {
 		"ratio": 0.07419244431693571,
 		"rawRmse": 0.12684010077401833,
 		"denoisedRmse": 0.00941057711383087
 	},
 	"furnace-diffuse-transmission/oidn/1": {
-		"ratio": 0.0513930245724509,
-		"rawRmse": 0.12684010077401833,
-		"denoisedRmse": 0.006518696415851273
-	},
-	"furnace-diffuse-transmission/oidn-tiled/1": {
 		"ratio": 0.0513930245724509,
 		"rawRmse": 0.12684010077401833,
 		"denoisedRmse": 0.006518696415851273
@@ -364,22 +249,12 @@
 		"rawRmse": 0.014366734007414067,
 		"denoisedRmse": 0.006132723344378229
 	},
-	"furnace-diffuse-transmission/oidn-tiled/64": {
-		"ratio": 0.4268696936418109,
-		"rawRmse": 0.014366734007414067,
-		"denoisedRmse": 0.006132723344378229
-	},
 	"translucent-panel/nrd/1": {
 		"ratio": 0.3619113763797254,
 		"rawRmse": 0.09872180929175868,
 		"denoisedRmse": 0.03572854587947715
 	},
 	"translucent-panel/oidn/1": {
-		"ratio": 0.1271918147078708,
-		"rawRmse": 0.09872180929175868,
-		"denoisedRmse": 0.012556606075063127
-	},
-	"translucent-panel/oidn-tiled/1": {
 		"ratio": 0.1271918147078708,
 		"rawRmse": 0.09872180929175868,
 		"denoisedRmse": 0.012556606075063127
@@ -394,17 +269,7 @@
 		"rawRmse": 0.010041069849144147,
 		"denoisedRmse": 0.0062646499761265795
 	},
-	"translucent-panel/oidn-tiled/64": {
-		"ratio": 0.6239026388866868,
-		"rawRmse": 0.010041069849144147,
-		"denoisedRmse": 0.0062646499761265795
-	},
 	"mixed-lights/oidn/1": {
-		"ratio": 0.2105860751825505,
-		"rawRmse": 0.10173583608894533,
-		"denoisedRmse": 0.021424150427386275
-	},
-	"mixed-lights/oidn-tiled/1": {
 		"ratio": 0.2105860751825505,
 		"rawRmse": 0.10173583608894533,
 		"denoisedRmse": 0.021424150427386275
@@ -419,22 +284,12 @@
 		"rawRmse": 0.01850573816101751,
 		"denoisedRmse": 0.0056089337170957005
 	},
-	"mixed-lights/oidn-tiled/64": {
-		"ratio": 0.3030915961467004,
-		"rawRmse": 0.01850573816101751,
-		"denoisedRmse": 0.0056089337170957005
-	},
 	"furnace-diffuse-transmission-bidirectional/nrd/1": {
 		"ratio": 0.05367377447759186,
 		"rawRmse": 0.1466048154343478,
 		"denoisedRmse": 0.007868833800952163
 	},
 	"furnace-diffuse-transmission-bidirectional/oidn/1": {
-		"ratio": 0.05239520730373737,
-		"rawRmse": 0.1466048154343478,
-		"denoisedRmse": 0.007681389696408809
-	},
-	"furnace-diffuse-transmission-bidirectional/oidn-tiled/1": {
 		"ratio": 0.05239520730373737,
 		"rawRmse": 0.1466048154343478,
 		"denoisedRmse": 0.007681389696408809
@@ -449,22 +304,12 @@
 		"rawRmse": 0.01218579560910982,
 		"denoisedRmse": 0.0072438587523007665
 	},
-	"furnace-diffuse-transmission-bidirectional/oidn-tiled/64": {
-		"ratio": 0.5944510300899373,
-		"rawRmse": 0.01218579560910982,
-		"denoisedRmse": 0.0072438587523007665
-	},
 	"translucent-panel-bidirectional/nrd/1": {
 		"ratio": 0.383983034990945,
 		"rawRmse": 0.08697102051038644,
 		"denoisedRmse": 0.03339539641183791
 	},
 	"translucent-panel-bidirectional/oidn/1": {
-		"ratio": 0.13415234867157375,
-		"rawRmse": 0.08697102051038644,
-		"denoisedRmse": 0.011667366667831953
-	},
-	"translucent-panel-bidirectional/oidn-tiled/1": {
 		"ratio": 0.13415234867157375,
 		"rawRmse": 0.08697102051038644,
 		"denoisedRmse": 0.011667366667831953
@@ -479,22 +324,12 @@
 		"rawRmse": 0.012340849307110973,
 		"denoisedRmse": 0.006447239563320651
 	},
-	"translucent-panel-bidirectional/oidn-tiled/64": {
-		"ratio": 0.5224307827505567,
-		"rawRmse": 0.012340849307110973,
-		"denoisedRmse": 0.006447239563320651
-	},
 	"shadow-catcher-ground/nrd/1": {
 		"ratio": 0.8727216039775104,
 		"rawRmse": 0.02256452679276963,
 		"denoisedRmse": 0.01969255001557942
 	},
 	"shadow-catcher-ground/oidn/1": {
-		"ratio": 0.46548169172533144,
-		"rawRmse": 0.02256452679276963,
-		"denoisedRmse": 0.010503374104479974
-	},
-	"shadow-catcher-ground/oidn-tiled/1": {
 		"ratio": 0.46548169172533144,
 		"rawRmse": 0.02256452679276963,
 		"denoisedRmse": 0.010503374104479974
@@ -509,22 +344,12 @@
 		"rawRmse": 0.001768102918210935,
 		"denoisedRmse": 0.001538293782979286
 	},
-	"shadow-catcher-ground/oidn-tiled/64": {
-		"ratio": 0.8700240442081733,
-		"rawRmse": 0.001768102918210935,
-		"denoisedRmse": 0.0015382920514781506
-	},
 	"refit-deform/nrd/1": {
 		"ratio": 0.34735421989239124,
 		"rawRmse": 0.0544724974466159,
 		"denoisedRmse": 0.01892125185615954
 	},
 	"refit-deform/oidn/1": {
-		"ratio": 0.17230585425163963,
-		"rawRmse": 0.0544724974466159,
-		"denoisedRmse": 0.009385930205759412
-	},
-	"refit-deform/oidn-tiled/1": {
 		"ratio": 0.17230585425163963,
 		"rawRmse": 0.0544724974466159,
 		"denoisedRmse": 0.009385930205759412
@@ -538,41 +363,6 @@
 		"ratio": 0.577301536183293,
 		"rawRmse": 0.0031646166821553017,
 		"denoisedRmse": 0.0018269380720395318
-	},
-	"refit-deform/oidn-tiled/64": {
-		"ratio": 0.577301536183293,
-		"rawRmse": 0.0031646166821553017,
-		"denoisedRmse": 0.0018269380720395318
-	},
-	"subsurface-marble/oidn-tiled/1": {
-		"ratio": 0.15847550677454542,
-		"rawRmse": 0.0640224266246535,
-		"denoisedRmse": 0.010145986504278113
-	},
-	"subsurface-marble/oidn-tiled/64": {
-		"ratio": 0.33533338566247484,
-		"rawRmse": 0.00931991871979523,
-		"denoisedRmse": 0.003125279898408013
-	},
-	"dispersion-glass/oidn-tiled/1": {
-		"ratio": 0.33959652027527915,
-		"rawRmse": 0.10077372776100248,
-		"denoisedRmse": 0.03422240728280474
-	},
-	"dispersion-glass/oidn-tiled/64": {
-		"ratio": 0.6147242694043316,
-		"rawRmse": 0.00929964715100625,
-		"denoisedRmse": 0.00571671880062039
-	},
-	"alpha-cutout/oidn-tiled/1": {
-		"ratio": 0.407896898188622,
-		"rawRmse": 0.06811483282574467,
-		"denoisedRmse": 0.027783829030257782
-	},
-	"alpha-cutout/oidn-tiled/64": {
-		"ratio": 0.6762600596203715,
-		"rawRmse": 0.005410665757353112,
-		"denoisedRmse": 0.003659017147653518
 	},
 	"subsurface-marble/nrd/1": {
 		"ratio": 0.6831244759094283,
@@ -629,22 +419,12 @@
 		"rawRmse": 0.03599397898452669,
 		"denoisedRmse": 0.008485392526181771
 	},
-	"rough-diffuse/oidn-tiled/1": {
-		"ratio": 0.23574477636466706,
-		"rawRmse": 0.03599397898452669,
-		"denoisedRmse": 0.008485392526181771
-	},
 	"rough-diffuse/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.002179251561906118,
 		"denoisedRmse": 0.002179251561906118
 	},
 	"rough-diffuse/oidn/64": {
-		"ratio": 0.7457044636931618,
-		"rawRmse": 0.002179251561906118,
-		"denoisedRmse": 0.001625077617223687
-	},
-	"rough-diffuse/oidn-tiled/64": {
 		"ratio": 0.7457044636931618,
 		"rawRmse": 0.002179251561906118,
 		"denoisedRmse": 0.001625077617223687
@@ -659,22 +439,12 @@
 		"rawRmse": 0.10535160057310346,
 		"denoisedRmse": 0.002562156845809365
 	},
-	"furnace-rough-diffuse/oidn-tiled/1": {
-		"ratio": 0.024320056191566686,
-		"rawRmse": 0.10535160057310346,
-		"denoisedRmse": 0.002562156845809365
-	},
 	"furnace-rough-diffuse/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.0011962077616759397,
 		"denoisedRmse": 0.0011962077616759397
 	},
 	"furnace-rough-diffuse/oidn/64": {
-		"ratio": 0,
-		"rawRmse": 0.0011962077616759397,
-		"denoisedRmse": 0
-	},
-	"furnace-rough-diffuse/oidn-tiled/64": {
 		"ratio": 0,
 		"rawRmse": 0.0011962077616759397,
 		"denoisedRmse": 0
@@ -689,22 +459,12 @@
 		"rawRmse": 0.13964990316435855,
 		"denoisedRmse": 0.0035764593797154476
 	},
-	"furnace-rough-diffuse-layered/oidn-tiled/1": {
-		"ratio": 0.025610181594656712,
-		"rawRmse": 0.13964990316435855,
-		"denoisedRmse": 0.0035764593797154476
-	},
 	"furnace-rough-diffuse-layered/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.005699314379973306,
 		"denoisedRmse": 0.005699314379973306
 	},
 	"furnace-rough-diffuse-layered/oidn/64": {
-		"ratio": 0.34185972778891976,
-		"rawRmse": 0.005699314379973306,
-		"denoisedRmse": 0.0019483660625211504
-	},
-	"furnace-rough-diffuse-layered/oidn-tiled/64": {
 		"ratio": 0.34185972778891976,
 		"rawRmse": 0.005699314379973306,
 		"denoisedRmse": 0.0019483660625211504
@@ -729,22 +489,12 @@
 		"rawRmse": 0.11282605467334648,
 		"denoisedRmse": 0.03689665826606871
 	},
-	"fog-furnace/oidn-tiled/1": {
-		"ratio": 0.3270224982420218,
-		"rawRmse": 0.11282605467334648,
-		"denoisedRmse": 0.03689665826606871
-	},
 	"fog-furnace/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.011889270497675068,
 		"denoisedRmse": 0.011889270497675068
 	},
 	"fog-furnace/oidn/64": {
-		"ratio": 0.40844034357867715,
-		"rawRmse": 0.011889270497675068,
-		"denoisedRmse": 0.0048560577269702344
-	},
-	"fog-furnace/oidn-tiled/64": {
 		"ratio": 0.40844034357867715,
 		"rawRmse": 0.011889270497675068,
 		"denoisedRmse": 0.0048560577269702344
@@ -759,11 +509,6 @@
 		"rawRmse": 0.11540342622746892,
 		"denoisedRmse": 0.04216364843052684
 	},
-	"fog-shafts/oidn-tiled/1": {
-		"ratio": 0.3653587229500369,
-		"rawRmse": 0.11540342622746892,
-		"denoisedRmse": 0.04216364843052684
-	},
 	"fog-shafts/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.023066816881680115,
@@ -774,22 +519,12 @@
 		"rawRmse": 0.023066816881680115,
 		"denoisedRmse": 0.005812354561623523
 	},
-	"fog-shafts/oidn-tiled/64": {
-		"ratio": 0.2522450375724642,
-		"rawRmse": 0.023066816881680115,
-		"denoisedRmse": 0.005818490090996551
-	},
 	"furnace-glass-rough/nrd/1": {
 		"ratio": 0.05606839322428589,
 		"rawRmse": 0.03429908972702585,
 		"denoisedRmse": 0.0019230948500499497
 	},
 	"furnace-glass-rough/oidn/1": {
-		"ratio": 0.23927320442892905,
-		"rawRmse": 0.03429908972702585,
-		"denoisedRmse": 0.008206853107980836
-	},
-	"furnace-glass-rough/oidn-tiled/1": {
 		"ratio": 0.23927320442892905,
 		"rawRmse": 0.03429908972702585,
 		"denoisedRmse": 0.008206853107980836
@@ -804,22 +539,12 @@
 		"rawRmse": 0.0031814899271867627,
 		"denoisedRmse": 0.001396058983266466
 	},
-	"furnace-glass-rough/oidn-tiled/64": {
-		"ratio": 0.438806664555727,
-		"rawRmse": 0.0031814899271867627,
-		"denoisedRmse": 0.001396058983266466
-	},
 	"furnace-glass-rougher/nrd/1": {
 		"ratio": 0.0536215602644026,
 		"rawRmse": 0.42472404241429856,
 		"denoisedRmse": 0.022774365836058998
 	},
 	"furnace-glass-rougher/oidn/1": {
-		"ratio": 0.023692088620046008,
-		"rawRmse": 0.42472404241429856,
-		"denoisedRmse": 0.01006259965194374
-	},
-	"furnace-glass-rougher/oidn-tiled/1": {
 		"ratio": 0.023692088620046008,
 		"rawRmse": 0.42472404241429856,
 		"denoisedRmse": 0.01006259965194374
@@ -834,22 +559,12 @@
 		"rawRmse": 0.020511518648384252,
 		"denoisedRmse": 0.007929711570675695
 	},
-	"furnace-glass-rougher/oidn-tiled/64": {
-		"ratio": 0.38659797485547664,
-		"rawRmse": 0.020511518648384252,
-		"denoisedRmse": 0.007929711570675695
-	},
 	"furnace-glass-dense-rough/nrd/1": {
 		"ratio": 0.0789508535212217,
 		"rawRmse": 0.056229499839298064,
 		"denoisedRmse": 0.004439367005383981
 	},
 	"furnace-glass-dense-rough/oidn/1": {
-		"ratio": 0.09798714290192467,
-		"rawRmse": 0.056229499839298064,
-		"denoisedRmse": 0.00550976803605705
-	},
-	"furnace-glass-dense-rough/oidn-tiled/1": {
 		"ratio": 0.09798714290192467,
 		"rawRmse": 0.056229499839298064,
 		"denoisedRmse": 0.00550976803605705
@@ -864,22 +579,12 @@
 		"rawRmse": 0.0039296720911901045,
 		"denoisedRmse": 0.0016616755925472283
 	},
-	"furnace-glass-dense-rough/oidn-tiled/64": {
-		"ratio": 0.42285349871113254,
-		"rawRmse": 0.0039296720911901045,
-		"denoisedRmse": 0.0016616755925472283
-	},
 	"sky-bidirectional/nrd/1": {
 		"ratio": 0.5613777413499116,
 		"rawRmse": 0.11483680870111804,
 		"denoisedRmse": 0.06446682829246551
 	},
 	"sky-bidirectional/oidn/1": {
-		"ratio": 0.30967907628030356,
-		"rawRmse": 0.11483680870111804,
-		"denoisedRmse": 0.03556255684154016
-	},
-	"sky-bidirectional/oidn-tiled/1": {
 		"ratio": 0.30967907628030356,
 		"rawRmse": 0.11483680870111804,
 		"denoisedRmse": 0.03556255684154016
@@ -894,22 +599,12 @@
 		"rawRmse": 0.02758520195276748,
 		"denoisedRmse": 0.018379995662870786
 	},
-	"sky-bidirectional/oidn-tiled/64": {
-		"ratio": 0.6662991155309202,
-		"rawRmse": 0.02758520195276748,
-		"denoisedRmse": 0.018379995662870786
-	},
 	"fog-height-furnace/nrd/1": {
 		"ratio": 0.8109137709824361,
 		"rawRmse": 0.10788673818139896,
 		"denoisedRmse": 0.087486841697673
 	},
 	"fog-height-furnace/oidn/1": {
-		"ratio": 0.4403051801077279,
-		"rawRmse": 0.10788673818139896,
-		"denoisedRmse": 0.047503089686196154
-	},
-	"fog-height-furnace/oidn-tiled/1": {
 		"ratio": 0.4403051801077279,
 		"rawRmse": 0.10788673818139896,
 		"denoisedRmse": 0.047503089686196154
@@ -924,22 +619,12 @@
 		"rawRmse": 0.013284499774003426,
 		"denoisedRmse": 0.006158659611995625
 	},
-	"fog-height-furnace/oidn-tiled/64": {
-		"ratio": 0.46359740425059653,
-		"rawRmse": 0.013284499774003426,
-		"denoisedRmse": 0.006158659611995625
-	},
 	"fog-height/nrd/1": {
 		"ratio": 0.9803957624006162,
 		"rawRmse": 0.1166050913588379,
 		"denoisedRmse": 0.11431913744254138
 	},
 	"fog-height/oidn/1": {
-		"ratio": 0.9469687259684791,
-		"rawRmse": 0.1166050913588379,
-		"denoisedRmse": 0.11042137480551684
-	},
-	"fog-height/oidn-tiled/1": {
 		"ratio": 0.9469687259684791,
 		"rawRmse": 0.1166050913588379,
 		"denoisedRmse": 0.11042137480551684
@@ -954,22 +639,12 @@
 		"rawRmse": 0.012725463195743128,
 		"denoisedRmse": 0.005035293000571684
 	},
-	"fog-height/oidn-tiled/64": {
-		"ratio": 0.39568642202792825,
-		"rawRmse": 0.012725463195743128,
-		"denoisedRmse": 0.005035293000571684
-	},
 	"fog-glow/nrd/1": {
 		"ratio": 0.5962989712474327,
 		"rawRmse": 0.06988667188713121,
 		"denoisedRmse": 0.04167335055020322
 	},
 	"fog-glow/oidn/1": {
-		"ratio": 0.39253551621009974,
-		"rawRmse": 0.06988667188713121,
-		"denoisedRmse": 0.027433000825420915
-	},
-	"fog-glow/oidn-tiled/1": {
 		"ratio": 0.39253551621009974,
 		"rawRmse": 0.06988667188713121,
 		"denoisedRmse": 0.027433000825420915
@@ -984,22 +659,12 @@
 		"rawRmse": 0.019617130039298103,
 		"denoisedRmse": 0.007774108709672775
 	},
-	"fog-glow/oidn-tiled/64": {
-		"ratio": 0.39635507879740783,
-		"rawRmse": 0.019617130039298103,
-		"denoisedRmse": 0.007775349122504996
-	},
 	"glass-tinted-light/nrd/1": {
 		"ratio": 0.2982616226506347,
 		"rawRmse": 0.06921840717339657,
 		"denoisedRmse": 0.020645194440829594
 	},
 	"glass-tinted-light/oidn/1": {
-		"ratio": 0.21251084833362135,
-		"rawRmse": 0.06921840717339657,
-		"denoisedRmse": 0.014709662428720528
-	},
-	"glass-tinted-light/oidn-tiled/1": {
 		"ratio": 0.21251084833362135,
 		"rawRmse": 0.06921840717339657,
 		"denoisedRmse": 0.014709662428720528
@@ -1014,11 +679,6 @@
 		"rawRmse": 0.00609317471498997,
 		"denoisedRmse": 0.0032099935762885815
 	},
-	"glass-tinted-light/oidn-tiled/64": {
-		"ratio": 0.5268179112592319,
-		"rawRmse": 0.00609317471498997,
-		"denoisedRmse": 0.0032099935762885815
-	},
 	"spheres-gradient/nrd/16": {
 		"ratio": 0.9827536596594276,
 		"rawRmse": 0.0067548187440257534,
@@ -1029,22 +689,12 @@
 		"rawRmse": 0.0067548187440257534,
 		"denoisedRmse": 0.004778589879481377
 	},
-	"spheres-gradient/oidn-tiled/16": {
-		"ratio": 0.707160779227941,
-		"rawRmse": 0.0067548187440257534,
-		"denoisedRmse": 0.004776742886568753
-	},
 	"glass-transmission/nrd/16": {
 		"ratio": 0.8497066719235621,
 		"rawRmse": 0.007158504056870641,
 		"denoisedRmse": 0.0060826286581148695
 	},
 	"glass-transmission/oidn/16": {
-		"ratio": 0.42454646436160803,
-		"rawRmse": 0.007158504056870641,
-		"denoisedRmse": 0.003039117587462658
-	},
-	"glass-transmission/oidn-tiled/16": {
 		"ratio": 0.42454646436160803,
 		"rawRmse": 0.007158504056870641,
 		"denoisedRmse": 0.003039117587462658
@@ -1059,11 +709,6 @@
 		"rawRmse": 0.013086745479912471,
 		"denoisedRmse": 0.009134300908784967
 	},
-	"textured-normalmap/oidn-tiled/16": {
-		"ratio": 0.6979776807287414,
-		"rawRmse": 0.013086745479912471,
-		"denoisedRmse": 0.009134256258356647
-	},
 	"spheres-gradient/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.002192402707022381,
@@ -1074,22 +719,12 @@
 		"rawRmse": 0.002192402707022381,
 		"denoisedRmse": 0.0023057542989837277
 	},
-	"spheres-gradient/oidn-tiled/150": {
-		"ratio": 1.0501235956559516,
-		"rawRmse": 0.002192402707022381,
-		"denoisedRmse": 0.0023022938138241847
-	},
 	"glass-transmission/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.0021911976637989748,
 		"denoisedRmse": 0.0021911976637989748
 	},
 	"glass-transmission/oidn/150": {
-		"ratio": 0.7432341667502602,
-		"rawRmse": 0.0021911976637989748,
-		"denoisedRmse": 0.0016285729698387477
-	},
-	"glass-transmission/oidn-tiled/150": {
 		"ratio": 0.7432341667502602,
 		"rawRmse": 0.0021911976637989748,
 		"denoisedRmse": 0.0016285729698387477
@@ -1104,11 +739,6 @@
 		"rawRmse": 0.012204042357266158,
 		"denoisedRmse": 0.004787366265627832
 	},
-	"anisotropy-brushed/oidn-tiled/16": {
-		"ratio": 0.39227753656368997,
-		"rawRmse": 0.012204042357266158,
-		"denoisedRmse": 0.004787371672027296
-	},
 	"anisotropy-brushed/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.004604097355275396,
@@ -1118,11 +748,6 @@
 		"ratio": 0.578524442274573,
 		"rawRmse": 0.004604097355275396,
 		"denoisedRmse": 0.0026635828546385347
-	},
-	"anisotropy-brushed/oidn-tiled/150": {
-		"ratio": 0.5785160240321495,
-		"rawRmse": 0.004604097355275396,
-		"denoisedRmse": 0.002663544096230857
 	},
 	"shadow-catcher-ground/nrd/16": {
 		"ratio": 0.8475311167849692,
@@ -1134,11 +759,6 @@
 		"rawRmse": 0.0036131267737006603,
 		"denoisedRmse": 0.002380668755098881
 	},
-	"shadow-catcher-ground/oidn-tiled/16": {
-		"ratio": 0.6586943546598876,
-		"rawRmse": 0.0036131267737006603,
-		"denoisedRmse": 0.0023799462085071182
-	},
 	"shadow-catcher-ground/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.0012748977827474212,
@@ -1148,11 +768,6 @@
 		"ratio": 1.0056930109595343,
 		"rawRmse": 0.0012748977827474212,
 		"denoisedRmse": 0.0012821557897968884
-	},
-	"shadow-catcher-ground/oidn-tiled/150": {
-		"ratio": 1.005497942922143,
-		"rawRmse": 0.0012748977827474212,
-		"denoisedRmse": 0.001281907097988533
 	},
 	"textured-normalmap/nrd/150": {
 		"ratio": 1,
@@ -1164,11 +779,6 @@
 		"rawRmse": 0.003874413420676302,
 		"denoisedRmse": 0.0035644827844701437
 	},
-	"textured-normalmap/oidn-tiled/150": {
-		"ratio": 0.919877343832119,
-		"rawRmse": 0.003874413420676302,
-		"denoisedRmse": 0.003563985126319231
-	},
 	"iridescence-thinfilm/nrd/16": {
 		"ratio": 0.7213158106682448,
 		"rawRmse": 0.005134737734075758,
@@ -1178,11 +788,6 @@
 		"ratio": 0.7584394588919874,
 		"rawRmse": 0.005134737734075758,
 		"denoisedRmse": 0.0038943877085846875
-	},
-	"iridescence-thinfilm/oidn-tiled/16": {
-		"ratio": 0.7584417403742861,
-		"rawRmse": 0.005134737734075758,
-		"denoisedRmse": 0.0038943994233979363
 	},
 	"iridescence-thinfilm/nrd/150": {
 		"ratio": 1,
@@ -1194,22 +799,12 @@
 		"rawRmse": 0.0040062304593598665,
 		"denoisedRmse": 0.002987618481507442
 	},
-	"iridescence-thinfilm/oidn-tiled/150": {
-		"ratio": 0.7444364797305593,
-		"rawRmse": 0.0040062304593598665,
-		"denoisedRmse": 0.0029823841001552004
-	},
 	"sheen-velvet/nrd/16": {
 		"ratio": 0.9076842051199505,
 		"rawRmse": 0.003295928553520697,
 		"denoisedRmse": 0.0029916622892345824
 	},
 	"sheen-velvet/oidn/16": {
-		"ratio": 0.6679377411162862,
-		"rawRmse": 0.003295928553520697,
-		"denoisedRmse": 0.002201475072919283
-	},
-	"sheen-velvet/oidn-tiled/16": {
 		"ratio": 0.6679377411162862,
 		"rawRmse": 0.003295928553520697,
 		"denoisedRmse": 0.002201475072919283
@@ -1224,11 +819,6 @@
 		"rawRmse": 0.0010953955244315066,
 		"denoisedRmse": 0.0010303627637820519
 	},
-	"sheen-velvet/oidn-tiled/150": {
-		"ratio": 0.9406307957272276,
-		"rawRmse": 0.0010953955244315066,
-		"denoisedRmse": 0.0010303627637820519
-	},
 	"clearcoat-carpaint/nrd/16": {
 		"ratio": 0.709225571750934,
 		"rawRmse": 0.004997149009583905,
@@ -1239,22 +829,12 @@
 		"rawRmse": 0.004997149009583905,
 		"denoisedRmse": 0.002589519906419884
 	},
-	"clearcoat-carpaint/oidn-tiled/16": {
-		"ratio": 0.5182048762221328,
-		"rawRmse": 0.004997149009583905,
-		"denoisedRmse": 0.0025895469839749812
-	},
 	"clearcoat-carpaint/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.0033993061983666082,
 		"denoisedRmse": 0.0033993061983666082
 	},
 	"clearcoat-carpaint/oidn/150": {
-		"ratio": 0.6128868212785924,
-		"rawRmse": 0.0033993061983666082,
-		"denoisedRmse": 0.002083389970469527
-	},
-	"clearcoat-carpaint/oidn-tiled/150": {
 		"ratio": 0.6128868212785924,
 		"rawRmse": 0.0033993061983666082,
 		"denoisedRmse": 0.002083389970469527
@@ -1269,22 +849,12 @@
 		"rawRmse": 0.010545985090425553,
 		"denoisedRmse": 0.005469858785314299
 	},
-	"alpha-cutout/oidn-tiled/16": {
-		"ratio": 0.5186674111914166,
-		"rawRmse": 0.010545985090425553,
-		"denoisedRmse": 0.005469858785314299
-	},
 	"alpha-cutout/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.0037413364581942916,
 		"denoisedRmse": 0.0037413364581942916
 	},
 	"alpha-cutout/oidn/150": {
-		"ratio": 0.7805190450643532,
-		"rawRmse": 0.0037413364581942916,
-		"denoisedRmse": 0.002920184359614258
-	},
-	"alpha-cutout/oidn-tiled/150": {
 		"ratio": 0.7805190450643532,
 		"rawRmse": 0.0037413364581942916,
 		"denoisedRmse": 0.002920184359614258
@@ -1299,22 +869,12 @@
 		"rawRmse": 0.011612497225975136,
 		"denoisedRmse": 0.0036638912682340737
 	},
-	"glass-tinted-light/oidn-tiled/16": {
-		"ratio": 0.3155127787706667,
-		"rawRmse": 0.011612497225975136,
-		"denoisedRmse": 0.0036638912682340737
-	},
 	"glass-tinted-light/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.004550021090813477,
 		"denoisedRmse": 0.004550021090813477
 	},
 	"glass-tinted-light/oidn/150": {
-		"ratio": 0.6907106756856658,
-		"rawRmse": 0.004550021090813477,
-		"denoisedRmse": 0.003142748142019807
-	},
-	"glass-tinted-light/oidn-tiled/150": {
 		"ratio": 0.6907106756856658,
 		"rawRmse": 0.004550021090813477,
 		"denoisedRmse": 0.003142748142019807
@@ -1329,11 +889,6 @@
 		"rawRmse": 0.018711551828582373,
 		"denoisedRmse": 0.003836635398132782
 	},
-	"subsurface-marble/oidn-tiled/16": {
-		"ratio": 0.20539566106663554,
-		"rawRmse": 0.018711551828582373,
-		"denoisedRmse": 0.0038432715574142893
-	},
 	"subsurface-marble/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.005826395535907812,
@@ -1344,22 +899,12 @@
 		"rawRmse": 0.005826395535907812,
 		"denoisedRmse": 0.002793679258302131
 	},
-	"subsurface-marble/oidn-tiled/150": {
-		"ratio": 0.47941777756289117,
-		"rawRmse": 0.005826395535907812,
-		"denoisedRmse": 0.0027932775990272734
-	},
 	"dispersion-glass/nrd/16": {
 		"ratio": 0.9358910390187707,
 		"rawRmse": 0.01945307221423169,
 		"denoisedRmse": 0.018205955966684475
 	},
 	"dispersion-glass/oidn/16": {
-		"ratio": 0.4204622327525056,
-		"rawRmse": 0.01945307221423169,
-		"denoisedRmse": 0.008179282177091584
-	},
-	"dispersion-glass/oidn-tiled/16": {
 		"ratio": 0.4204622327525056,
 		"rawRmse": 0.01945307221423169,
 		"denoisedRmse": 0.008179282177091584
@@ -1374,22 +919,12 @@
 		"rawRmse": 0.005897385487941056,
 		"denoisedRmse": 0.004404234896409183
 	},
-	"dispersion-glass/oidn-tiled/150": {
-		"ratio": 0.7468114311697853,
-		"rawRmse": 0.005897385487941056,
-		"denoisedRmse": 0.004404234896409183
-	},
 	"cornell-emissive/nrd/1": {
 		"ratio": 0.5774703777906561,
 		"rawRmse": 0.07032315802852687,
 		"denoisedRmse": 0.04060954063416543
 	},
 	"cornell-emissive/oidn/1": {
-		"ratio": 0.2114026583553075,
-		"rawRmse": 0.07032315802852687,
-		"denoisedRmse": 0.014866502551170967
-	},
-	"cornell-emissive/oidn-tiled/1": {
 		"ratio": 0.2114026583553075,
 		"rawRmse": 0.07032315802852687,
 		"denoisedRmse": 0.014866502551170967
@@ -1404,11 +939,6 @@
 		"rawRmse": 0.016010692151358426,
 		"denoisedRmse": 0.004322255819146988
 	},
-	"cornell-emissive/oidn-tiled/16": {
-		"ratio": 0.26996765127825595,
-		"rawRmse": 0.016010692151358426,
-		"denoisedRmse": 0.004322368955441441
-	},
 	"cornell-emissive/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.007574366451165683,
@@ -1418,11 +948,6 @@
 		"ratio": 0.38385295782418105,
 		"rawRmse": 0.007574366451165683,
 		"denoisedRmse": 0.0029074429659241927
-	},
-	"cornell-emissive/oidn-tiled/64": {
-		"ratio": 0.3839085975287411,
-		"rawRmse": 0.007574366451165683,
-		"denoisedRmse": 0.0029078644014357653
 	},
 	"cornell-emissive/nrd/150": {
 		"ratio": 1,
@@ -1434,22 +959,12 @@
 		"rawRmse": 0.004852056912362719,
 		"denoisedRmse": 0.0024029346660072075
 	},
-	"cornell-emissive/oidn-tiled/150": {
-		"ratio": 0.49524577559300614,
-		"rawRmse": 0.004852056912362719,
-		"denoisedRmse": 0.0024029606887844813
-	},
 	"furnace-multibounce/nrd/1": {
 		"ratio": 0.1519345219267377,
 		"rawRmse": 0.30459288461942985,
 		"denoisedRmse": 0.04627817430693905
 	},
 	"furnace-multibounce/oidn/1": {
-		"ratio": 0.13318099108110623,
-		"rawRmse": 0.30459288461942985,
-		"denoisedRmse": 0.04056598224986871
-	},
-	"furnace-multibounce/oidn-tiled/1": {
 		"ratio": 0.13318099108110623,
 		"rawRmse": 0.30459288461942985,
 		"denoisedRmse": 0.04056598224986871
@@ -1464,11 +979,6 @@
 		"rawRmse": 0.10146066692583892,
 		"denoisedRmse": 0.03858431017884508
 	},
-	"furnace-multibounce/oidn-tiled/16": {
-		"ratio": 0.38059250619641016,
-		"rawRmse": 0.10146066692583892,
-		"denoisedRmse": 0.03861516950566426
-	},
 	"furnace-multibounce/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.07213165581638803,
@@ -1478,11 +988,6 @@
 		"ratio": 0.5308304980079867,
 		"rawRmse": 0.07213165581638803,
 		"denoisedRmse": 0.03828968277915394
-	},
-	"furnace-multibounce/oidn-tiled/64": {
-		"ratio": 0.5309806748912552,
-		"rawRmse": 0.07213165581638803,
-		"denoisedRmse": 0.03830051528640945
 	},
 	"furnace-multibounce/nrd/150": {
 		"ratio": 1,
@@ -1494,11 +999,6 @@
 		"rawRmse": 0.052438919938355824,
 		"denoisedRmse": 0.038135294888032495
 	},
-	"furnace-multibounce/oidn-tiled/150": {
-		"ratio": 0.7270587834796758,
-		"rawRmse": 0.052438919938355824,
-		"denoisedRmse": 0.0381261773373691
-	},
 	"arealights-two/nrd/16": {
 		"ratio": 0.3795587799174427,
 		"rawRmse": 0.0541107875708447,
@@ -1508,11 +1008,6 @@
 		"ratio": 0.2191242021583701,
 		"rawRmse": 0.0541107875708447,
 		"denoisedRmse": 0.011856983154622395
-	},
-	"arealights-two/oidn-tiled/16": {
-		"ratio": 0.2193364506162709,
-		"rawRmse": 0.0541107875708447,
-		"denoisedRmse": 0.011868468085840104
 	},
 	"arealights-two/nrd/150": {
 		"ratio": 1,
@@ -1524,11 +1019,6 @@
 		"rawRmse": 0.0340396731900992,
 		"denoisedRmse": 0.01087894888609703
 	},
-	"arealights-two/oidn-tiled/150": {
-		"ratio": 0.3196658018461272,
-		"rawRmse": 0.0340396731900992,
-		"denoisedRmse": 0.01088131942489318
-	},
 	"instanced-storage/nrd/16": {
 		"ratio": 0.38413937175232343,
 		"rawRmse": 0.024091080398726008,
@@ -1538,11 +1028,6 @@
 		"ratio": 0.2216365745190733,
 		"rawRmse": 0.024091080398726008,
 		"denoisedRmse": 0.005339464536037223
-	},
-	"instanced-storage/oidn-tiled/16": {
-		"ratio": 0.2216629257750187,
-		"rawRmse": 0.024091080398726008,
-		"denoisedRmse": 0.005340099366262811
 	},
 	"instanced-storage/nrd/150": {
 		"ratio": 1,
@@ -1554,11 +1039,6 @@
 		"rawRmse": 0.007031218694639559,
 		"denoisedRmse": 0.0030354786961285895
 	},
-	"instanced-storage/oidn-tiled/150": {
-		"ratio": 0.4317268934899028,
-		"rawRmse": 0.007031218694639559,
-		"denoisedRmse": 0.003035566204484866
-	},
 	"fog-shafts/nrd/16": {
 		"ratio": 0.41639706665590265,
 		"rawRmse": 0.040804487197282746,
@@ -1568,11 +1048,6 @@
 		"ratio": 0.18109683389954218,
 		"rawRmse": 0.040804487197282746,
 		"denoisedRmse": 0.007389563440322308
-	},
-	"fog-shafts/oidn-tiled/16": {
-		"ratio": 0.1813298988361101,
-		"rawRmse": 0.040804487197282746,
-		"denoisedRmse": 0.007399073535542629
 	},
 	"fog-shafts/nrd/150": {
 		"ratio": 1,
@@ -1584,11 +1059,6 @@
 		"rawRmse": 0.015527417290230872,
 		"denoisedRmse": 0.005458418576674797
 	},
-	"fog-shafts/oidn-tiled/150": {
-		"ratio": 0.3517224989622508,
-		"rawRmse": 0.015527417290230872,
-		"denoisedRmse": 0.005461342011749663
-	},
 	"fog-glow/nrd/16": {
 		"ratio": 0.532233546119838,
 		"rawRmse": 0.02859439443717974,
@@ -1598,11 +1068,6 @@
 		"ratio": 0.28933069641280484,
 		"rawRmse": 0.02859439443717974,
 		"denoisedRmse": 0.008273236056011646
-	},
-	"fog-glow/oidn-tiled/16": {
-		"ratio": 0.2893472695651122,
-		"rawRmse": 0.02859439443717974,
-		"denoisedRmse": 0.00827370995526579
 	},
 	"fog-glow/nrd/150": {
 		"ratio": 1,
@@ -1614,22 +1079,12 @@
 		"rawRmse": 0.0158249507903461,
 		"denoisedRmse": 0.007399400480566057
 	},
-	"fog-glow/oidn-tiled/150": {
-		"ratio": 0.46758333772329524,
-		"rawRmse": 0.0158249507903461,
-		"denoisedRmse": 0.0073994833098569275
-	},
 	"animation-skinned/nrd/1": {
 		"ratio": 0.24517085042965683,
 		"rawRmse": 0.04502948351338146,
 		"denoisedRmse": 0.011039916767383943
 	},
 	"animation-skinned/oidn/1": {
-		"ratio": 0.16700207407442538,
-		"rawRmse": 0.04502948351338146,
-		"denoisedRmse": 0.007520017141234846
-	},
-	"animation-skinned/oidn-tiled/1": {
 		"ratio": 0.16700207407442538,
 		"rawRmse": 0.04502948351338146,
 		"denoisedRmse": 0.007520017141234846
@@ -1644,11 +1099,6 @@
 		"rawRmse": 0.005284599399494267,
 		"denoisedRmse": 0.0017891791169235285
 	},
-	"animation-skinned/oidn-tiled/16": {
-		"ratio": 0.33853557500126574,
-		"rawRmse": 0.005284599399494267,
-		"denoisedRmse": 0.0017890248963591353
-	},
 	"animation-skinned/nrd/64": {
 		"ratio": 1,
 		"rawRmse": 0.002396180302898793,
@@ -1659,22 +1109,12 @@
 		"rawRmse": 0.002396180302898793,
 		"denoisedRmse": 0.001252442572298506
 	},
-	"animation-skinned/oidn-tiled/64": {
-		"ratio": 0.5226676496759427,
-		"rawRmse": 0.002396180302898793,
-		"denoisedRmse": 0.0012524059271159006
-	},
 	"animation-skinned/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.0017124326465569125,
 		"denoisedRmse": 0.0017124326465569125
 	},
 	"animation-skinned/oidn/150": {
-		"ratio": 0.6369734851424671,
-		"rawRmse": 0.0017124326465569125,
-		"denoisedRmse": 0.0010907741909490952
-	},
-	"animation-skinned/oidn-tiled/150": {
 		"ratio": 0.6369734851424671,
 		"rawRmse": 0.0017124326465569125,
 		"denoisedRmse": 0.0010907741909490952
@@ -1689,11 +1129,6 @@
 		"rawRmse": 0.023505982126541484,
 		"denoisedRmse": 0.0016870317290581334
 	},
-	"emission-map-light/oidn-tiled/1": {
-		"ratio": 0.0717703144661734,
-		"rawRmse": 0.023505982126541484,
-		"denoisedRmse": 0.0016870317290581334
-	},
 	"emission-map-light/nrd/16": {
 		"ratio": 0.22084976096840517,
 		"rawRmse": 0.011077636801572355,
@@ -1703,11 +1138,6 @@
 		"ratio": 0.106426561410007,
 		"rawRmse": 0.011077636801572355,
 		"denoisedRmse": 0.001178954793340294
-	},
-	"emission-map-light/oidn-tiled/16": {
-		"ratio": 0.10652215674242703,
-		"rawRmse": 0.011077636801572355,
-		"denoisedRmse": 0.0011800137637127685
 	},
 	"emission-map-light/nrd/64": {
 		"ratio": 1,
@@ -1719,11 +1149,6 @@
 		"rawRmse": 0.007111022644723605,
 		"denoisedRmse": 0.0011325152591910247
 	},
-	"emission-map-light/oidn-tiled/64": {
-		"ratio": 0.15947294616994528,
-		"rawRmse": 0.007111022644723605,
-		"denoisedRmse": 0.0011340157314352695
-	},
 	"emission-map-light/nrd/150": {
 		"ratio": 1,
 		"rawRmse": 0.0053434466612935164,
@@ -1733,10 +1158,5 @@
 		"ratio": 0.20694466412365833,
 		"rawRmse": 0.0053434466612935164,
 		"denoisedRmse": 0.0011057977745840702
-	},
-	"emission-map-light/oidn-tiled/150": {
-		"ratio": 0.20712315716822516,
-		"rawRmse": 0.0053434466612935164,
-		"denoisedRmse": 0.001106751542647125
 	}
 }

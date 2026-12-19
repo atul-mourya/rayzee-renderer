@@ -635,8 +635,7 @@ gating absolutely there would leave the suite permanently red — which is how a
 Blessed ratios may only shrink, and the absolute ratio is printed on every line, pass or fail, so a
 scene sitting at 2.0× never reads as clean.
 
-Standing state as of the last bless (`baselines/denoise.json`; `nrd` is 1.000 at 64 and 150, `oidn-tiled` matches
-`oidn` within 0.002):
+Standing state as of the last bless (`baselines/denoise.json`; `nrd` is 1.000 at 64 and 150):
 
 | scene | nrd @1 | nrd @16 | oidn @1 | oidn @16 | oidn @64 | oidn @150 |
 |---|---|---|---|---|---|---|
@@ -662,24 +661,28 @@ and ASVGF stood at 0.91–2.04 at 64 spp.
 When triaging a denoiser failure, check whether `rawRmse` moved first — if it did not, no path-tracer
 commit can be responsible and the cause is in the denoiser or in the baseline itself.
 
-### The tiled OIDN rung
+### The OIDN split check
 
-The suite renders at 256×256, which fits inside a single OIDN tile — so the tiled path never runs.
-`oidn-tiled` caps the tile at 128, which with the denoiser's 16 px border (288²) is 3×3 tiles. Since
-oidn-web 0.5.0 a tile's halo is half the network's receptive field (112 px for the large model), so
-at this size every tile's input is the whole frame and its ratios match `oidn` exactly: the rung
-gates the multi-tile path — per-tile writes and their crop — not seams. Two traps are worth knowing
-if you add a rung that varies a *config* rather than a strategy:
+The ladder renders at 256×256 — 288² with OIDN's 16 px border — which is inside oidn-webgpu's first tile (432 px; it
+never goes below 256), so every rung denoises the frame whole and the split path never runs. A tile cap cannot change
+that: the engine's cap only chooses `priority` ('throughput' or 'responsive'), and the library splits a frame only past
+its tile. The `oidn-tiled` rung capped the tile at 128 to force a split; under 0.7.1 it ran whole, ratio for ratio equal
+to `oidn` (36 of 36), and its guard compared the cap with itself, so it could not fail.
+
+`oidn-split` (`DENOISE_GATES.split`, after the ladder) renders the first scene at 512×512 (544² with the border), denoises
+it with the default cap (whole) and again at a cap of 128 (row strips), and fails unless the second run took more than
+one part (`denoiser.lastRoute`) and its picture matches the first. Absolute, nothing blessed. Strips matched whole to one
+level on 10 of 786k channels (RMSE 0.00002, away from the seams); the limit is 0.0005. Mutation-checked: at 256² it
+fails (whole ×1), and with one strip left unpainted it reads 0.0046.
+
+Two traps if you add a check that varies a denoiser *config* rather than a strategy:
 
 - `setOIDNQuality` does not await `updateQuality`, and `_setupUNetDenoiser` early-returns while a
   load is in flight, so a config change applied straight after a quality switch is silently dropped.
-- Nothing resets the tile cap, so a tiled rung leaks its cap into every rung after it, across
-  scenes. The first version of this gate reported the tiled and untiled rungs as bit-identical for
-  exactly that reason — which reads convincingly as "tiling is seam-free, as designed".
+- Nothing resets the tile cap, so a capped run leaks its cap into everything after it, across scenes.
 
-`setDenoiser` therefore settles the load, always reapplies the cap (restoring the engine's own
-default when none is asked for), and returns the tile edge baked into the live UNet so the runner
-can assert it. Reset whatever config a rung varies, for every other rung, and assert the live value.
+`setDenoiser` therefore settles the load and always reapplies the cap (restoring the engine's own default when none is
+asked for). Assert what the change was for (here the route the denoise took), never the setting you just applied.
 
 `bench denoise --bless` records the ratchet **without** touching the quality goldens, so a denoiser
 change does not force a re-bless of the path tracer's baselines.
@@ -712,7 +715,7 @@ separate `denoisedNonFinite()` probe reads the denoiser's own output (OIDN's thr
 readback) for NaN/Inf, because `probes()` only sees the path tracer buffer — a `pow(0.0, 0.0)` in a
 filter weight put NaN on ~12 % of pixels with nothing in the suite reacting.
 
-OIDN is in the suite as `oidn` and `oidn-tiled` (see the table above).
+OIDN is in the suite as `oidn` and the split check `oidn-split` (see the table above).
 
 ### Texture binding audit — a structural guard, not a metric
 

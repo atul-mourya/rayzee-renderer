@@ -287,7 +287,7 @@ function reportDenoise( report ) {
 		const ratio = entry.ratio !== undefined
 			? `${entry.ratio < 1 ? GREEN : YELLOW}ratio ${entry.ratio.toFixed( 3 )}${RESET}` +
 				`${DIM} (rmse ${entry.rawRmse.toFixed( 5 )} → ${entry.denoisedRmse.toFixed( 5 )})${RESET}`
-			: '';
+			: `${DIM}${entry.note ?? ''}${RESET}`;
 
 		log( `  ${ok ? `${GREEN}pass${RESET}` : `${RED}FAIL${RESET}`} ${label.padEnd( 44 )}${ratio}` );
 

@@ -279,6 +279,7 @@ export async function openHarness( baseURL, { verbose = false, harnessPath, brow
 			( s, p, o ) => globalThis.__bench.setDenoiser( s, p, o ), strategy, preset ?? null, options ?? {}
 		),
 		measureDenoiseGPU: ( options ) => page.evaluate( ( o ) => globalThis.__bench.measureDenoiseGPU( o ), options ?? {} ),
+		denoiseWholeAndSplit: ( options ) => page.evaluate( ( o ) => globalThis.__bench.denoiseWholeAndSplit( o ), options ),
 		awaitDenoise: ( timeoutMs ) => page.evaluate(
 			( t ) => globalThis.__bench.awaitDenoise( t ?? undefined ), timeoutMs ?? null
 		),

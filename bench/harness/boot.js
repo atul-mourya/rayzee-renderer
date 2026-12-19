@@ -994,10 +994,9 @@ async function setDenoiser( strategy, preset, options = {} ) {
 		// the rung silently measures the previous configuration.
 		await settleDenoiser();
 
-		// Applied unconditionally: nothing else resets it, so an earlier tiled rung would leak
-		// its cap into every rung after it — including into other scenes — and the untiled and
-		// tiled rungs would report identical ratios under two different names. Restoring the
-		// shipped default rather than a constant keeps the untiled rung measuring what ships.
+		// Applied unconditionally: nothing else resets it, so a capped run would leak its cap into
+		// every run after it, other scenes included. The engine's own default keeps the ladder
+		// measuring what ships.
 		await dm.denoiser.updateConfiguration( { tileSize: options.tileCap ?? defaultOIDNTileCap() } );
 		await settleDenoiser();
 
@@ -1014,8 +1013,6 @@ async function setDenoiser( strategy, preset, options = {} ) {
 		normalDepth: !! s.normalDepth?.enabled,
 		motionVector: !! s.motionVector?.enabled,
 		oidn: !! dm.denoiser?.enabled,
-		// The cap the denoiser holds, so a rung can assert it rather than trust that it took effect.
-		oidnTile: dm.denoiser?.maxTileSize ?? null,
 	};
 
 }
@@ -1079,6 +1076,39 @@ async function measureDenoiseGPU( { quality = 'fast', width = 1920, height = 108
 
 		const { model, precision } = dm.denoiser.getRuntimeInfo();
 		return { ms, tileSize: dm.denoiser.maxTileSize, route: dm.denoiser.lastRoute?.route ?? null, model, precision };
+
+	} finally {
+
+		await setDenoiser( 'none' );
+		setRenderSize( RENDER_SIZE.width, RENDER_SIZE.height );
+
+	}
+
+}
+
+/**
+ * One render at `width` × `height`, denoised whole (the default cap: 'throughput') and then at `tileCap`
+ * ('responsive'): each picture as a PNG data URL with the route it ran, `{ route, parts }`. oidn-webgpu splits
+ * only a frame past its first tile (432 px, OIDN's border included), so the corpus size never splits.
+ */
+async function denoiseWholeAndSplit( { width, height, spp, tileCap } ) {
+
+	const applied = setRenderSize( width, height );
+	if ( applied.width !== width || applied.height !== height ) throw new Error( `__bench.denoiseWholeAndSplit: the engine clamped ${width}x${height} to ${applied.width}x${applied.height}` );
+
+	try {
+
+		const runs = [];
+		for ( const cap of [ undefined, tileCap ] ) {
+
+			await setDenoiser( 'oidn', 'high', { tileCap: cap } );
+			await app.renderFrames( spp, { reset: true } );
+			if ( ! ( await awaitDenoise() ).ran ) throw new Error( '__bench.denoiseWholeAndSplit: OIDN did not run' );
+			runs.push( { ...app.denoisingManager.denoiser.lastRoute, png: captureDenoisedPNG( { width, height } ) } );
+
+		}
+
+		return { whole: runs[ 0 ], split: runs[ 1 ] };
 
 	} finally {
 
@@ -1404,6 +1434,7 @@ globalThis.__bench = {
 	setExposureMode,
 	setDenoiser,
 	measureDenoiseGPU,
+	denoiseWholeAndSplit,
 	awaitDenoise,
 	upscaleRender,
 	disposeUpscaler,

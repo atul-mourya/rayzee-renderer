@@ -252,12 +252,10 @@ export const DENOISE_GATES = {
 		// OIDN was ungated, which left every change to the DDFA aux albedo/normal guide
 		// unmeasurable. 'high' is the clean-aux tier production uses.
 		{ id: 'oidn', preset: 'high' },
-		// The rung above denoises the frame whole, so the split path — strips, per-part progressive
-		// paint — is never executed. Both the tile-size waste and the blank-output-canvas bug lived
-		// there and neither was visible to this suite. A 128 cap sends the 256 render through
-		// oidn-webgpu's row strips; it carries its own blessed entry.
-		{ id: 'oidn', preset: 'high', tileCap: 128, label: 'oidn-tiled' },
 	],
+	// The ladder's 288² frame (OIDN's border included) never splits: oidn-webgpu splits past its first tile (432). One
+	// render here is denoised whole, then at `tileCap`: it must run in parts and match (BENCH.md, "The OIDN split check").
+	split: { width: 512, height: 512, spp: 16, tileCap: 128, maxRmse: 0.0005 },
 	// Chosen for what the edge-stops key on rather than for coverage breadth: diffuse GI (the
 	// baseline case), high-variance transmission (the noisiest input the denoiser sees), and
 	// textures (albedo demodulation plus mapped normals — the two G-buffer signals NRD's

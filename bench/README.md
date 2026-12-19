@@ -125,7 +125,7 @@ These are public engine API, not bench-only helpers — any host doing offline r
 | `bench:quality` | every scene against its golden ("did anything move?"), its high-spp ground truth ("did anything get worse?", bias and noise apart) and, for the `furnace-*` scenes, the white furnace ("is energy conserved?", a ratchet on each scene's ratio) |
 | `bench:freeze` | each scene with and without per-pixel freeze: RMSE against truth, frozen ÷ unfrozen |
 | `bench:lockstep` | `renderUntilComplete()` with adaptive sampling on, under four submission pacings: the same sample count and a bit-identical accumulation from all four |
-| `bench:denoise` | what each denoiser does to the error: denoised ÷ raw RMSE against ground truth, a ratio, so nothing to bless away; `oidn-tiled` runs the multi-tile path |
+| `bench:denoise` | what each denoiser does to the error: denoised ÷ raw RMSE against ground truth, a ratio, so nothing to bless away; `oidn-split` denoises one larger render whole and in strips, which must match |
 | `bench:upscale` | the GPU tone map against the CPU one, then the AI upscaler's accuracy against a native render and its detail |
 | `bench:memory` | VRAM growth over repeated load/unload of an untextured and a textured scene, and app create/dispose; never absolutes |
 | `bench:perf` | nothing: GPU milliseconds of the compute passes, logged to `baselines/perf.jsonl` as a trend, and OIDN's network time |
@@ -138,7 +138,7 @@ These are public engine API, not bench-only helpers — any host doing offline r
 The harness also audits texture bindings: a stage whose texture nodes bind too late to be safe is reported.
 
 Each suite in full — the furnace gate and what it found, what the A/B gate can resolve, the freeze and lockstep traps,
-the tiled OIDN rung, memory, storage and examples — and every scene's mutation test and the known gaps:
+the OIDN split check, memory, storage and examples — and every scene's mutation test and the known gaps:
 [docs/design/BENCH.md](../docs/design/BENCH.md).
 
 ## Baselines are machine-specific
