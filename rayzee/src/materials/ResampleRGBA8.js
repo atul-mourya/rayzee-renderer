@@ -1,10 +1,32 @@
 /**
- * One RGBA8 layer into its slot of a packed array: bilinear with texel centres aligned, a plain copy
- * when the sizes match. flipY puts the last row first. Shared by the main thread and PackWorker.
+ * One RGBA8 layer into its slot of a packed array: bilinear with texel centres aligned (each texel's nearest with
+ * `nearest`), a plain copy when the sizes match. flipY puts the last row first. Shared by the main thread and PackWorker.
  */
-export function resampleRGBA8( { data: src, width: sw, height: sh, flipY }, dst, offset, dw, dh ) {
+export function resampleRGBA8( { data: src, width: sw, height: sh, flipY, nearest }, dst, offset, dw, dh ) {
 
 	const rowBytes = dw * 4;
+
+	if ( nearest && ( sw !== dw || sh !== dh ) ) {
+
+		const view32 = ( a ) => ( ( a.byteOffset % 4 ) === 0 ? new Uint32Array( a.buffer, a.byteOffset, a.byteLength >> 2 ) : null );
+		const from = view32( src ), to = ( offset + dst.byteOffset ) % 4 === 0 ? new Uint32Array( dst.buffer, dst.byteOffset + offset, dw * dh ) : null;
+		for ( let y = 0; y < dh; y ++ ) {
+
+			const sy = Math.min( Math.floor( ( y + 0.5 ) * sh / dh ), sh - 1 ) * sw;
+			const row = ( flipY ? dh - 1 - y : y ) * dw;
+			for ( let x = 0; x < dw; x ++ ) {
+
+				const s = sy + Math.min( Math.floor( ( x + 0.5 ) * sw / dw ), sw - 1 );
+				if ( from && to ) to[ row + x ] = from[ s ];
+				else for ( let ch = 0; ch < 4; ch ++ ) dst[ offset + ( row + x ) * 4 + ch ] = src[ s * 4 + ch ];
+
+			}
+
+		}
+
+		return;
+
+	}
 
 	if ( sw === dw && sh === dh ) {
 

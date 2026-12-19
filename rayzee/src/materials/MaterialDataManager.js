@@ -458,7 +458,7 @@ export class MaterialDataManager {
 
 	}
 
-	/** Whether some map clamps or mirrors (a wrap code in its transform): only then do the kernels read the codes. */
+	/** Whether some map clamps, mirrors or is nearest (a code in its transform): only then do the kernels read the codes. */
 	hasWrapModes() {
 
 		const data = this.materialStorageAttr?.array;

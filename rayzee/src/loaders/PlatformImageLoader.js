@@ -1,4 +1,4 @@
-import { DataTexture, LoaderUtils, RGBAFormat, Texture, UnsignedByteType } from 'three';
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, LoaderUtils, RGBAFormat, Texture, UnsignedByteType } from 'three';
 import { getPlatform } from '../Platform.js';
 import { setImageReader } from '../materials/TextureCreator.js';
 import { straightBitmap } from '../materials/UnpremultipliedPixels.js';
@@ -150,7 +150,9 @@ function pixelImage( { data, width, height }, { shared = false } = {} ) {
 // `image` null: a texture whose pixels are read later, `image.data` null until then.
 function pixelTexture( image, { width = image.width, height = image.height } = {} ) {
 
-	const texture = new DataTexture( image?.data ?? null, width, height, RGBAFormat, UnsignedByteType );
+	// Filtered as an image texture is (a DataTexture starts nearest), and marked one: its filter is the file's.
+	const texture = new DataTexture( image?.data ?? null, width, height, RGBAFormat, UnsignedByteType, undefined, undefined, undefined, LinearFilter, LinearMipmapLinearFilter );
+	texture.userData.__rayzeeImage = true;
 	texture.needsUpdate = true;
 	return texture;
 

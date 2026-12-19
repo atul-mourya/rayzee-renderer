@@ -1,7 +1,7 @@
 import { DataArrayTexture, DataTexture, NoColorSpace, RGBAFormat, RGFormat, RedFormat, LinearFilter, UnsignedByteType, UnsignedShortType, SRGBColorSpace, LinearSRGBColorSpace, RepeatWrapping, FloatType, HalfFloatType, DataUtils } from "three";
 import { MATERIAL_DATA_LAYOUT, BVH_LEAF_MARKERS, assertBVHIndexFits, bvhIndexView } from '../scene/BufferLayout.js';
 import { alignBucketWidth, TEXTURE_CONSTANTS, planTextureBuckets, getTextureBucketId, packTextureIndex } from './TextureBuckets.js';
-import { packMaterial } from './MaterialPacking.js';
+import { packMaterial, isNearest } from './MaterialPacking.js';
 import TexturesWorker from './TexturesWorker.js?worker&inline';
 import PackWorker from './PackWorker.js?worker&inline';
 import { resampleRGBA8 } from './ResampleRGBA8.js';
@@ -440,7 +440,7 @@ class TextureCache {
 				const width = texture.image.width || 0;
 				const height = texture.image.height || 0;
 				const src = texture.image.src || texture.uuid || '';
-				const flipFlag = texture.flipY === false ? 'n' : 'f';
+				const flipFlag = ( texture.flipY === false ? 'n' : 'f' ) + ( isNearest( texture ) ? 'p' : '' );
 				// What the texture is read *as* is part of its identity: without these, changing a
 				// map's colour space handed back the array packed under the old one, and the change
 				// silently did nothing.
@@ -1305,7 +1305,7 @@ export class TextureCreator {
 				const bitmap = await createImageBitmap( texture.image, {
 					resizeWidth: maxWidth,
 					resizeHeight: maxHeight,
-					resizeQuality: 'high',
+					resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 					imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
 					premultiplyAlpha: 'none',
 				} );
@@ -1382,7 +1382,8 @@ export class TextureCreator {
 						bitmap: bitmap,
 						width: texture.image.width,
 						height: texture.image.height,
-						isDirect: true
+						isDirect: true,
+						nearest: isNearest( texture ),
 					};
 					if ( taken ) {
 
@@ -1404,7 +1405,7 @@ export class TextureCreator {
 					const pixels = await drawablePixelsExact( straightBitmap( bitmap ), w, h );
 					bitmap.close();
 					if ( ! pixels ) throw new Error( 'its pixels could not be read' );
-					texturesData.push( { data: pixels.buffer, width: w, height: h, isImageData: true } );
+					texturesData.push( { data: pixels.buffer, width: w, height: h, isImageData: true, nearest: isNearest( texture ) } );
 
 				}
 
@@ -1437,7 +1438,7 @@ export class TextureCreator {
 			const data = texture?.isCompressedTexture ? pixels?.data : rgba8Pixels( texture );
 			if ( data && pixels.width > 0 && pixels.height > 0 && data.byteLength >= pixels.width * pixels.height * 4 ) {
 
-				return { data: new Uint8Array( data.buffer, data.byteOffset, pixels.width * pixels.height * 4 ), width: pixels.width, height: pixels.height, flipY: texture.flipY !== false };
+				return { data: new Uint8Array( data.buffer, data.byteOffset, pixels.width * pixels.height * 4 ), width: pixels.width, height: pixels.height, flipY: texture.flipY !== false, nearest: isNearest( texture ) };
 
 			}
 
@@ -1532,7 +1533,7 @@ export class TextureCreator {
 				const bitmapPromise = createImageBitmap( texture.image, {
 					resizeWidth: maxWidth,
 					resizeHeight: maxHeight,
-					resizeQuality: 'high',
+					resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 					imageOrientation: flipY ? 'flipY' : 'none',
 					premultiplyAlpha: 'none',
 				} );
@@ -1590,7 +1591,7 @@ export class TextureCreator {
 			const bitmap = await createImageBitmap( texture.image, {
 				resizeWidth: maxWidth,
 				resizeHeight: maxHeight,
-				resizeQuality: 'high',
+				resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 				imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
 				premultiplyAlpha: 'none',
 			} );
@@ -1637,7 +1638,7 @@ export class TextureCreator {
 			const bitmap = await createImageBitmap( texture.image, {
 				resizeWidth: maxWidth,
 				resizeHeight: maxHeight,
-				resizeQuality: 'high',
+				resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 				imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
 				premultiplyAlpha: 'none',
 			} );
@@ -1977,7 +1978,7 @@ export class TextureCreator {
 				const mip = tex.mipmaps[ 0 ];
 				const idx = normalized.length;
 				normalized.push( null ); // placeholder — filled after Promise.all
-				bitmapJobs.push( { index: idx, flipY: tex.flipY, promise: _rawPixelsToBitmap( mip.data, mip.width, mip.height ) } );
+				bitmapJobs.push( { index: idx, flipY: tex.flipY, magFilter: isNearest( tex ) ? tex.magFilter : undefined, promise: _rawPixelsToBitmap( mip.data, mip.width, mip.height ) } );
 				continue;
 
 			}
@@ -2000,7 +2001,7 @@ export class TextureCreator {
 				const idx = normalized.length;
 				normalized.push( null );
 				const pixels = rgba8Pixels( tex );
-				bitmapJobs.push( { index: idx, flipY: tex.flipY, promise: pixels ? _rawPixelsToBitmap( pixels, tex.image.width, tex.image.height ) : Promise.reject( new Error( 'pixels in a layout the texture arrays cannot take' ) ) } );
+				bitmapJobs.push( { index: idx, flipY: tex.flipY, magFilter: isNearest( tex ) ? tex.magFilter : undefined, promise: pixels ? _rawPixelsToBitmap( pixels, tex.image.width, tex.image.height ) : Promise.reject( new Error( 'pixels in a layout the texture arrays cannot take' ) ) } );
 				continue;
 
 			}
@@ -2016,14 +2017,14 @@ export class TextureCreator {
 
 			for ( let i = 0; i < bitmapJobs.length; i ++ ) {
 
-				const { index, flipY } = bitmapJobs[ i ];
+				const { index, flipY, magFilter } = bitmapJobs[ i ];
 				const result = results[ i ];
 
 				if ( result.status === 'fulfilled' ) {
 
 					const bitmap = result.value;
 					bitmapsToClose.push( bitmap );
-					normalized[ index ] = { image: bitmap, flipY };
+					normalized[ index ] = { image: bitmap, flipY, magFilter };
 
 				} else {
 

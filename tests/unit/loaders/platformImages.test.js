@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { configurePlatform, hasImageDecoder } from '@/core/Platform.js';
 import { platformImagesPlugin, missingImageDecoderPlugin, loadPlatformImage, imageHeaderSize, browserImagesPlugin } from '@/core/loaders/PlatformImageLoader.js';
 import { holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
+import { isNearest } from '@/core/materials/MaterialPacking.js';
+import { LinearFilter, NearestFilter } from 'three';
 
 // A PNG signature, one IHDR-shaped chunk and IEND, then the trailing bytes exporters leave.
 function pngWithTrailer() {
@@ -147,6 +149,19 @@ describe( 'platform image decoding', () => {
 		const texture = await loadPlatformImage( 'https://cdn.test/sky.png' );
 		expect( texture.flipY ).toBe( true );
 		expect( texture.image.width ).toBe( 2 );
+
+	} );
+
+	it( 'filters a decoded image as an image, and marks it so its file\'s nearest filter is read', async () => {
+
+		vi.stubGlobal( 'fetch', async () => ( { ok: true, arrayBuffer: async () => new ArrayBuffer( 4 ) } ) );
+		configurePlatform( { decodeImage: async () => ( { data: new Uint8Array( 8 ), width: 2, height: 1 } ) } );
+
+		const texture = await loadPlatformImage( 'https://cdn.test/pixels.png' );
+		expect( texture.magFilter ).toBe( LinearFilter );
+		expect( isNearest( texture ) ).toBe( false );
+		texture.magFilter = NearestFilter;
+		expect( isNearest( texture ) ).toBe( true );
 
 	} );
 

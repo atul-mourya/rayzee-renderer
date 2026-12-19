@@ -103,8 +103,6 @@
   `EmissiveTriangleBuilder.js`): colour under alpha 0 weighs nothing there, though the packed map glows with it.
 - [ ] Safari decodes every image premultiplied whatever `premultiplyAlpha` says, so a map's colour under low alpha is
   rounded (black under alpha 0) there, as main always did; Chrome and Firefox now pack it exact
-- [ ] Nearest filtering (`magFilter: NearestFilter`, pixel art) is drawn linear: the arrays pack and sample every map
-  bilinear.
 - [ ] Same glass at `normalScale` 100 loses half its light: steep normals send samples under the surface and the leak guard kills them. Cycles' fix (`ensure_valid_specular_reflection`) on the shared normal brightened diffuse +17.6 % (2026-09), so it needs a separate normal for the glossy lobe.
 
 

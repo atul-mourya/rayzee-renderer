@@ -324,12 +324,12 @@ export async function exactPixels( image, width = image.width, height = image.he
 
 }
 
-// `source` read at `width` × `height`, resized by createImageBitmap.
-async function readAtSize( source, width, height, read ) {
+// `source` read at `width` × `height`, resized by createImageBitmap at `quality`.
+async function readAtSize( source, width, height, read, quality ) {
 
 	if ( source.width === width && source.height === height ) return await read( source, width, height );
 	if ( typeof createImageBitmap !== 'function' ) return null;
-	const bitmap = await createImageBitmap( source, { premultiplyAlpha: 'none', resizeWidth: width, resizeHeight: height, resizeQuality: 'high' } );
+	const bitmap = await createImageBitmap( source, { premultiplyAlpha: 'none', resizeWidth: width, resizeHeight: height, resizeQuality: quality } );
 	try {
 
 		return await read( bitmap, width, height );
@@ -347,16 +347,17 @@ async function readAtSize( source, width, height, read ) {
  * alpha is below 255 takes its RGB from `source` read unpremultiplied at the layer's size. Opaque texels are left as
  * they are, so an opaque layer stays byte for byte. `source` is drawn as the layer was (already turned over).
  * @param {Function} [read] - reads a drawable's pixels; {@link exactPixels} unless a test passes its own
+ * @param {string} [quality] - createImageBitmap's resizeQuality for a source of another size ('pixelated' for a nearest map)
  * @returns {Promise<boolean>} whether anything was read
  */
-export async function restoreUnderAlpha( out, offset, width, height, source, read = exactPixels ) {
+export async function restoreUnderAlpha( out, offset, width, height, source, read = exactPixels, quality = 'high' ) {
 
 	const bytes = width * height * 4;
 	if ( ! source || ! translucent( out, offset, bytes ) ) return false;
 	// Nothing resized for a read that cannot be exact (Safari's).
 	if ( read === exactPixels && ! await readsExactly() ) return false;
 
-	const pixels = await readAtSize( source, width, height, read ).catch( () => null );
+	const pixels = await readAtSize( source, width, height, read, quality ).catch( () => null );
 	if ( ! pixels || pixels.length < bytes ) return false;
 	for ( let i = 0; i < bytes; i += 4 ) {
 

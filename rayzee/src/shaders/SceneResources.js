@@ -19,7 +19,7 @@
  * @property {boolean} [transmissionMaps] - some material has a transmission map; false = shadow rays never sample one
  * @property {boolean} [clearcoatNormals] - some coated material has a normal or bump map; false = every coat follows N
  * @property {boolean} [bumpMaps] - some material has a bump map; false = no shading reads one
- * @property {boolean} [wrapModes] - some map clamps or mirrors; false = every map repeats
+ * @property {boolean} [wrapModes] - some map clamps, mirrors or is nearest; false = every map repeats, bilinear
  * @property {boolean} [emissionMaps] - some emitting material has an emission map; false = light sampling takes each
  *   triangle's flat emission
  * @property {boolean} [relativeIOR] - some transmissive or subsurface material has a relative IOR; false = every IOR is absolute

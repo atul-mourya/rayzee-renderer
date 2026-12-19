@@ -7,7 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
 	Color, Texture, MeshStandardMaterial, MeshPhysicalMaterial, MeshBasicMaterial, MeshPhongMaterial, MeshLambertMaterial, MeshToonMaterial, MeshNormalMaterial,
 	DataTexture, Mesh, PlaneGeometry, Scene, FrontSide, BackSide, DoubleSide, Vector2,
-	RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping,
+	RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, LinearFilter,
 } from 'three';
 
 vi.mock( 'three/webgpu', () => ( {
@@ -32,7 +32,7 @@ import { fromPortable } from '@/core/Portable.js';
 import {
 	TRIANGLE_DATA_LAYOUT as T, TRI_BLOCKER_SHIFT, TRI_SIDE_SHIFT, TRI_EMIT_SIDE_SHIFT, shadowBlockerBits, MATERIAL_DATA_LAYOUT as M,
 } from '@/core/scene/BufferLayout.js';
-import { packMaterial, wrapCode, withWrapCodes } from '@/core/materials/MaterialPacking.js';
+import { packMaterial, wrapCode, withWrapCodes, isNearest, NEAREST_CODE } from '@/core/materials/MaterialPacking.js';
 import { GeometryExtractor, MATERIAL_VALUE_SOURCE } from '@/core/scene/GeometryExtractor.js';
 import { TextureCreator } from '@/core/materials/TextureCreator.js';
 import { MaterialDataManager, textureTransformSlots } from '@/core/materials/MaterialDataManager.js';
@@ -501,6 +501,26 @@ describe( 'MaterialDataManager', () => {
 		expect( manager.hasWrapModes() ).toBe( false );
 		manager.updateMaterial( 0, new MeshPhysicalMaterial() );
 		expect( manager.hasWrapModes() ).toBe( false );
+
+	} );
+
+	it( 'adds the nearest code to s for a nearest image map, not for a DataTexture\'s default', () => {
+
+		const image = Object.assign( new Texture( { width: 4, height: 4 } ), { magFilter: NearestFilter, wrapS: ClampToEdgeWrapping } );
+		expect( isNearest( image ) ).toBe( true );
+		expect( withWrapCodes( [ 1, 0, 0, 0, 1, 0, 0, 0, 1 ], image ).slice( 2, 6 ) ).toEqual( [ 1 + NEAREST_CODE, 0, 1, 1 ] );
+		expect( isNearest( Object.assign( new Texture(), { magFilter: LinearFilter } ) ) ).toBe( false );
+
+		// three's DataTexture starts nearest: data, not pixel art. A decoded image (Node's decoder) keeps its filter.
+		const data = new DataTexture( new Uint8Array( 64 ), 4, 4 );
+		expect( data.magFilter ).toBe( NearestFilter );
+		expect( isNearest( data ) ).toBe( false );
+		data.userData.__rayzeeImage = true;
+		expect( isNearest( data ) ).toBe( true );
+
+		const extractor = new GeometryExtractor();
+		const packed = extractor.createMaterialObject( new MeshStandardMaterial( { map: image } ) );
+		expect( packed.mapMatrix[ 2 ] ).toBe( 1 + NEAREST_CODE );
 
 	} );
 

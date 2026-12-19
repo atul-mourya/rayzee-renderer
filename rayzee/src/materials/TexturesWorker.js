@@ -358,6 +358,7 @@ async function processTextureChunkOptimized( textures, maxWidth, maxHeight, outp
 async function processSingleTextureOptimized( textureData, outputData, offset, maxWidth, maxHeight ) {
 
 	let imageBitmap;
+	const quality = textureData.nearest ? 'pixelated' : 'high';
 
 	if ( textureData.isDirect && textureData.bitmap ) {
 
@@ -390,7 +391,7 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 		imageBitmap = await createImageBitmap( imageData, {
 			resizeWidth: maxWidth,
 			resizeHeight: maxHeight,
-			resizeQuality: 'high',
+			resizeQuality: quality,
 			premultiplyAlpha: 'none',
 		} );
 
@@ -401,7 +402,7 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 		imageBitmap = await createImageBitmap( blob, {
 			resizeWidth: maxWidth,
 			resizeHeight: maxHeight,
-			resizeQuality: 'high',
+			resizeQuality: quality,
 			premultiplyAlpha: 'none',
 		} );
 
@@ -411,16 +412,18 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 
 	}
 
-	// Clear and draw to canvas
+	// Clear and draw to canvas: a nearest map's texels stay whole.
 	ctx.clearRect( 0, 0, maxWidth, maxHeight );
+	ctx.imageSmoothingEnabled = ! textureData.nearest;
 	ctx.drawImage( imageBitmap, 0, 0, maxWidth, maxHeight );
+	ctx.imageSmoothingEnabled = true;
 
 	// Get image data efficiently
 	const imageData = ctx.getImageData( 0, 0, maxWidth, maxHeight );
 
 	// Copy directly to the specified offset in output buffer
 	outputData.set( imageData.data, offset );
-	await restoreUnderAlpha( outputData, offset, maxWidth, maxHeight, imageBitmap );
+	await restoreUnderAlpha( outputData, offset, maxWidth, maxHeight, imageBitmap, undefined, quality );
 
 	// Every bitmap here is this worker's own copy.
 	imageBitmap.close();

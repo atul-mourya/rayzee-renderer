@@ -4,7 +4,7 @@
  */
 
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { ClampToEdgeWrapping, DataArrayTexture, DataTexture, LinearFilter, Mesh, MeshStandardMaterial, MirroredRepeatWrapping, PlaneGeometry, RepeatWrapping, Scene } from 'three';
+import { ClampToEdgeWrapping, DataArrayTexture, DataTexture, LinearFilter, Mesh, MeshStandardMaterial, MirroredRepeatWrapping, NearestFilter, PlaneGeometry, RepeatWrapping, Scene } from 'three';
 import { int, float, vec2, vec4, mat3, vec3 } from 'three/tsl';
 import { describeGPU, createRenderer, evaluate } from './gpu.js';
 import { sampleBucket, buildBucketTextureNodes, mapUV, processBump, NO_UV_AXES } from '@/core/shaders/TextureSampling.js';
@@ -57,7 +57,7 @@ describeGPU( 'texture wrap', () => {
 		const uv = new Float32Array( us.length * 4 );
 		us.forEach( ( u, i ) => uv.set( [ u, 0.5, 0, 0 ], i * 4 ) );
 		const out = new Float32Array( await evaluate( renderer, us.length, { uv: [ uv, 'vec4' ] }, 'vec4',
-			( { uv: at } ) => sampleBucket( buckets, int( 0 ), at.xy, code === null ? null : vec2( code, code ) ),
+			( { uv: at } ) => sampleBucket( buckets, int( 0 ), at.xy, code === null ? null : Array.isArray( code ) ? vec2( ...code ) : vec2( code, code ) ),
 			{ linearBuckets: buckets, wrapModes: true } ) );
 		return us.map( ( _, i ) => Math.round( out[ i * 4 ] * 255 ) );
 
@@ -89,6 +89,16 @@ describeGPU( 'texture wrap', () => {
 		// 1.125 → 0.875, 1.375 → 0.625, −0.125 → 0.125, 2.375 → 0.375, 1.0 and 2.0 hold the edge texels.
 		expect( await sample( [ 1.125, 1.375, - 0.125, 2.375, 0.375 ], 2 ) ).toEqual( [ 40, 30, 10, 20, 20 ] );
 		expect( await sample( [ 0.999, 1.001, 1.999, 2.001 ], 2 ) ).toEqual( [ 40, 40, 10, 10 ] );
+
+	} );
+
+	it( 'samples a nearest map\'s texels whole, under each wrap mode', async () => {
+
+		// s carries 4 for nearest.
+		expect( await sample( [ 0.49, 0.51, 0.26, 1.49, - 0.51 ], [ 4, 0 ] ) ).toEqual( [ 20, 30, 20, 20, 20 ] );
+		expect( ( await sample( [ 0.49 ], 0 ) )[ 0 ] ).not.toBe( 20 );
+		expect( await sample( [ 1.3, - 0.2, 0.99, 0.6 ], [ 5, 1 ] ) ).toEqual( [ 40, 10, 40, 30 ] );
+		expect( await sample( [ 1.13, 1.38, - 0.4 ], [ 6, 2 ] ) ).toEqual( [ 40, 30, 20 ] );
 
 	} );
 
@@ -168,6 +178,48 @@ describeGPU( 'texture wrap in a scene', () => {
 		} ).join( '' );
 
 	};
+
+	// The share of the plane's pixels that mix a 4×4 red and blue checker's colours, its map magnified by `filter`.
+	const mixed = async ( filter ) => {
+
+		const data = new Uint8Array( 16 * 4 );
+		for ( let i = 0; i < 16; i ++ ) data.set( ( ( i % 4 ) + ( i >> 2 ) ) % 2 ? [ 255, 0, 0, 255 ] : [ 0, 0, 255, 255 ], i * 4 );
+		const map = new DataTexture( data, 4, 4 );
+		map.userData.__rayzeeImage = true; // as Node's decoder makes an image: its filter is the file's
+		map.magFilter = filter;
+		map.wrapS = map.wrapT = RepeatWrapping;
+		map.needsUpdate = true;
+		// A big layer beside it: the 4×4 map is packed enlarged into its bucket.
+		const big = new DataTexture( new Uint8Array( 256 * 256 * 4 ).fill( 128 ), 256, 256 );
+		big.needsUpdate = true;
+		const plane = new Mesh( new PlaneGeometry( 2, 2 ), new MeshStandardMaterial( { color: 0x000000, emissive: 0xffffff, emissiveMap: map } ) );
+		const other = new Mesh( new PlaneGeometry( 0.1, 0.1 ), new MeshStandardMaterial( { map: big } ) );
+		other.position.set( 0, 0, - 10 );
+		await app.loadObject3D( new Scene().add( plane, other ), 'nearest' );
+		app.camera.position.set( 0, 0, 2.2 );
+		app.camera.lookAt( 0, 0, 0 );
+		await app.renderFrames( 4 );
+		const { data: pixels, width, height } = await app.renderToBuffer( { colorSpace: 'linear' } );
+		let both = 0, seen = 0;
+		for ( let y = height / 4; y < height * 3 / 4; y ++ ) for ( let x = width / 4; x < width * 3 / 4; x ++ ) {
+
+			const at = ( y * width + x ) * 4, r = pixels[ at ], b = pixels[ at + 2 ];
+			seen ++;
+			if ( Math.min( r, b ) > 0.1 * Math.max( r, b ) ) both ++;
+
+		}
+
+		return both / seen;
+
+	};
+
+	it( 'keeps a nearest map\'s texels sharp, as three.js does', async () => {
+
+		const nearest = await mixed( NearestFilter ), linear = await mixed( LinearFilter );
+		expect( linear ).toBeGreaterThan( 0.5 );
+		expect( nearest ).toBeLessThan( 0.2 );
+
+	}, 60000 );
 
 	it( 'repeats, clamps and mirrors a map as three.js does', async () => {
 

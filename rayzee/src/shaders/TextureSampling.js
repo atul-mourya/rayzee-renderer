@@ -52,14 +52,18 @@ const withBucket = ( buckets, packedIndex, fn ) => {
 
 };
 
-// `uv` under a map's wrap codes (0 repeat, 1 clamp to edge, 2 mirrored repeat; per axis) in a layer of `size` texels.
-// The arrays' sampler repeats, so clamping keeps half a texel inside: bilinear never reaches the opposite edge.
+// `uv` under a map's wrap codes (0 repeat, 1 clamp to edge, 2 mirrored repeat; per axis; s + 4 nearest) in a layer of
+// `size` texels. The arrays' sampler repeats, so clamping keeps half a texel inside: bilinear never reaches the
+// opposite edge. A nearest map lands on its texel's centre, which bilinear reads unblended.
 const wrapUV = /*@__PURE__*/ wgslFn( `
 	fn wrapUV( uv: vec2f, codes: vec2f, size: vec2f ) -> vec2f {
+		let nearest = codes.x > 3.5;
+		let modes = codes - vec2f( select( 0.0, 4.0, nearest ), 0.0 );
 		let h = vec2f( 0.5 ) / size;
 		let folded = vec2f( 1.0 ) - abs( uv - 2.0 * floor( uv * 0.5 ) - vec2f( 1.0 ) );
-		let inside = select( uv, folded, codes > vec2f( 1.5 ) );
-		return select( uv, clamp( inside, h, vec2f( 1.0 ) - h ), codes > vec2f( 0.5 ) );
+		let inside = select( uv, folded, modes > vec2f( 1.5 ) );
+		let wrapped = select( uv, clamp( inside, h, vec2f( 1.0 ) - h ), modes > vec2f( 0.5 ) );
+		return select( wrapped, ( floor( wrapped * size ) + 0.5 ) / size, vec2<bool>( nearest ) );
 	}
 ` );
 
@@ -173,7 +177,7 @@ const getTransformedUVUnwrapped = /*@__PURE__*/ wgslFn( `
 	}
 `, [ isIdentityTransform ] );
 
-/** `uv` through a map's transform; left unwrapped while some map clamps or mirrors (sampleBucket wraps it then). */
+/** `uv` through a map's transform; left unwrapped while some map clamps, mirrors or is nearest (sampleBucket wraps it then). */
 export const mapUV = Fn( ( [ uv, transform ], builder ) => ( usesWrapModes( builder )
 	? getTransformedUVUnwrapped( { uv, transform } )
 	: getTransformedUV( { uv, transform } ) ) );

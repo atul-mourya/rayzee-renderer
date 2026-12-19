@@ -424,6 +424,30 @@ describe( 'resampleRGBA8', () => {
 
 	} );
 
+	it( 'gives a nearest layer each texel\'s nearest source texel, whole, at any offset and flip', () => {
+
+		const sizes = [[ 1, 1 ], [ 3, 5 ], [ 4, 4 ], [ 100, 37 ]];
+		let seed = 11;
+		const random = () => ( seed = ( seed * 1103515245 + 12345 ) >>> 0 ) >>> 24;
+
+		for ( const [ sw, sh ] of sizes ) for ( const [ dw, dh ] of [[ 7, 3 ], [ 16, 16 ], [ 64, 20 ]] ) for ( const flipY of [ false, true ] ) for ( const offset of [ 8, 6 ] ) {
+
+			const layer = { data: Uint8Array.from( { length: sw * sh * 4 }, random ), width: sw, height: sh, flipY, nearest: true };
+			const actual = new Uint8Array( offset + dw * dh * 4 );
+			resampleRGBA8( layer, actual, offset, dw, dh );
+			for ( let y = 0; y < dh; y ++ ) for ( let x = 0; x < dw; x ++ ) {
+
+				const sx = Math.floor( ( x + 0.5 ) * sw / dw ), sy = Math.floor( ( y + 0.5 ) * sh / dh );
+				const row = flipY ? dh - 1 - y : y;
+				const got = Array.from( actual.subarray( offset + ( row * dw + x ) * 4, offset + ( row * dw + x ) * 4 + 4 ) );
+				expect( got ).toEqual( Array.from( layer.data.subarray( ( sy * sw + sx ) * 4, ( sy * sw + sx ) * 4 + 4 ) ) );
+
+			}
+
+		}
+
+	} );
+
 } );
 
 // An archive's EXR, HDR or PFM map arrives as float pixels; the arrays hold 8 bits.

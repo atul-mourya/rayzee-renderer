@@ -222,10 +222,16 @@ the shadow terminator, shadow-ray picking, sized lights and fog. CLAUDE.md keeps
   and 5, which a uv transform leaves 0 (`withWrapCodes`, `MaterialPacking.js`; a transform edit keeps them). The arrays'
   sampler repeats, so `sampleBucket` folds and clamps the coordinates itself, half a texel of the layer inside its edge;
   uvs are then left unwrapped (no `fract`). Extension maps read the colour map's, as they read its transform. Compiled
-  in only while some map clamps or mirrors (`wrapModes` in the build context, `MaterialDataManager.hasWrapModes()`): a
+  in only while some map clamps, mirrors or is nearest (`wrapModes` in the build context, `MaterialDataManager.hasWrapModes()`): a
   scene whose maps all repeat builds the same WGSL as before. ⚠️ three's `Texture` defaults to clamp: a texture the
   engine or the app makes to tile sets `RepeatWrapping` (PolyHaven maps, Ptex pages, the pbrt and USD importers).
-  `tests/gpu/textureWrap.test.js`.
+  `tests/gpu/textureWrap.test.js`. **Nearest** (`magFilter: NearestFilter`, `isNearest`): s carries `NEAREST_CODE` (4)
+  more; the map is packed without smoothing (`resizeQuality: 'pixelated'`, the worker's `imageSmoothingEnabled`, the
+  CPU's nearest resample) and `wrapUV` lands each lookup on its layer texel's centre, so bilinear reads it whole (each
+  texel's colour; enlarged by a factor that is not whole, its edges fall on the layer's texels). Extension maps follow
+  the colour map's flag, as its wrap. A
+  `DataTexture` starts nearest in three.js, meant for data: read linear unless `userData.__rayzeeImage` (Node's decoded
+  images, which take the file's filter).
 - **Displacement** (`shaders/Displacement.js`) — three.js's meaning: height = map × `displacementScale` + `displacementBias`,
   scene units, along the normal (packed at 49 and 51). No tessellation: Shade marches the height field from the base hit
   (a step per 4 texels crossed, 8–64 for camera rays, 16 for bounces) and shades with the marched UV and the field's slope

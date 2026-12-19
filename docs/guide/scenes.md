@@ -417,7 +417,9 @@ the app does after each of those controls.
 
 A map's `wrapS` / `wrapT` is read as three.js reads it: `RepeatWrapping`, `ClampToEdgeWrapping` (three's default for a
 `Texture` made in code) or `MirroredRepeatWrapping`. glTF's samplers and the importers set their own; a texture you make
-yourself and mean to tile needs `RepeatWrapping`, as in three.js. Changing a wrap mode needs `rebuildMaterials()`.
+yourself and mean to tile needs `RepeatWrapping`, as in three.js. A map with `magFilter: NearestFilter` (glTF's
+`NEAREST`, pixel art) keeps its texels whole, packed and sampled unblended; a `DataTexture`'s nearest, three's default
+for one, is read linear unless it is a decoded image. Changing either needs `rebuildMaterials()`.
 
 An `alphaMap` (OBJ's `map_d`, FBX and Rhino transparency maps) is read as three.js reads it: its green multiplies the
 colour map's alpha, shown only on a transparent or alpha-tested material. The engine packs the two as one image, placed
