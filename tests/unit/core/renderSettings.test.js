@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RenderSettings } from '@/core/RenderSettings.js';
 import { EngineEvents } from '@/core/EngineEvents.js';
+import { ENGINE_DEFAULTS } from '@/core/EngineDefaults.js';
+import { ISSUE_CODES } from '@/core/EngineIssues.js';
 
 describe( 'RenderSettings', () => {
 
@@ -380,6 +382,133 @@ describe( 'RenderSettings', () => {
 			expect( () => settings.define( 'maxBounces', { apply: vi.fn() } ) ).toThrow( /already defined/ );
 
 		} );
+
+	} );
+
+} );
+
+describe( 'RenderSettings, as the render sees it', () => {
+
+	// Any stage method a handler calls, at any depth, recorded (never a promise).
+	const stage = () => new Proxy( vi.fn(), { get: ( target, key ) => ( key in target || typeof key === 'symbol' || key === 'then' ? target[ key ] : ( target[ key ] = stage() ) ) } );
+	const other = {
+		integrator: 'bidirectional', shadowRays: 'all', renderLimitMode: 'time', backgroundColor: '#123456', fogColor: '#654321',
+		cameraProjection: 'orthographic', dofMode: 'physical', fogBounds: { min: [ - 1, 0, - 1 ], max: [ 1, 2, 1 ] }, fogFloor: 0.5,
+		panoramaLonRange: [ - 90, 90 ], panoramaLatRange: [ - 45, 45 ], pixelFilter: 'triangle',
+	};
+	const away = ( key, d ) => ( key in other ? other[ key ] : typeof d === 'boolean' ? ! d : d + 1 );
+	// What changes no pixel already traced: where focus lands is set per frame, the limits say when to stop, the rest
+	// apply at the next build or load.
+	const KEEPS_RENDER = [ 'focusDistance', 'convergenceOverlay', 'interactionModeEnabled', 'maxSamples', 'renderTimeLimit',
+		'wavefrontSortMaterials', 'maxTextureSize', 'areaLightIntensityScale', 'hardwareRayTracing' ];
+
+	function bound( options ) {
+
+		const settings = new RenderSettings( ENGINE_DEFAULTS, options );
+		const pathTracer = stage(), compositor = stage(), resetCallback = vi.fn();
+		settings.bind( { stages: { pathTracer, compositor }, resetCallback, reconcileCompletion: vi.fn(), applyExposure: vi.fn(), onCameraProjection: vi.fn(), onFogBounds: vi.fn() } );
+		return { settings, pathTracer, compositor, resetCallback };
+
+	}
+
+	it( 'restarts the render for every setting that changes the picture, and for no other', () => {
+
+		const { settings, resetCallback } = bound();
+		// The overlay restarts by itself when adaptive sampling was off (below): here it is on.
+		settings.set( 'useAdaptiveSampling', true, { reset: false } );
+		const restarted = [];
+		for ( const [ key, d ] of Object.entries( ENGINE_DEFAULTS ) ) {
+
+			if ( key === 'useAdaptiveSampling' ) continue;
+			resetCallback.mockClear();
+			settings.set( key, away( key, d ) );
+			if ( resetCallback.mock.calls.length ) restarted.push( key );
+
+		}
+
+		const expected = Object.keys( ENGINE_DEFAULTS ).filter( ( key ) => key !== 'useAdaptiveSampling' && ! KEEPS_RENDER.includes( key ) );
+		expect( restarted.sort() ).toEqual( expected.sort() );
+		// And the switch used above, by itself.
+		resetCallback.mockClear();
+		settings.set( 'useAdaptiveSampling', false );
+		expect( resetCallback ).toHaveBeenCalledOnce();
+
+	} );
+
+	it( 'restarts for the convergence overlay only where adaptive sampling kept no history', () => {
+
+		const { settings, resetCallback } = bound();
+		settings.set( 'useAdaptiveSampling', false, { reset: false } );
+		settings.set( 'convergenceOverlay', true );
+		expect( resetCallback ).toHaveBeenCalledOnce();
+		settings.set( 'convergenceOverlay', false );
+		settings.set( 'useAdaptiveSampling', true, { reset: false } );
+		resetCallback.mockClear();
+		settings.set( 'convergenceOverlay', true );
+		expect( resetCallback ).not.toHaveBeenCalled();
+
+	} );
+
+	it( 'hands a panorama its ranges in radians, and every guarded number a safe one', () => {
+
+		const { settings, pathTracer } = bound();
+		settings.set( 'panoramaLonRange', [ - 90, 180 ] );
+		const [ , lon ] = pathTracer.setUniform.mock.calls.find( ( [ name ] ) => name === 'panoLonRange' );
+		expect( lon.toArray().map( ( v ) => + v.toFixed( 9 ) ) ).toEqual( [ - Math.PI / 2, Math.PI ].map( ( v ) => + v.toFixed( 9 ) ) );
+
+		const sent = ( name ) => pathTracer.setUniform.mock.calls.filter( ( [ n ] ) => n === name ).at( - 1 )[ 1 ];
+		for ( const [ key, uniform ] of [[ 'sampleClamp', 'sampleClamp' ], [ 'pixelFilterRadius', 'pixelFilterRadius' ], [ 'fogDensity', 'fogDensity' ], [ 'fogHeightFalloff', 'fogHeightFalloff' ], [ 'fogAnisotropy', 'fogAnisotropy' ]] ) {
+
+			settings.set( key, 'not a number' );
+			expect( sent( uniform ), key ).toBe( 0 );
+			settings.set( key, - 3 );
+			expect( sent( uniform ), key ).toBe( key === 'fogAnisotropy' ? - 0.95 : 0 );
+
+		}
+
+		// Too faint to tell from isotropic: drawn as isotropic, so evaluated as it.
+		settings.set( 'fogAnisotropy', 0.0005 );
+		expect( sent( 'fogAnisotropy' ) ).toBe( 0 );
+		settings.set( 'fogAnisotropy', 0.001 );
+		expect( sent( 'fogAnisotropy' ) ).toBe( 0.001 );
+
+	} );
+
+	it( 'tells of each change in a batch unless silent, and restarts once only where one of them restarts', () => {
+
+		const { settings, resetCallback } = bound();
+		const changed = vi.fn();
+		settings.addEventListener( EngineEvents.SETTING_CHANGED, changed );
+
+		settings.setMany( { exposure: 2, saturation: 0.5 } );
+		expect( changed.mock.calls.map( ( [ e ] ) => [ e.key, e.value ] ) ).toEqual( [[ 'exposure', 2 ], [ 'saturation', 0.5 ]] );
+		expect( resetCallback ).toHaveBeenCalledOnce();
+
+		changed.mockClear();
+		resetCallback.mockClear();
+		settings.setMany( { maxSamples: 99, renderTimeLimit: 5 } );
+		expect( resetCallback ).not.toHaveBeenCalled();
+		settings.setMany( { exposure: 3 }, { silent: true } );
+		expect( changed ).toHaveBeenCalledTimes( 2 );
+
+	} );
+
+	it( 'reports a key it does not know, once stored', () => {
+
+		const issues = { record: vi.fn() };
+		const { settings } = bound( { issues } );
+		settings.set( 'maxBounce', 4 );
+		expect( issues.record ).toHaveBeenCalledWith( ISSUE_CODES.SETTING_UNKNOWN_KEY, expect.stringContaining( 'maxBounce' ), expect.anything() );
+		expect( settings.get( 'maxBounce' ) ).toBe( 4 );
+
+	} );
+
+	it( 'gives a key another layer defines no value until it has one', () => {
+
+		const settings = new RenderSettings( ENGINE_DEFAULTS );
+		settings.define( 'layerOnly', { apply: vi.fn() } );
+		expect( settings.get( 'layerOnly' ) ).toBeUndefined();
+		expect( settings.getEffective() ).not.toHaveProperty( 'layerOnly' );
 
 	} );
 

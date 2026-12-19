@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { DirectionalLight, Group, Object3D, PointLight, RectAreaLight, Scene, SpotLight } from 'three';
+import { DirectionalLight, Group, MathUtils, Object3D, PointLight, RectAreaLight, Scene, SpotLight } from 'three';
 import { LightManager } from '@/core/lights/LightManager.js';
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -381,6 +381,8 @@ describe( 'LightManager in a three.js scene', () => {
 		aim.position.set( 0, - 1, 0 );
 		model.updateMatrixWorld( true );
 		expect( manager.followSources( [ panel, spot ] ) ).toBe( true );
+		// The aim's world matrix too: three reads a spot's direction from it.
+		expect( spotCopy.target.matrixWorld.elements.slice( 12, 15 ) ).toEqual( [ 5, - 3, 0 ] );
 
 		expect( panelCopy.position.toArray() ).toEqual( [ 5, 0, 0 ] );
 		expect( [ panelCopy.width, panelCopy.height ] ).toEqual( [ 3, 9 ] );
@@ -706,6 +708,124 @@ describe( 'LightManager in a three.js scene', () => {
 
 		panel.lookAt( ...described.target );
 		expect( panel.quaternion.angleTo( facing ) ).toBeLessThan( 1e-6 );
+
+	} );
+
+	it( 'adds each kind where it shows, named by count, aimed, with the emission defaults, and restarts the render', () => {
+
+		const onReset = vi.fn();
+		const { scene, tracer, manager } = setup( { onReset } );
+		const added = [ 'PointLight', 'SpotLight', 'DirectionalLight', 'RectAreaLight' ].map( ( type ) => manager.getLight( manager.addLight( type ).uuid ) );
+		const [ point, spot, sun, panel ] = added;
+
+		expect( added.map( ( l ) => l.name ) ).toEqual( [ 'Point 1', 'Spot 2', 'Directional 3', 'RectArea 4' ] );
+		expect( added.map( ( l ) => l.position.toArray() ) ).toEqual( [[ 0, 2, 0 ], [ 0, 1, 0 ], [ 1, 1, 1 ], [ 0, 2, 0 ]] );
+		expect( spot.angle ).toBeCloseTo( Math.PI / 12, 12 );
+		expect( spot.target.parent ).toBe( scene );
+		// The panel faces −Z after lookAt: down at the origin (three nudges a straight-down aim by 1e-4).
+		manager.getLights()[ 3 ].target.forEach( ( v, i ) => expect( v ).toBeCloseTo( [ 0, 1, 0 ][ i ], 3 ) );
+		expect( panel.userData ).toMatchObject( { normalize: true, spread: Math.PI, shape: 'rectangle' } );
+		for ( const light of [ point, spot, sun, panel ] ) expect( light.userData ).toMatchObject( { temperature: 6500, useTemperature: false, exposure: 0 } );
+		expect( onReset ).toHaveBeenCalledTimes( 4 );
+		expect( tracer.updateLights ).toHaveBeenCalledTimes( 4 );
+
+	} );
+
+	it( 'tells the path tracer and restarts when a light goes or all do, the helpers cleared', () => {
+
+		const onReset = vi.fn();
+		const { scene, helpers, tracer, manager } = setup( { onReset } );
+		const a = manager.addLight( 'PointLight' ), b = manager.addLight( 'SpotLight' );
+		[ onReset, tracer.updateLights, helpers.clear ].forEach( ( f ) => f.mockClear() );
+
+		manager.removeLight( a.uuid );
+		expect( tracer.updateLights ).toHaveBeenCalledOnce();
+		expect( onReset ).toHaveBeenCalledOnce();
+
+		manager.clearLights();
+		expect( lightsOf( scene ) ).toEqual( [] );
+		expect( scene.getObjectByProperty( 'uuid', b.uuid ) ).toBeUndefined();
+		expect( helpers.clear ).toHaveBeenCalledOnce();
+		expect( tracer.updateLights ).toHaveBeenCalledTimes( 2 );
+		expect( onReset ).toHaveBeenCalledTimes( 2 );
+
+	} );
+
+	it( 'restores saved lights with the helpers redrawn, the path tracer told and the render restarted', () => {
+
+		const onReset = vi.fn();
+		const { helpers, tracer, manager } = setup( { onReset } );
+		manager.addLight( 'PointLight' );
+		const records = JSON.parse( JSON.stringify( manager.serialize() ) );
+		manager.showHelpers( true );
+		[ onReset, tracer.updateLights, helpers.clear, helpers.sync ].forEach( ( f ) => f.mockClear() );
+
+		manager.restore( records );
+
+		expect( helpers.clear ).toHaveBeenCalled();
+		expect( helpers.sync ).toHaveBeenCalled();
+		expect( tracer.updateLights ).toHaveBeenCalled();
+		expect( onReset ).toHaveBeenCalledOnce();
+
+	} );
+
+	it( 'keeps no model light from a model since replaced, and lets go of its callbacks when disposed', () => {
+
+		const onReset = vi.fn(), onLightRemoved = vi.fn();
+		const { manager } = setup( { onReset, onLightRemoved } );
+		const first = new Scene().add( new PointLight() );
+		manager.transferSceneLights( first );
+		const second = new Scene().add( new SpotLight() );
+		manager.transferSceneLights( second );
+
+		expect( [ ...manager._copies.keys() ] ).toEqual( [ second.children[ 0 ] ] );
+		manager.dispose();
+		expect( manager._onReset ).toBeNull();
+		expect( manager._onLightRemoved ).toBeNull();
+
+	} );
+
+	it( 'follows a light with no target, and redraws shown helpers when a model\'s lights come in', () => {
+
+		const { scene, helpers, manager } = setup();
+		manager.showHelpers( true );
+		helpers.sync.mockClear();
+		const model = new Scene();
+		const lamp = new PointLight();
+		model.add( lamp );
+		manager.transferSceneLights( model );
+		expect( helpers.sync ).toHaveBeenLastCalledWith( lightsOf( scene ) );
+
+		lamp.position.set( 0, 4, 0 );
+		model.updateMatrixWorld( true );
+		expect( manager.followSources( [ lamp ] ) ).toBe( true );
+		expect( lightsOf( scene )[ 0 ].position.toArray() ).toEqual( [ 0, 4, 0 ] );
+
+	} );
+
+	it( 'describes each kind for the light panel: a spot light\'s cone in degrees, aim, range and falloff, a bulb\'s, a panel\'s defaults', () => {
+
+		const { scene, manager } = setup();
+		const spot = new SpotLight( 0xffffff, 10, 8, Math.PI / 6, 0.25, 1.5 );
+		spot.target.position.set( 1, 0, 2 );
+		const bulb = new PointLight( 0xffffff, 3, 5, 0 );
+		const panel = new RectAreaLight( 0xffffff, 1, 2, 3 );
+		const sun = new DirectionalLight();
+		sun.userData.angle = MathUtils.degToRad( 0.5 );
+		scene.add( spot, bulb, panel, sun );
+
+		const [ s, b, p, d ] = manager.getLights();
+		expect( s ).toMatchObject( { target: [ 1, 0, 2 ], distance: 8, penumbra: 0.25, decay: 1.5 } );
+		expect( s.angle ).toBeCloseTo( 30, 9 );
+		// Decay 0 is no falloff, not "unset".
+		expect( b ).toMatchObject( { distance: 5, decay: 0, angle: 0 } );
+		expect( p ).toMatchObject( { normalize: true, spread: 180, shape: 'rectangle', width: 2, height: 3 } );
+		expect( d.angle ).toBeCloseTo( 0.5, 9 );
+		// A sun has a target too, but no cone, range or falloff; a model's light has no emission settings yet.
+		expect( d ).not.toHaveProperty( 'penumbra' );
+		expect( d ).toMatchObject( { temperature: 6500, useTemperature: false, exposure: 0 } );
+		spot.decay = 0;
+		expect( manager.getLights()[ 0 ].decay ).toBe( 0 );
 
 	} );
 
