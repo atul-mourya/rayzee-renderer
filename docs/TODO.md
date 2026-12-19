@@ -15,7 +15,8 @@
   Safari kills the page and closes its window); a fresh page loads it in 52–58 s. Check the app's reload of a large scene
 
 ### Follow-ups from the Rust/WebAssembly night (2026-11-11)
-- [ ] Find why Firefox's `extraction` is 2–2.5× and its first frame 2.4–4× Chrome's (`bench:load -- --firefox`, 2026-11-14)
+- [ ] Firefox: translucent glTF images and archive images still decode one at a time (its `ImageDecoder` premultiplies)
+- [ ] Firefox: geometry extraction takes 2–2.4× Chrome's (crown 493 against 204 ms); `packNormalOct` alone is not it
 - [ ] Chrome: decode a zipped image from its bytes, not `createImageBitmap( new Blob( [ bytes ] ) )`
 - [ ] Moana island phases (Chrome, textured): USD read 30 s, USD build 50 s, extraction + BLAS 57 s, placing and
   measuring copies 11 s, grouping 12 s, top-level tree 12 s, writing the tree 8 s, assembling 10 s, copy records

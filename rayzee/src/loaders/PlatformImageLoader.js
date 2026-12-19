@@ -1,7 +1,8 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, LoaderUtils, RGBAFormat, Texture, UnsignedByteType } from 'three';
-import { getPlatform } from '../Platform.js';
+import { createWorker, getPlatform, hardwareThreads, hasWorkers } from '../Platform.js';
 import { setImageReader } from '../materials/TextureCreator.js';
 import { straightBitmap } from '../materials/UnpremultipliedPixels.js';
+import ImageDecodeWorker from './ImageDecodeWorker.js?worker&inline';
 
 // Enough of a file for the size of nearly any PNG or JPEG; JPEG metadata before the frame header can run long.
 export const IMAGE_HEADER_BYTES = 256 * 1024;
@@ -13,6 +14,136 @@ function mimeTypeOf( def ) {
 	if ( def.mimeType ) return def.mimeType;
 	if ( def.uri?.startsWith( 'data:' ) ) return def.uri.slice( 5, def.uri.indexOf( ';' ) );
 	return MIME_BY_EXTENSION.find( ( [ pattern ] ) => pattern.test( def.uri ?? '' ) )?.[ 1 ] ?? 'image/png';
+
+}
+
+// Firefox decodes createImageBitmap images one at a time, from the page or any number of workers; its ImageDecoder runs
+// in parallel across workers.
+const serialBitmapDecode = () => typeof navigator !== 'undefined' && /\bFirefox\//.test( navigator.userAgent ?? '' );
+const DECODE_IDLE_MS = 5000;
+
+const decodes = { workers: [], idle: [], queue: [], waiting: new Map(), next: 0, closer: null, broken: false };
+
+/** Whether an image of `type` is decoded in workers here: a PNG or JPEG, where createImageBitmap decodes one at a time. */
+export function decodesInWorkers( type ) {
+
+	return ! decodes.broken && ( type === 'image/png' || type === 'image/jpeg' ) && typeof ImageDecoder !== 'undefined' && hasWorkers() && serialBitmapDecode();
+
+}
+
+// A worker that cannot start or fails takes the pool with it for the session: every image decodes on the page.
+function breakPool() {
+
+	decodes.broken = true;
+	for ( const job of [ ...decodes.waiting.values(), ...decodes.queue ] ) job.resolve( null );
+	decodes.waiting.clear();
+	decodes.queue = [];
+	for ( const w of decodes.workers ) w.terminate();
+	decodes.workers = [];
+	decodes.idle = [];
+
+}
+
+function runDecodes() {
+
+	clearTimeout( decodes.closer );
+	if ( decodes.broken ) return;
+	while ( decodes.queue.length > 0 ) {
+
+		let worker = decodes.idle.pop();
+		if ( ! worker && decodes.workers.length < Math.max( 1, Math.min( 6, hardwareThreads() - 1 ) ) ) {
+
+			try {
+
+				worker = createWorker( ImageDecodeWorker );
+
+			} catch {
+
+				breakPool();
+				return;
+
+			}
+
+			worker.onmessage = ( { data } ) => {
+
+				const job = decodes.waiting.get( data.id );
+				decodes.waiting.delete( data.id );
+				job?.resolve( data.error || data.translucent ? null : data );
+				decodes.idle.push( worker );
+				runDecodes();
+
+			};
+
+			worker.onerror = ( event ) => {
+
+				event?.preventDefault?.();
+				breakPool();
+
+			};
+
+			decodes.workers.push( worker );
+
+		}
+
+		if ( ! worker ) return;
+		const job = decodes.queue.shift();
+		decodes.waiting.set( job.id, job );
+		worker.postMessage( { id: job.id, bytes: job.bytes, type: job.type }, [ job.bytes ] );
+
+	}
+
+	if ( decodes.waiting.size === 0 ) decodes.closer = setTimeout( () => {
+
+		for ( const w of decodes.workers ) w.terminate();
+		decodes.workers = [];
+		decodes.idle = [];
+
+	}, DECODE_IDLE_MS );
+
+}
+
+/** `bytes` decoded opaque in a worker, `{ data, width, height }`; null where it has alpha or failed (decode it here). */
+function decodeInWorker( bytes, type ) {
+
+	if ( decodes.broken ) return Promise.resolve( null );
+	return new Promise( ( resolve ) => {
+
+		decodes.queue.push( { id: decodes.next ++, bytes, type, resolve } );
+		runDecodes();
+
+	} );
+
+}
+
+/**
+ * `blob` as an ImageBitmap, as createImageBitmap( blob, options ) makes it (colorSpaceConversion 'none'), decoded in a
+ * worker where the browser would decode it on its own one at a time. Only an `upright` image (storedUpright) goes there:
+ * ImageDecoder applies no orientation.
+ */
+export async function decodeImageBitmap( blob, options = {}, upright = false ) {
+
+	if ( upright && decodesInWorkers( blob.type ) ) {
+
+		const image = await decodeInWorker( await blob.arrayBuffer(), blob.type );
+		if ( image ) {
+
+			try {
+
+				const pixels = new ImageData( new Uint8ClampedArray( image.data.buffer, image.data.byteOffset, image.data.byteLength ), image.width, image.height );
+				return await createImageBitmap( pixels, { premultiplyAlpha: 'none', ...( options.imageOrientation === 'flipY' && { imageOrientation: 'flipY' } ) } );
+
+			} catch { /* decoded on the page below */ } finally {
+
+				// Freed now: left to the collector, a model's pixels were collected during the shader compile.
+				image.data.buffer.transfer?.( 0 );
+
+			}
+
+		}
+
+	}
+
+	return createImageBitmap( blob, { ...options, colorSpaceConversion: 'none' } );
 
 }
 
@@ -56,16 +187,34 @@ const turns = ( orientation ) => ! ( orientation >= 1 && orientation <= 4 );
  */
 export function imageHeaderSize( bytes ) {
 
+	const header = readHeader( bytes );
+	return header && { width: header.width, height: header.height };
+
+}
+
+/** Whether an image is stored as shown: its header read and its orientation, if it names one, 1 (none of 2–8 applied). */
+export const storedUpright = ( bytes ) => readHeader( bytes )?.orientation === 1;
+
+// imageHeaderSize's reading, with the EXIF orientation (1 where none is named).
+function readHeader( bytes ) {
+
 	const u32 = ( i ) => ( ( bytes[ i ] << 24 ) | ( bytes[ i + 1 ] << 16 ) | ( bytes[ i + 2 ] << 8 ) | bytes[ i + 3 ] ) >>> 0;
 	const u16 = ( i ) => ( bytes[ i ] << 8 ) | bytes[ i + 1 ];
 	const tag = ( i, name ) => String.fromCharCode( bytes[ i ], bytes[ i + 1 ], bytes[ i + 2 ], bytes[ i + 3 ] ) === name;
 
 	if ( bytes.length >= 24 && u32( 0 ) === 0x89504E47 && tag( 12, 'IHDR' ) ) {
 
+		let orientation = 1;
 		for ( let i = 8; i + 8 <= bytes.length; i += 12 + u32( i ) ) {
 
-			if ( tag( i + 4, 'eXIf' ) && turns( exifOrientation( bytes, i + 8, i + 8 + u32( i ) ) ) ) return null;
-			if ( tag( i + 4, 'IDAT' ) ) return { width: u32( 16 ), height: u32( 20 ) };
+			if ( tag( i + 4, 'eXIf' ) ) {
+
+				orientation = exifOrientation( bytes, i + 8, i + 8 + u32( i ) );
+				if ( turns( orientation ) ) return null;
+
+			}
+
+			if ( tag( i + 4, 'IDAT' ) ) return { width: u32( 16 ), height: u32( 20 ), orientation };
 
 		}
 
@@ -79,7 +228,7 @@ export function imageHeaderSize( bytes ) {
 		if ( tag( 12, 'VP8 ' ) ) {
 
 			if ( bytes.length < 30 || bytes[ 23 ] !== 0x9D || bytes[ 24 ] !== 0x01 || bytes[ 25 ] !== 0x2A ) return null;
-			return { width: le16( 26 ) & 0x3FFF, height: le16( 28 ) & 0x3FFF };
+			return { width: le16( 26 ) & 0x3FFF, height: le16( 28 ) & 0x3FFF, orientation: 1 };
 
 		}
 
@@ -87,16 +236,17 @@ export function imageHeaderSize( bytes ) {
 
 			if ( bytes.length < 25 || bytes[ 20 ] !== 0x2F ) return null;
 			const bits = ( le16( 21 ) | ( le16( 23 ) << 16 ) ) >>> 0;
-			return { width: ( bits & 0x3FFF ) + 1, height: ( ( bits >>> 14 ) & 0x3FFF ) + 1 };
+			return { width: ( bits & 0x3FFF ) + 1, height: ( ( bits >>> 14 ) & 0x3FFF ) + 1, orientation: 1 };
 
 		}
 
 		if ( ! tag( 12, 'VP8X' ) || bytes.length < 30 || bytes[ 20 ] & 0x08 ) return null;
-		return { width: ( le16( 24 ) | ( bytes[ 26 ] << 16 ) ) + 1, height: ( le16( 27 ) | ( bytes[ 29 ] << 16 ) ) + 1 };
+		return { width: ( le16( 24 ) | ( bytes[ 26 ] << 16 ) ) + 1, height: ( le16( 27 ) | ( bytes[ 29 ] << 16 ) ) + 1, orientation: 1 };
 
 	}
 
 	if ( bytes.length < 4 || u16( 0 ) !== 0xFFD8 ) return null;
+	let orientation = 1;
 	for ( let i = 2; i + 4 <= bytes.length; ) {
 
 		if ( bytes[ i ] !== 0xFF ) return null;
@@ -115,10 +265,16 @@ export function imageHeaderSize( bytes ) {
 
 		}
 
-		if ( marker === 0xE1 && i + 10 <= bytes.length && tag( i + 4, 'Exif' ) && turns( exifOrientation( bytes, i + 10, i + 2 + u16( i + 2 ) ) ) ) return null;
+		if ( marker === 0xE1 && i + 10 <= bytes.length && tag( i + 4, 'Exif' ) ) {
+
+			orientation = exifOrientation( bytes, i + 10, i + 2 + u16( i + 2 ) );
+			if ( turns( orientation ) ) return null;
+
+		}
+
 		if ( marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC ) {
 
-			return i + 9 <= bytes.length ? { width: u16( i + 7 ), height: u16( i + 5 ) } : null;
+			return i + 9 <= bytes.length ? { width: u16( i + 7 ), height: u16( i + 5 ), orientation } : null;
 
 		}
 
@@ -291,7 +447,8 @@ async function rereadableImage( bytes, read, def, onFailure ) {
 
 	}
 
-	setImageReader( texture, () => read( null ).then( ( t ) => t.image ), { resident: ! size } );
+	const upright = storedUpright( bytes );
+	setImageReader( texture, () => read( null, upright ).then( ( t ) => t.image ), { resident: ! size } );
 	if ( def.extras && typeof def.extras === 'object' ) Object.assign( texture.userData, def.extras );
 	texture.userData.mimeType = mimeTypeOf( def );
 	return texture;
@@ -313,11 +470,10 @@ export function browserImagesPlugin( parser, onFailure = null ) {
 
 		const promise = imageBlob( this, def, loader ).then( async ( blob ) => {
 
-			const read = async ( size ) => {
+			const read = async ( size, upright = false ) => {
 
-				const options = { ...loader.options, colorSpaceConversion: 'none' };
-				const bitmap = size ? null : await createImageBitmap( blob, options );
-				const texture = new Texture( bitmap ? ( options.premultiplyAlpha === 'none' ? straightBitmap( bitmap ) : bitmap ) : { ...size, data: null } );
+				const bitmap = size ? null : await decodeImageBitmap( blob, loader.options, upright );
+				const texture = new Texture( bitmap ? ( loader.options.premultiplyAlpha === 'none' ? straightBitmap( bitmap ) : bitmap ) : { ...size, data: null } );
 				texture.needsUpdate = true;
 				return texture;
 

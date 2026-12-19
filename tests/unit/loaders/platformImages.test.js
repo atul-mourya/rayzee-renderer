@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { configurePlatform, hasImageDecoder } from '@/core/Platform.js';
-import { platformImagesPlugin, missingImageDecoderPlugin, loadPlatformImage, imageHeaderSize, browserImagesPlugin } from '@/core/loaders/PlatformImageLoader.js';
+import { platformImagesPlugin, missingImageDecoderPlugin, loadPlatformImage, imageHeaderSize, storedUpright, browserImagesPlugin } from '@/core/loaders/PlatformImageLoader.js';
 import { holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
 import { isNearest } from '@/core/materials/MaterialPacking.js';
 import { LinearFilter, NearestFilter } from 'three';
@@ -264,6 +264,22 @@ describe( 'an image\'s size from its header', () => {
 			expect( imageHeaderSize( jpeg( 300, 200, { before: [[ 0xE1, [ ...ascii( 'Exif' ), 0, 0, ...exif( orientation, false ) ]]] } ) ) ).toBeNull();
 
 		}
+
+	} );
+
+	it( 'calls an image stored as shown only where no orientation but 1 is named: a mirror or half turn keeps its size', () => {
+
+		for ( const [ orientation, upright ] of [[ 1, true ], [ null, true ], [ 2, false ], [ 3, false ], [ 4, false ], [ 6, false ]] ) {
+
+			expect( storedUpright( png( 300, 200, [[ 'eXIf', exif( orientation ) ]] ) ), `PNG ${orientation}` ).toBe( upright );
+			expect( storedUpright( jpeg( 300, 200, { before: [[ 0xE1, [ ...ascii( 'Exif' ), 0, 0, ...exif( orientation, false ) ]]] } ) ), `JPEG ${orientation}` ).toBe( upright );
+
+		}
+
+		expect( storedUpright( png( 8, 8 ) ) ).toBe( true );
+		expect( storedUpright( jpeg( 8, 8 ) ) ).toBe( true );
+		expect( storedUpright( webp( 'VP8L', 8, 8 ) ) ).toBe( true );
+		expect( storedUpright( png( 8, 8 ).subarray( 0, 30 ) ) ).toBe( false );
 
 	} );
 
