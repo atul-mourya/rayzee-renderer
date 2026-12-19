@@ -60,7 +60,8 @@ async function captureThumbnail( app ) {
 		const image = new ImageData( new Uint8ClampedArray( data.buffer, data.byteOffset, data.length ), width, height, { colorSpace: picture.displayColorSpace === 'display-p3' ? 'display-p3' : 'srgb' } );
 		const scale = Math.min( 1, THUMB_EDGE / Math.max( width, height ) );
 		const w = Math.max( 1, Math.round( width * scale ) ), h = Math.max( 1, Math.round( height * scale ) );
-		const bitmap = await createImageBitmap( image, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' } );
+		// Premultiplied: Firefox's high resize of straight pixels raises each alpha to the brightest colour channel.
+		const bitmap = await createImageBitmap( image, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high', premultiplyAlpha: 'premultiply' } );
 		const out = new OffscreenCanvas( w, h );
 		out.getContext( '2d', { willReadFrequently: true } ).drawImage( bitmap, 0, 0, w, h );
 		bitmap.close();

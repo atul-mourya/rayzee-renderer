@@ -1,4 +1,5 @@
 import { TEXTURE_CONSTANTS, alignBucketWidth } from './TextureBuckets.js';
+import { resizedBitmap } from './ResampleRGBA8.js';
 import { prepareExactReads, restoreUnderAlpha } from './UnpremultipliedPixels.js';
 
 let canvas, ctx;
@@ -45,7 +46,7 @@ function handleStream( msg ) {
 		context.drawImage( msg.bitmap, 0, 0 );
 		const offset = width * height * 4 * msg.index;
 		data.set( context.getImageData( 0, 0, width, height ).data, offset );
-		stream.restoring = restoring.then( () => restoreUnderAlpha( data, offset, width, height, msg.bitmap ) ).catch( () => false ).finally( () => {
+		stream.restoring = restoring.then( () => ! msg.premultiplied && restoreUnderAlpha( data, offset, width, height, msg.bitmap ) ).catch( () => false ).finally( () => {
 
 			msg.bitmap.close();
 			host.postMessage( { stream: 'ack', index: msg.index } );
@@ -369,7 +370,7 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 			const { thumbnail } = textureData;
 			if ( thumbnail ) {
 
-				await createImageBitmap( textureData.bitmap, { resizeWidth: thumbnail.width, resizeHeight: thumbnail.height, resizeQuality: 'medium', premultiplyAlpha: 'none' } )
+				await resizedBitmap( textureData.bitmap, thumbnail.width, thumbnail.height, { resizeQuality: 'medium', premultiplyAlpha: 'none' } )
 					.then( ( bitmap ) => thumbnails.push( { id: thumbnail.id, bitmap } ), () => {} );
 
 			}
@@ -388,23 +389,13 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 			textureData.height
 		);
 
-		imageBitmap = await createImageBitmap( imageData, {
-			resizeWidth: maxWidth,
-			resizeHeight: maxHeight,
-			resizeQuality: quality,
-			premultiplyAlpha: 'none',
-		} );
+		imageBitmap = await resizedBitmap( imageData, maxWidth, maxHeight, { resizeQuality: quality, premultiplyAlpha: 'none' } );
 
 	} else if ( textureData.isBlob ) {
 
 		// Legacy blob processing (fallback)
 		const blob = new Blob( [ textureData.data ] );
-		imageBitmap = await createImageBitmap( blob, {
-			resizeWidth: maxWidth,
-			resizeHeight: maxHeight,
-			resizeQuality: quality,
-			premultiplyAlpha: 'none',
-		} );
+		imageBitmap = await resizedBitmap( blob, maxWidth, maxHeight, { resizeQuality: quality, premultiplyAlpha: 'none' } );
 
 	} else {
 
@@ -581,11 +572,7 @@ async function processWithOffscreenOptimized( textures, maxTextureSize ) {
 
 				// Create ImageBitmap from blob data
 				const blob = new Blob( [ textureData.data ] );
-				imageBitmap = await createImageBitmap( blob, {
-					resizeWidth: maxWidth,
-					resizeHeight: maxHeight,
-					resizeQuality: 'high'
-				} );
+				imageBitmap = await resizedBitmap( blob, maxWidth, maxHeight, { resizeQuality: 'high' } );
 
 			} else {
 
@@ -595,11 +582,7 @@ async function processWithOffscreenOptimized( textures, maxTextureSize ) {
 					textureData.width,
 					textureData.height
 				);
-				imageBitmap = await createImageBitmap( imageData, {
-					resizeWidth: maxWidth,
-					resizeHeight: maxHeight,
-					resizeQuality: 'high'
-				} );
+				imageBitmap = await resizedBitmap( imageData, maxWidth, maxHeight, { resizeQuality: 'high' } );
 
 			}
 
@@ -675,11 +658,7 @@ async function processWithImageBitmapBatch( textures, maxTextureSize ) {
 			if ( textureData.isBlob ) {
 
 				const blob = new Blob( [ textureData.data ] );
-				bitmapPromise = createImageBitmap( blob, {
-					resizeWidth: maxWidth,
-					resizeHeight: maxHeight,
-					resizeQuality: 'high'
-				} );
+				bitmapPromise = resizedBitmap( blob, maxWidth, maxHeight, { resizeQuality: 'high' } );
 
 			} else {
 
@@ -688,11 +667,7 @@ async function processWithImageBitmapBatch( textures, maxTextureSize ) {
 					textureData.width,
 					textureData.height
 				);
-				bitmapPromise = createImageBitmap( imageData, {
-					resizeWidth: maxWidth,
-					resizeHeight: maxHeight,
-					resizeQuality: 'high'
-				} );
+				bitmapPromise = resizedBitmap( imageData, maxWidth, maxHeight, { resizeQuality: 'high' } );
 
 			}
 

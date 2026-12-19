@@ -4,7 +4,7 @@ import { alignBucketWidth, TEXTURE_CONSTANTS, planTextureBuckets, getTextureBuck
 import { packMaterial, isNearest } from './MaterialPacking.js';
 import TexturesWorker from './TexturesWorker.js?worker&inline';
 import PackWorker from './PackWorker.js?worker&inline';
-import { resampleRGBA8 } from './ResampleRGBA8.js';
+import { resampleRGBA8, resizedBitmap, resizedPremultiplied } from './ResampleRGBA8.js';
 import { drawablePixelsExact, exactReadsKnown, prepareExactReads, readsExactly, readsStraight, restoreUnderAlpha, straightBitmap } from './UnpremultipliedPixels.js';
 import { ISSUE_CODES, EngineIssueError } from '../EngineIssues.js';
 import { linearToSRGB } from '../output/ToneMapCPU.js';
@@ -1302,14 +1302,12 @@ export class TextureCreator {
 				}
 
 				const texture = validTextures[ i ];
-				const bitmap = await createImageBitmap( texture.image, {
-					resizeWidth: maxWidth,
-					resizeHeight: maxHeight,
+				const bitmap = await resizedBitmap( texture.image, maxWidth, maxHeight, {
 					resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 					imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
 					premultiplyAlpha: 'none',
 				} );
-				worker.postMessage( { stream: 'layer', index: i, bitmap }, [ bitmap ] );
+				worker.postMessage( { stream: 'layer', index: i, bitmap, premultiplied: resizedPremultiplied( bitmap ) }, [ bitmap ] );
 
 				if ( performance.now() - lastYield > STREAM_YIELD_MS ) {
 
@@ -1530,9 +1528,7 @@ export class TextureCreator {
 				const texture = validTextures[ i ];
 				const flipY = texture.flipY !== false;
 
-				const bitmapPromise = createImageBitmap( texture.image, {
-					resizeWidth: maxWidth,
-					resizeHeight: maxHeight,
+				const bitmapPromise = resizedBitmap( texture.image, maxWidth, maxHeight, {
 					resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 					imageOrientation: flipY ? 'flipY' : 'none',
 					premultiplyAlpha: 'none',
@@ -1588,9 +1584,7 @@ export class TextureCreator {
 		for ( let i = 0; i < validTextures.length; i ++ ) {
 
 			const texture = validTextures[ i ];
-			const bitmap = await createImageBitmap( texture.image, {
-				resizeWidth: maxWidth,
-				resizeHeight: maxHeight,
+			const bitmap = await resizedBitmap( texture.image, maxWidth, maxHeight, {
 				resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 				imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
 				premultiplyAlpha: 'none',
@@ -1635,9 +1629,7 @@ export class TextureCreator {
 		for ( let i = 0; i < validTextures.length; i ++ ) {
 
 			const texture = validTextures[ i ];
-			const bitmap = await createImageBitmap( texture.image, {
-				resizeWidth: maxWidth,
-				resizeHeight: maxHeight,
+			const bitmap = await resizedBitmap( texture.image, maxWidth, maxHeight, {
 				resizeQuality: isNearest( texture ) ? 'pixelated' : 'high',
 				imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
 				premultiplyAlpha: 'none',
@@ -2297,7 +2289,7 @@ function thumbnailSize( image ) {
 function thumbnailOf( image ) {
 
 	const { width, height } = thumbnailSize( image );
-	return createImageBitmap( image, { resizeWidth: width, resizeHeight: height, resizeQuality: 'medium', premultiplyAlpha: 'none' } ).then( straightBitmap );
+	return resizedBitmap( image, width, height, { resizeQuality: 'medium', premultiplyAlpha: 'none' } ).then( ( bitmap ) => ( resizedPremultiplied( bitmap ) ? bitmap : straightBitmap( bitmap ) ) );
 
 }
 

@@ -5,6 +5,8 @@
  * hands back a bitmap's pixels as stored when it was made with `premultiplyAlpha: 'none'`.
  */
 
+import { resizedPremultiplied } from './ResampleRGBA8.js';
+
 let gl = null;
 // The OffscreenCanvas that gave no WebGL2: not asked again.
 let refusedBy = null;
@@ -353,7 +355,8 @@ async function readAtSize( source, width, height, read, quality ) {
 export async function restoreUnderAlpha( out, offset, width, height, source, read = exactPixels, quality = 'high' ) {
 
 	const bytes = width * height * 4;
-	if ( ! source || ! translucent( out, offset, bytes ) ) return false;
+	// A premultiplied source would hand back darker colour than the canvas kept.
+	if ( ! source || resizedPremultiplied( source ) || ! translucent( out, offset, bytes ) ) return false;
 	// Nothing resized for a read that cannot be exact (Safari's).
 	if ( read === exactPixels && ! await readsExactly() ) return false;
 

@@ -1,6 +1,7 @@
 /**
  * One RGBA8 layer into its slot of a packed array: bilinear with texel centres aligned (each texel's nearest with
  * `nearest`), a plain copy when the sizes match. flipY puts the last row first. Shared by the main thread and PackWorker.
+ * Also resizedBitmap, every bitmap resize of the browser packers.
  */
 export function resampleRGBA8( { data: src, width: sw, height: sh, flipY, nearest }, dst, offset, dw, dh ) {
 
@@ -122,3 +123,58 @@ export function resampleRGBA8( { data: src, width: sw, height: sh, flipY, neares
 	}
 
 }
+
+// Firefox's medium and high resize scales a straight (unpremultiplied) bitmap as if it were premultiplied and raises
+// each alpha to its brightest colour channel; resized premultiplied, alpha is kept. Checked once a thread, on a 2×2 red
+// at alpha 0.
+let straightResizeCheck;
+function straightResizeKeepsAlpha() {
+
+	straightResizeCheck ??= ( async () => {
+
+		const red = new ImageData( new Uint8ClampedArray( 16 ).map( ( _, i ) => ( i % 4 === 0 ? 200 : 0 ) ), 2, 2 );
+		const probe = await createImageBitmap( red, { premultiplyAlpha: 'none' } );
+		const resized = await createImageBitmap( probe, { premultiplyAlpha: 'none', resizeWidth: 4, resizeHeight: 4, resizeQuality: 'high' } );
+		const context = new OffscreenCanvas( 4, 4 ).getContext( '2d', { willReadFrequently: true } );
+		context.drawImage( resized, 0, 0 );
+		const alpha = context.getImageData( 0, 0, 4, 4 ).data[ 3 ];
+		probe.close();
+		resized.close();
+		return alpha === 0;
+
+	} )().catch( () => true );
+	return straightResizeCheck;
+
+}
+
+/**
+ * createImageBitmap( source, options ) at `width` × `height`: with no resize where its pixels are that size already,
+ * and where a medium or high resize of a straight bitmap loses its alpha (Firefox), resized premultiplied (its colour
+ * under low alpha rounded, as a 2D canvas draws it anyway; WebGL uploads such a bitmap premultiplied).
+ * @param {ImageBitmapSource} source
+ * @param {Object} [options] - createImageBitmap's, without resizeWidth / resizeHeight; resizeQuality defaults to 'high'
+ */
+export async function resizedBitmap( source, width, height, options = {} ) {
+
+	const { resizeQuality = 'high', ...rest } = options;
+	if ( source.width === width && source.height === height ) {
+
+		// An <img>'s width is its attribute or laid-out size, not always its pixels'.
+		const bitmap = await createImageBitmap( source, rest );
+		if ( bitmap.width === width && bitmap.height === height ) return bitmap;
+		bitmap.close();
+
+	}
+
+	const premultiply = ( resizeQuality === 'medium' || resizeQuality === 'high' ) && ! await straightResizeKeepsAlpha();
+	const bitmap = await createImageBitmap( source, { ...rest, resizeWidth: width, resizeHeight: height, resizeQuality, ...( premultiply && { premultiplyAlpha: 'premultiply' } ) } );
+	if ( premultiply && rest.premultiplyAlpha === 'none' ) premultipliedResizes.add( bitmap );
+	return bitmap;
+
+}
+
+// Bitmaps resizedBitmap made premultiplied though asked for straight ones: their colour under low alpha is rounded.
+const premultipliedResizes = new WeakSet();
+
+/** Whether resizedBitmap made `bitmap` premultiplied where it was asked for a straight one (this thread's bitmaps). */
+export const resizedPremultiplied = ( bitmap ) => premultipliedResizes.has( bitmap );
