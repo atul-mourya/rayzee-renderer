@@ -295,6 +295,20 @@ describeGPU( 'The orbit target a load leaves', () => {
 
 	}
 
+	it( 'a camera-less model is framed by what it shows: a hidden part is left out', async () => {
+
+		fresh();
+		const box = new Mesh( new BoxGeometry( 100, 100, 100 ), material( 'box' ) );
+		box.position.set( 0, 0, 3000 );
+		const hidden = Object.assign( new Mesh( new BoxGeometry( 1e5, 10, 10 ), material( 'hidden' ) ), { visible: false } );
+		hidden.position.set( 5e4, 0, 3000 );
+		await app.loadObject3D( new Scene().add( box, hidden ), 'hidden part' );
+		const radius = new Vector3( 100, 100, 100 ).length() / 2;
+		expect( app.cameraManager.controls.target.distanceTo( box.position ) ).toBeLessThan( 1e-6 * radius );
+		expect( orbitDistance() / fitting( radius ) ).toBeCloseTo( 1, 6 );
+
+	} );
+
 	it( 'a camera-less model far larger than the view: the camera stays, its orbit target goes onto the model', async () => {
 
 		fresh();

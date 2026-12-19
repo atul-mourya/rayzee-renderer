@@ -228,6 +228,26 @@ export function watchHdrScreen() {
 
 }
 
+let startupView = Promise.resolve();
+
+/** Startup's default view, landing late (on screen and in the panel), for {@link startupViewSettled}. */
+export function holdStartupView( shown ) {
+
+	startupView = shown.then( () => {}, () => {} );
+
+}
+
+/**
+ * Resolves once startup's default view has landed, or after `wait` ms: a studio or session opened before then waits,
+ * or that view lands over theirs.
+ */
+export function startupViewSettled( wait = 15_000 ) {
+
+	let timer;
+	return Promise.race( [ startupView, new Promise( ( resolve ) => ( timer = setTimeout( resolve, wait ) ) ) ] ).finally( () => clearTimeout( timer ) );
+
+}
+
 /** True while the default view shows from its baked table, its config not yet loaded. */
 export function isDefaultConfigPending( status ) {
 

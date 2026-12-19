@@ -271,7 +271,9 @@ export async function restoreSession( app, record, { pickFile, reuseLoaded = fal
 	const reuse = reuseLoaded && isSameSource( app.sceneSource, record.source );
 	if ( ! reuse && ! await openSource( app, record.source, { pickFile } ) ) return null;
 
-	const { loadDefaultConfig, DEFAULT_COLOR_CONFIG } = await import( '@/lib/colorManagement' );
+	const { loadDefaultConfig, DEFAULT_COLOR_CONFIG, startupViewSettled } = await import( '@/lib/colorManagement' );
+	// Startup's default view lands first, not over the session's.
+	await startupViewSettled();
 	const report = await app.importSceneState( record.scene, {
 		resolve: async ( request ) => {
 

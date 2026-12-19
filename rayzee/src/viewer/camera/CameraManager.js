@@ -550,15 +550,16 @@ export class CameraManager extends EventDispatcher {
 	 * stands inside them orbiting a point closer than a hundredth of their size (a fresh camera in a chair modelled in
 	 * millimetres; a camera in a room at room scale stays). Then they are framed from its direction. Staying, its orbit
 	 * target moves only from that close (`_fitTarget`). A panorama is never framed. @private
+	 * @param {number} [aspect] - the picture shape the scene asks for (width ÷ height), applied after the load
 	 */
-	_fitViewToScene() {
+	_fitViewToScene( aspect ) {
 
 		const bounds = this._getSceneBounds?.();
 		if ( ! this.controls || ! bounds || bounds.isEmpty() ) return;
 		const camera = this.camera;
 		const close = camera.position.distanceTo( this.controls.target ) < bounds.getSize( _size ).length() / 100;
 		const unseen = ( close && bounds.containsPoint( camera.position ) ) || ! this._inView( bounds );
-		if ( unseen && ! isPanoramaProjection( CAMERA_PROJECTION_IDS[ this._getSettings?.( 'cameraProjection' ) ] ) ) this.frameBounds( bounds );
+		if ( unseen && ! isPanoramaProjection( CAMERA_PROJECTION_IDS[ this._getSettings?.( 'cameraProjection' ) ] ) ) this.frameBounds( bounds, { aspect } );
 		else this._fitTarget( bounds, close );
 
 	}
@@ -580,19 +581,21 @@ export class CameraManager extends EventDispatcher {
 	 * Frames `bounds` (a Box3) from the camera's own direction: it moves along its view until their bounding sphere fits
 	 * the picture, and orbits their centre. An orthographic view is sized to the sphere instead.
 	 * @param {import('three').Box3} bounds
+	 * @param {{aspect?: number}} [options] - aspect: another picture shape (width ÷ height) they must fit, where narrower
 	 * @returns {boolean} whether the view moved (not for empty or unbounded bounds)
 	 */
-	frameBounds( bounds ) {
+	frameBounds( bounds, { aspect } = {} ) {
 
 		const sphere = bounds.isEmpty() ? null : bounds.getBoundingSphere( _sphere );
 		if ( ! ( sphere?.radius > 0 && Number.isFinite( sphere.radius ) ) ) return false;
 		const { camera, controls } = this;
 		const forward = new Vector3( 0, 0, - 1 ).applyQuaternion( camera.quaternion );
 		const half = MathUtils.degToRad( camera.fov ) / 2;
+		const shape = aspect > 0 ? Math.min( camera.aspect, aspect ) : camera.aspect;
 		// Never nearer than an imported camera's clip start, where its rays begin.
-		const distance = Math.max( sphere.radius / Math.sin( Math.min( half, Math.atan( Math.tan( half ) * camera.aspect ) ) ), sphere.radius + 1.01 * ( camera.userData.clipStart ?? 0 ) );
+		const distance = Math.max( sphere.radius / Math.sin( Math.min( half, Math.atan( Math.tan( half ) * shape ) ) ), sphere.radius + 1.01 * ( camera.userData.clipStart ?? 0 ) );
 		const place = _offset.copy( sphere.center ).addScaledVector( forward, - distance );
-		const halfHeight = camera.orthographic ? sphere.radius / Math.min( 1, camera.aspect ) : camera.orthoHalfHeight;
+		const halfHeight = camera.orthographic ? sphere.radius / Math.min( 1, shape ) : camera.orthoHalfHeight;
 		// Already there (a second Zoom to Fit, nothing restarts): that far from the centre and facing it, the target on it. Straight down or up, the fit leaned the
 		// target a milliradian off the axis and the view turned to it: that much is the same fit.
 		const lean = Math.abs( forward.dot( camera.up ) ) > 1 - 1e-6 ? 2e-3 : 0;

@@ -314,7 +314,7 @@ export class PathTracerApp extends RayzeeRenderer {
 			getSettings: ( k ) => this.settings.get( k ),
 			// Per-camera DOF restore — silent + reset:false so switchCamera's own onReset() is the single reset.
 			applySettings: ( updates ) => this.settings.setMany( updates, { silent: true, reset: false } ),
-			getSceneBounds: () => this.getModelBounds(),
+			getSceneBounds: () => this._visibleModelBounds(),
 		} );
 
 		// Auto-focus context — CameraManager stores it, reads it each frame
@@ -746,8 +746,7 @@ export class PathTracerApp extends RayzeeRenderer {
 		if ( cameraManager.controls?.enabled === false ) return false;
 		if ( isPanoramaProjection( CAMERA_PROJECTION_IDS[ this.settings.get( 'cameraProjection' ) ] ) ) return false;
 		const selected = this.interactionManager?.selectedObject;
-		const models = new Box3();
-		for ( const child of this.meshScene?.children ?? [] ) if ( child.userData?.__rayzeeSceneObject ) visibleBounds( child, models );
+		const models = this._visibleModelBounds();
 		const bounds = selected ? visibleBounds( selected ) : models;
 		if ( selected && bounds.isEmpty() ) {
 
@@ -1379,11 +1378,20 @@ export class PathTracerApp extends RayzeeRenderer {
 
 	}
 
+	// What the models show (Zoom to Fit, the framing after a load): getModelBounds counts hidden parts too.
+	_visibleModelBounds() {
+
+		const models = new Box3();
+		for ( const child of this.meshScene?.children ?? [] ) if ( child.userData?.__rayzeeSceneObject ) visibleBounds( child, models );
+		return models;
+
+	}
+
 	_syncControlsAfterLoad() {
 
 		// A load leaves the camera where it was: the controls' update must not turn it to a target it does not face.
 		this.cameraManager._alignTarget();
-		this.cameraManager._fitViewToScene();
+		this.cameraManager._fitViewToScene( this.sceneMetadata?.render?.aspect );
 		this.cameraManager.controls.saveState();
 		this.cameraManager.controls.update();
 		this.cameraManager.walkControls.fitSpeed( this.assetLoader.getSceneScale() );

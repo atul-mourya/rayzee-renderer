@@ -13,9 +13,11 @@ vi.hoisted( () => {
 import { STUDIO_FORMAT } from 'rayzee';
 import { captureStudioFile, openStudio, saveStudio } from '@/lib/studio';
 import { usePathTracerStore, useAssetsStore, useLightStore } from '@/store';
-import { loadDefaultConfig, DEFAULT_COLOR_CONFIG } from '@/lib/colorManagement';
+import { loadDefaultConfig, DEFAULT_COLOR_CONFIG, startupViewSettled } from '@/lib/colorManagement';
 
-vi.mock( '@/lib/colorManagement', () => ( { loadDefaultConfig: vi.fn( async () => {} ), DEFAULT_COLOR_CONFIG: { id: 'ocio://default-config' } } ) );
+vi.mock( '@/lib/colorManagement', () => ( {
+	loadDefaultConfig: vi.fn( async () => {} ), DEFAULT_COLOR_CONFIG: { id: 'ocio://default-config' }, startupViewSettled: vi.fn( async () => {} ),
+} ) );
 
 const studioOf = ( extra = {} ) => ( { format: STUDIO_FORMAT, v: 1, settings: { exposure: 2 }, environment: null, color: null, lights: [], ...extra } );
 
@@ -157,6 +159,20 @@ describe( 'studio files', () => {
 		expect( loadDefaultConfig ).toHaveBeenCalledOnce();
 		expect( await resolve( { kind: 'colorConfig', config: { id: 'ocio://custom' } } ) ).toBe( null );
 		expect( await resolve( { kind: 'environment', source: 'local-file:x' } ) ).toBe( null );
+
+	} );
+
+	it( 'wait for startup\'s default view to land before opening, or it lands over the studio\'s', async () => {
+
+		let land;
+		startupViewSettled.mockImplementationOnce( () => new Promise( ( resolve ) => ( land = resolve ) ) );
+		const scene = app();
+		const opening = openStudio( scene, file( JSON.stringify( studioOf() ) ) );
+		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+		expect( scene.importStudio ).not.toHaveBeenCalled();
+		land();
+		await opening;
+		expect( scene.importStudio ).toHaveBeenCalledOnce();
 
 	} );
 

@@ -79,7 +79,7 @@ async function startApp( { canvas, container, appRef, engineCleanupRef, setLoadi
 	setLoading( { isLoading: true, title: "Starting", status: "Loading Model...", progress: 65 } );
 	// The default look downloads alongside the model and is applied once the scene is in,
 	// before the first frame.
-	const { fetchStartupColor, showStartupColor } = await import( '@/lib/colorManagement' );
+	const { fetchStartupColor, showStartupColor, holdStartupView } = await import( '@/lib/colorManagement' );
 	const colorDownload = fetchStartupColor();
 
 	// A failed model or sky is reported and startup carries on: the sky and the look
@@ -164,7 +164,7 @@ async function startApp( { canvas, container, appRef, engineCleanupRef, setLoadi
 		new Promise( resolve => setTimeout( resolve, DEFAULT_COLOR_WAIT_MS ) ),
 	] );
 	if ( early ) applyView( early );
-	else if ( early === undefined ) defaultColor.then( applyView, () => {} );
+	else if ( early === undefined ) holdStartupView( defaultColor.then( applyView ) );
 
 	setLoading( { isLoading: true, title: "Starting", status: "Setup Complete!", progress: 100 } );
 

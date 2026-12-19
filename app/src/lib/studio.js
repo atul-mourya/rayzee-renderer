@@ -91,6 +91,8 @@ export async function openStudio( app, file ) {
 	}
 
 	if ( studio?.format !== STUDIO_FORMAT ) throw new Error( `${file.name} is not a Rayzee studio` );
+	// Startup's default view lands first, not over the studio's.
+	await ( await import( '@/lib/colorManagement' ) ).startupViewSettled();
 	const report = await app.importStudio( studio, { resolve } );
 	const took = ( section ) => ! report.skipped.some( ( s ) => s.section === section );
 	const keys = [ ...LOOK, ...( took( 'environment' ) ? SKY : [] ), ...( took( 'color' ) ? VIEW : [] ) ];

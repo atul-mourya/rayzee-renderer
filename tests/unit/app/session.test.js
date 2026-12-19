@@ -206,6 +206,28 @@ describe( 'sessions', () => {
 
 	} );
 
+	it( 'waits for startup\'s default view to land before restoring, or it lands over the session\'s; never long', async () => {
+
+		const { holdStartupView, startupViewSettled } = await import( '@/lib/colorManagement' );
+		const app = fakeApp( storage );
+		let land;
+		holdStartupView( new Promise( ( resolve ) => ( land = resolve ) ) );
+		const restoring = restoreSession( app, { source: app.sceneSource, scene: { v: 1 }, panels: {} }, { pickFile: vi.fn(), reuseLoaded: true } );
+		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+		expect( app.importSceneState ).not.toHaveBeenCalled();
+		land();
+		await restoring;
+		expect( app.importSceneState ).toHaveBeenCalledOnce();
+
+		// A download that never ends holds nothing up past the wait.
+		holdStartupView( new Promise( () => {} ) );
+		const start = performance.now();
+		await startupViewSettled( 20 );
+		expect( performance.now() - start ).toBeGreaterThanOrEqual( 15 );
+		holdStartupView( Promise.resolve() );
+
+	} );
+
 	it( 'reopens a folder by its name, whether or not its contents changed since', async () => {
 
 		const files = [ { path: 'Room/scene.gltf', file: new File( [ '{}' ], 'scene.gltf', { lastModified: 5 } ) } ];

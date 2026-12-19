@@ -20,7 +20,7 @@ A run of numbered `.vdb` or `.nvdb` files loads as one volume that changes over 
 
 `loadModel` / `loadObject3D` **replace** the current scene. An object's own clips (`object3d.animations`) go to
 `engine.animationManager` as a loaded glTF's do, bound by node name to the engine's copy; a track on the object itself
-replaces the transform of its parents that the copy carries. A model that carries cameras opens through its first one, orbiting the surface at the centre of its view once the model is on the GPU (else the model's depth along it). One without is seen from wherever the camera was, unless that view cannot show it — it lies wholly outside the view, or the camera stands inside it orbiting a point closer than a hundredth of its size (a fresh camera in a chair modelled in millimetres; a camera inside a room at room scale stays): then it is framed from the camera's own direction, a panorama never. The camera keeps its place, but an orbit target closer than a hundredth of the model's size moves onto the model. `cameraManager.switchCamera(0)` goes back to that view. To add or remove objects from a live scene without a full reload:
+replaces the transform of its parents that the copy carries. A model that carries cameras opens through its first one, orbiting the surface at the centre of its view once the model is on the GPU (else the model's depth along it). One without is seen from wherever the camera was, unless that view cannot show it — it lies wholly outside the view, or the camera stands inside it orbiting a point closer than a hundredth of its size (a fresh camera in a chair modelled in millimetres; a camera inside a room at room scale stays): then it is framed from the camera's own direction, a panorama never: what it shows (hidden parts left out), to fit both the picture and the shape the file asks for (`sceneMetadata.render.aspect`), whichever is narrower. The camera keeps its place, but an orbit target closer than a hundredth of the model's size moves onto the model. `cameraManager.switchCamera(0)` goes back to that view. To add or remove objects from a live scene without a full reload:
 
 ```js
 const id = await engine.addModel(url, { name })                  // Append a model, rebuild in place
@@ -219,7 +219,7 @@ engine.cameraManager.controls                // The OrbitControls instance
 engine.cameraManager.switchCamera(index)      // Switch between scene cameras
 engine.cameraManager.getNames()              // List available cameras
 engine.cameraManager.focusOn(center)         // Focus orbit camera on a world-space point
-engine.cameraManager.frameBounds(box)        // Frame a Box3 from the camera's own direction (orthographic: its size)
+engine.cameraManager.frameBounds(box, { aspect }) // Frame a Box3 from the camera's own direction (orthographic: its size); aspect: another picture shape it must fit, where narrower
 engine.fitToView()                           // Zoom to Fit: what the selection, else every model, shows (locked or a panorama: nothing)
 engine.cameraManager.getOrbitAngles()        // { azimuth, elevation, distance }: degrees round the target (level camera: 0 in front, on +z) and above the horizon
 engine.cameraManager.setOrbitAngles({ azimuth, elevation, distance }) // Put the camera there, looking at the target; one left out keeps its value; distance within the controls' limits

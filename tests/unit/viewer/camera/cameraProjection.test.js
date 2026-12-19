@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Box3, OrthographicCamera, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { Box3, BoxGeometry, Group, Mesh, OrthographicCamera, PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three';
 import { CameraManager } from '@/core/viewer/camera/CameraManager.js';
 import { PathTracerApp } from '@/core/viewer/PathTracerApp.js';
 import { InteractionManager } from '@/core/viewer/camera/InteractionManager.js';
@@ -1207,6 +1207,53 @@ describe( 'CameraManager after a load', () => {
 		expect( cm.controls.target.toArray() ).toEqual( [ 0, 0, 0 ] );
 		expect( cm.camera.position.distanceTo( at ) ).toBeGreaterThan( 1 );
 		expect( cm._onReset ).toHaveBeenCalledOnce();
+
+	} );
+
+	it( 'frames a camera-less model for the narrower of the picture and the shape its scene asks for, applied after', () => {
+
+		const framed = ( aspect ) => {
+
+			const cm = fitted( { bounds: box( [ 0, 0, 0 ], 1 ) } );
+			cm.camera.lookAt( - 20, 3, - 2 );
+			cm.controls.target.set( - 20, 3, - 2 );
+			cm._fitViewToScene( aspect );
+			return cm;
+
+		};
+
+		const cm = framed( 0.5 );
+		const half = cm.camera.fov * Math.PI / 360;
+		const fit = ( aspect ) => Math.sqrt( 3 ) / Math.sin( Math.min( half, Math.atan( Math.tan( half ) * aspect ) ) );
+		expect( cm.camera.aspect ).toBeGreaterThan( 0.5 );
+		expect( cm.camera.position.distanceTo( cm.controls.target ) ).toBeCloseTo( fit( 0.5 ), 9 );
+		// A wider shape than the picture's changes nothing.
+		expect( framed( 4 ).camera.position.distanceTo( cm.controls.target ) ).toBeCloseTo( fit( cm.camera.aspect ), 9 );
+		expect( framed().camera.position.distanceTo( cm.controls.target ) ).toBeCloseTo( fit( cm.camera.aspect ), 9 );
+
+	} );
+
+	it( 'hands the load\'s framing the picture shape the scene asks for', () => {
+
+		const fit = vi.fn();
+		const app = Object.assign( Object.create( PathTracerApp.prototype ), {
+			cameraManager: { _alignTarget() {}, _fitViewToScene: fit, controls: { saveState() {}, update() {} }, walkControls: { fitSpeed() {} } },
+			assetLoader: { sceneMetadata: { render: { aspect: 0.5 } }, getSceneScale: () => 1 },
+		} );
+		app._syncControlsAfterLoad();
+		expect( fit ).toHaveBeenCalledWith( 0.5 );
+
+	} );
+
+	it( 'frames what the models show: a hidden part is left out, as Zoom to Fit leaves it', () => {
+
+		const shown = new Mesh( new BoxGeometry( 2, 2, 2 ) );
+		shown.position.set( 0, 0, 10 );
+		const hidden = Object.assign( new Mesh( new BoxGeometry( 1000, 1000, 1000 ) ), { visible: false } );
+		const model = new Group().add( shown, hidden );
+		model.userData.__rayzeeSceneObject = true;
+		const app = Object.assign( Object.create( PathTracerApp.prototype ), { meshScene: new Scene().add( model ) } );
+		expect( app._visibleModelBounds() ).toEqual( new Box3( new Vector3( - 1, - 1, 9 ), new Vector3( 1, 1, 11 ) ) );
 
 	} );
 
