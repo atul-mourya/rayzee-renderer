@@ -874,8 +874,8 @@ environment's exact table (`environment/EnvironmentExactTable.js`) serves both i
   included (`_copyInputs`); autoexposure meters the frame only. Cost: 3–11 % more denoise time, most on small frames.
   A frame within `tileSize`² (border included, so a wide frame that fits too) runs whole (`_priority`: `'throughput'`,
   one submission); a larger one as oidn-webgpu 0.7's row strips (`'responsive'`, ≤ 448 MiB), faster and smaller than
-  0.6's tiles; past the GPU's dispatch limit the library takes strips itself. Whole is 3–8 % faster than strips at
-  1920×1080 for 2.9× the memory. ⚠️ `OIDN_SUBMIT_MS` (1000): oidn-webgpu times a submission to the queue's completion,
+  0.6's tiles; past the GPU's dispatch limit the library takes strips itself. Whole is 5–10 % faster than strips at
+  1920×1080 (GPU time; 18 % in Node) for 2.9× the memory. ⚠️ `OIDN_SUBMIT_MS` (1000): oidn-webgpu times a submission to the queue's completion,
   render frames included, so at its 16 ms default a 1920×1080 refresh beside the render loop took 13–44 s. ⚠️ It sets
   strips up for a size only in an unprofiled run (`measureDenoiseGPU` warms up unprofiled).
   The pack also zeroes NaN and ±Inf (0.6.0 makes +Inf the largest float,
