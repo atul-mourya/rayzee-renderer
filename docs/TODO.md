@@ -99,9 +99,6 @@
   `~/RayzeeScratch/night/2026-11-04/rough-glass-furnace/`.
 - [ ] Extension maps (transmission, clearcoat, sheen, …) are read on the base-colour map's UV transform (the coat's normal map on the base normal map's, or its own when there is none) and the first UV set; glTF gives each its own `texCoord` and `KHR_texture_transform`.
 - [ ] Fluted glass (24233846.glb): firefly threshold, bounce counts and LED brightness change nothing — don't retry. The leftover noise is the LED-lit cabinet seen through the glass; it needs ReSTIR DI or a radiance cache (neither built).
-- [ ] FinalWrite's per-pixel luminance² (`m2`) restarts by `mix( prev, x, 1 )`: a NaN that reached it (the NaN view,
-  11, mixes unchecked samples into it) stays through every later restart, in the OIDN blend's variance and the EXR
-  `variance` layer. `select( frame == 0, x, mix( … ) )` would clear it; editing FinalWrite moves goldens by ~1e-4.
 - [ ] Emitter weighting reads an emission map over 1024 px through a 2D canvas resize (`mapLevel`,
   `EmissiveTriangleBuilder.js`): colour under alpha 0 weighs nothing there, though the packed map glows with it.
 - [ ] Safari decodes every image premultiplied whatever `premultiplyAlpha` says, so a map's colour under low alpha is

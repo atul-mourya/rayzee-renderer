@@ -457,6 +457,23 @@ describeGPU( 'the engine headless on Dawn', () => {
 
 	} );
 
+	it( 'clears a NaN left in the per-pixel statistics at the next restart', async () => {
+
+		const stage = app.stages.pathTracer;
+		const release = stage.requestOutput( 'variance' );
+		await render( 2 );
+		// What the NaN view leaves: it mixes unchecked samples into the statistics.
+		const { backend } = app.renderer;
+		backend.device.queue.writeBuffer( backend.get( stage._m2Attr ).buffer, 0, new Float32Array( stage._m2Attr.count ).fill( NaN ) );
+		await render( 4 );
+		const stats = await stage.readPixelVariance();
+		release();
+
+		expect( stats.variance.every( Number.isFinite ) ).toBe( true );
+		expect( stats.variance.some( ( v ) => v > 0 ) ).toBe( true );
+
+	} );
+
 	it( 'runs no frame loop of three\'s, and takes its frame step for each frame rendered', async () => {
 
 		expect( app.renderer._animation._requestId ).toBeNull();

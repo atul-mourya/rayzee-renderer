@@ -247,7 +247,7 @@ export function buildFinalWriteKernel( params ) {
 
 			// Per-pixel running second moment of luminance under the SAME global 1/(frame+1) alpha as the
 			// colour, so sampleVar = E[L²]-E[L]². Must sit after the accumulation mix (finalColor is the mean)
-			// and before the visMode-11 mutation. Frame 0 self-inits m2 via alpha==1 — no explicit clear.
+			// and before the visMode-11 mutation. A restart (alpha 1) takes the sample alone — no explicit clear.
 			If( statsOn, () => {
 
 				// Frozen pixels hold m2, for the same reason they hold finalColor above: Generate skipped
@@ -255,16 +255,14 @@ export function buildFinalWriteKernel( params ) {
 				// m2 toward the stale sample while meanLum stayed put, so sampleVar decayed to an artefact
 				// of one old sample. The `converged` flag below is built from it and counted into
 				// CONVERGED_COUNT, so the corruption reached the whole-frame early stop, not just this pixel.
-				//
-				// Editing this kernel at all costs 11 quality goldens their bit-identical status at
-				// rmse ~1e-4 — measured identical for select() and for an If() branch, so it is compiler
-				// scheduling, not the extra arm. Goldens re-blessed with the change.
+				// A restart (alpha 1) takes the sample alone: mix( prev, x, 1 ) kept a NaN the NaN view had left in prev.
 				const sampleLum = luminance( sampleColor.xyz );
 				const prevM2 = m2BufferRW.element( pixelId ).toVar();
+				const sampleM2 = sampleLum.mul( sampleLum );
 				const m2 = select(
 					wasFrozen,
 					prevM2,
-					mix( prevM2, sampleLum.mul( sampleLum ), accumulationAlpha )
+					select( accumulationAlpha.lessThan( 1.0 ), mix( prevM2, sampleM2, accumulationAlpha ), sampleM2 )
 				).toVar();
 				m2BufferRW.element( pixelId ).assign( m2 );
 
