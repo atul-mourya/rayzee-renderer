@@ -103,16 +103,20 @@ function fingerprint( app ) {
 
 }
 
-/** Keeps the page's URL pointing at the model when a plain link reopens it, and at nothing otherwise. */
-export function syncModelParam( source ) {
+/**
+ * The model a link names (`?model=`), taken out of the page's address: a link opens it once, and a reload opens the
+ * default. A saved session or project reopens a model.
+ * @returns {?string}
+ */
+export function takeModelParam() {
 
-	if ( typeof window === 'undefined' ) return;
+	if ( typeof window === 'undefined' ) return null;
 	const url = new URL( window.location.href );
-	const link = source?.kind === 'url' && ! source.cacheKey && source.element === undefined && source.pbrtEntry === undefined ? source.url : null;
-	if ( ( url.searchParams.get( 'model' ) ?? null ) === link ) return;
-	if ( link ) url.searchParams.set( 'model', link );
-	else url.searchParams.delete( 'model' );
+	const link = url.searchParams.get( 'model' );
+	if ( link === null ) return null;
+	url.searchParams.delete( 'model' );
 	window.history.replaceState( window.history.state, '', url );
+	return link;
 
 }
 
@@ -309,13 +313,19 @@ export async function restoreSession( app, record, { pickFile, reuseLoaded = fal
  */
 export class SessionKeeper {
 
-	constructor( app, { delay = SAVE_DELAY_MS, stores = [] } = {} ) {
+	/**
+	 * @param {Object} [options]
+	 * @param {boolean} [options.linked] - the startup scene came from a link: saved once saving starts (the address no
+	 *   longer keeps it, so a reload would lose it)
+	 */
+	constructor( app, { delay = SAVE_DELAY_MS, stores = [], linked = false } = {} ) {
 
 		this.app = app;
 		this.id = newId();
 		this._slot = 0;
 		this._delay = delay;
 		this._stores = stores;
+		this._linked = linked;
 		this._timer = null;
 		this._dirty = false;
 		this._enabled = false;
@@ -346,7 +356,6 @@ export class SessionKeeper {
 		const onModel = () => {
 
 			this._loaded = this._print();
-			syncModelParam( this.app.sceneSource );
 
 		};
 
@@ -379,8 +388,15 @@ export class SessionKeeper {
 
 		}
 
-		// What is on screen now is already saved, or not worth keeping: an untouched startup scene.
-		this._written = this._print();
+		// What is on screen now is already saved, or not worth keeping: an untouched startup scene. One a link opened
+		// is kept, once: a reload opens the default, and Open Recent is where it comes back from.
+		this._written = this._linked ? null : this._print();
+		if ( this._linked ) {
+
+			this._linked = false;
+			this.touch();
+
+		}
 
 	}
 
@@ -521,10 +537,10 @@ export function getSessionKeeper() {
 }
 
 /** Starts saving the app's session; the previous keeper, if any, stops. */
-export async function startSessionKeeper( app, stores ) {
+export async function startSessionKeeper( app, stores, { linked = false } = {} ) {
 
 	activeKeeper?.dispose();
-	activeKeeper = new SessionKeeper( app, { stores } );
+	activeKeeper = new SessionKeeper( app, { stores, linked } );
 	await activeKeeper.start();
 	return activeKeeper;
 

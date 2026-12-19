@@ -74,8 +74,8 @@ async function startApp( { canvas, container, appRef, engineCleanupRef, setLoadi
 	// upload it, and then throw all of it away — and make the engine build a second
 	// CDF for the same texture during the scene rebuild. Nothing renders until
 	// app.resume() below, so the scene is never visible without an environment.
-	const urlParams = new URLSearchParams( window.location.search );
-	const modelUrl = urlParams.get( 'model' );
+	const { takeModelParam, startSessionKeeper } = await import( '@/lib/session' );
+	const modelUrl = takeModelParam();
 	setLoading( { isLoading: true, title: "Starting", status: "Loading Model...", progress: 65 } );
 	// The default look downloads alongside the model and is applied once the scene is in,
 	// before the first frame.
@@ -174,8 +174,7 @@ async function startApp( { canvas, container, appRef, engineCleanupRef, setLoadi
 
 	// An unfinished render is offered; saved sessions wait in Open Recent. Saving starts once
 	// the offer is answered, so the startup scene is never saved over the render's session.
-	const { startSessionKeeper } = await import( '@/lib/session' );
-	const keeper = await startSessionKeeper( app, [ usePathTracerStore, useCameraStore, useLightStore, useAnimationStore ] );
+	const keeper = await startSessionKeeper( app, [ usePathTracerStore, useCameraStore, useLightStore, useAnimationStore ], { linked: !! modelUrl } );
 	const { VideoJob } = await import( '@/lib/videoJob' );
 	const { startStillCheckpointer, unfinishedStill } = await import( '@/lib/stillJob' );
 	startStillCheckpointer( app );

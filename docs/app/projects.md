@@ -13,6 +13,8 @@ camera, sky, settings) and a small picture of the view.
 **File → Open Recent…** lists your sessions and projects. Click one to reopen it: it replaces the scene you have open.
 
 - A model opened from a link or a library reopens by itself.
+- A link to the app that names a model opens it once; reloading the page opens the starting model, and the linked
+  scene is in **Open Recent…**.
 - A model opened from your computer is not stored, so the app asks you to choose the file (or folder) again: **Choose
   …**, or **Skip** to keep the scene you have. Chrome and Edge can reopen a remembered folder once you **Allow access**.
 - If some edits cannot be brought back, the app names them.

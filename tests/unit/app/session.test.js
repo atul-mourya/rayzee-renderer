@@ -22,7 +22,7 @@ import { openStorage } from '@/core/addons/storage/OpenStorage.js';
 import { fileIdentity, folderIdentity, identityKey } from '@/core/storage/FileIdentity.js';
 import { localFolder } from '@/core/loaders/ArchiveFormats.js';
 import { ensureAppAreas } from '@/lib/storage';
-import { SessionKeeper, captureSession, listSessions, readSession, restoreSession, openSource, syncModelParam } from '@/lib/session';
+import { SessionKeeper, captureSession, listSessions, readSession, restoreSession, openSource, takeModelParam } from '@/lib/session';
 import { snapshotPanels, restorePanels } from '@/lib/panelState';
 import { readProject, PROJECT_FORMAT } from '@/lib/project';
 import { zipInto } from '@/lib/zipSink';
@@ -107,6 +107,25 @@ describe( 'sessions', () => {
 		expect( entries ).toHaveLength( 1 );
 		expect( ( await readSession( storage, sessions[ 0 ].key ) ).record.scene.edits ).toBe( 2 );
 
+		keeper.dispose();
+
+	} );
+
+	it( 'keeps a scene a link opened, untouched, once saving starts: the address no longer reopens it', async () => {
+
+		const app = fakeApp( storage );
+		const keeper = new SessionKeeper( app, { delay: 5, linked: true } );
+		await keeper.start();
+		keeper.setEnabled( true );
+		await keeper.flush();
+		expect( await listSessions( storage ) ).toHaveLength( 1 );
+
+		// Once only: saving enabled again (after an offer) does not save the same scene twice.
+		keeper.setEnabled( false );
+		keeper.setEnabled( true );
+		keeper.touch();
+		await keeper.flush();
+		expect( ( await storage.area( 'sessions' ).list() ).filter( m => m.extra?.id === keeper.id ) ).toHaveLength( 1 );
 		keeper.dispose();
 
 	} );
@@ -362,15 +381,17 @@ describe( 'sessions', () => {
 
 	} );
 
-	it( 'points ?model= at a plain link and clears it otherwise', () => {
+	it( 'opens a link\'s ?model= once: taken out of the address, the rest kept, so a reload opens the default', () => {
 
-		const replaceState = vi.spyOn( window.history, 'replaceState' );
-		syncModelParam( { kind: 'url', url: 'https://example.com/a.glb' } );
-		expect( String( replaceState.mock.calls.at( - 1 )[ 2 ] ) ).toContain( 'model=https%3A%2F%2Fexample.com%2Fa.glb' );
-		window.location.href = 'https://rayzee.test/?model=x';
-		syncModelParam( { kind: 'url', url: 'https://s.test/x.zip', cacheKey: 'k' } );
-		expect( String( replaceState.mock.calls.at( - 1 )[ 2 ] ) ).toBe( 'https://rayzee.test/' );
+		const replaceState = vi.spyOn( window.history, 'replaceState' ).mockClear();
+		window.location.href = 'https://rayzee.test/?design&model=https%3A%2F%2Fexample.com%2Fa.glb#top';
+		expect( takeModelParam() ).toBe( 'https://example.com/a.glb' );
+		expect( String( replaceState.mock.calls.at( - 1 )[ 2 ] ) ).toBe( 'https://rayzee.test/?design=#top' );
+
+		replaceState.mockClear();
 		window.location.href = 'https://rayzee.test/';
+		expect( takeModelParam() ).toBeNull();
+		expect( replaceState ).not.toHaveBeenCalled();
 
 	} );
 
