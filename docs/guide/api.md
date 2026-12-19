@@ -278,8 +278,8 @@ import {
 // Archives read in place, one entry at a time
 import { openZip, readZipDirectory } from 'rayzee';
 
-// Scene state as plain data (engine.exportSceneState), and the engine version as built
-import { SCENE_STATE_VERSION, toPortable, fromPortable, VERSION } from 'rayzee';
+// Scene state as plain data (engine.exportSceneState, engine.exportStudio), and the engine version as built
+import { SCENE_STATE_VERSION, STUDIO_FORMAT, toPortable, fromPortable, VERSION } from 'rayzee';
 
 // Advanced: managers & pipeline
 import {

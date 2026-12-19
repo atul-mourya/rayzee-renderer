@@ -719,6 +719,48 @@ describeGPU( 'the engine headless on Dawn', () => {
 
 	} );
 
+	it( 'carries a studio: settings, sky strength and added lights come back as they were, bit for bit', async () => {
+
+		const lights = app.lightManager;
+		const look = { exposure: app.settings.get( 'exposure' ), environmentIntensity: app.settings.get( 'environmentIntensity' ) };
+		const removeAdded = () => {
+
+			for ( const light of lights.scene.getObjectsByProperty( 'isLight', true ).filter( ( l ) => l.userData.__rayzeeUserLight ) ) lights.removeLight( light.uuid );
+
+		};
+
+		try {
+
+			app.settings.setMany( { exposure: look.exposure + 0.5, environmentIntensity: look.environmentIntensity * 0.5 } );
+			const key = lights.scene.getObjectByProperty( 'uuid', lights.addLight( 'PointLight' ).uuid );
+			key.position.set( 1, 2, 1 );
+			key.intensity = 50;
+			lights.updateLights();
+			const lit = await render();
+			const studio = JSON.parse( JSON.stringify( app.exportStudio() ) );
+
+			removeAdded();
+			app.settings.setMany( look );
+			const undone = await render();
+			const { skipped } = await app.importStudio( studio );
+			const restored = await render();
+
+			expect( skipped ).toEqual( [] );
+			expect( lights.serialize( { added: true } ) ).toHaveLength( 1 );
+			expect( maxDifference( undone, lit ) ).toBeGreaterThan( 0.01 );
+			expect( maxDifference( restored, lit ) ).toBe( 0 );
+
+		} finally {
+
+			removeAdded();
+			app.settings.setMany( look );
+
+		}
+
+		expect( maxDifference( await render(), baseline ) ).toBe( 0 );
+
+	} );
+
 	it( 'continues a render from a checkpoint bit for bit', async () => {
 
 		expect( maxDifference( await render(), baseline ) ).toBe( 0 );

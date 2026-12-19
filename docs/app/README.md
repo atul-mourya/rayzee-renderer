@@ -42,6 +42,7 @@ The three tabs in the middle of the top bar are three stages of work:
 | **Open from URL…** | Opens a model or archive from a link. |
 | **Open Recent…** | Reopens a scene you worked on, with its edits. |
 | **Save Project…** | Saves the scene as a `.rayzee` project file; **Open…** opens it again. |
+| **Save Studio…**, **Open Studio…** | Saves how the scene is lit and looks (sky, lights you added, exposure, colour) as a `.studio.json` file to share, and opens one on whatever model is open. |
 | **Export Picture…**, **Export Video…** | Saves the render as a picture, or the animation as a video. |
 | **Export Saved Renders…**, **Import Saved Renders…** | Moves all your saved renders to or from a zip file. |
 | **Storage…** | Shows what the app keeps on this device, and clears it. |

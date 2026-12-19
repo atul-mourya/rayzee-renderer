@@ -252,6 +252,19 @@ const MainViewport = ( { mode = "preview" } ) => {
 
 		}
 
+		if ( file.name.toLowerCase().endsWith( '.json' ) ) {
+
+			import( '@/lib/studio' )
+				.then( ( { openStudio } ) => openStudio( app, file ) )
+				.then( ( { skipped } ) => toast( {
+					title: "Studio opened",
+					description: skipped.length ? `${file.name}, except: ${skipped.map( ( s ) => s.reason ).join( '; ' )}.` : file.name,
+				} ) )
+				.catch( error => toast( { title: "Could not open the studio", description: error.message, variant: "destructive" } ) );
+			return;
+
+		}
+
 		// Refuse up front rather than letting the engine reject mid-load. AssetLoader disposes
 		// the outgoing model before the engine decides whether to rebuild, so a drop landing
 		// during another load used to leave the path tracer rendering freed geometry.

@@ -19,6 +19,15 @@ camera, sky, settings) and a small picture of the view.
 
 The app keeps your last few sessions. Each browser tab keeps its own.
 
+## Studios
+
+A studio is how a scene is lit and looks, without the model: the sky, the lights you added, exposure, saturation, white
+balance, the background, the ground and the fog's colour, and the colour settings. **File → Save Studio…** writes it as
+a small `.studio.json` file to share; **File → Open Studio…** (or **Open…**, or a drop on the view) puts it on the model
+you have open. The model keeps its own lights, materials, camera and quality settings; the studio's lights are placed
+around it as they were around the model they were set up for, and as bright on it. A sky loaded from a file on the
+sharer's computer cannot come with it: the app says so and keeps your sky.
+
 ## Projects
 
 A project is a file you keep: **File → Save Project…** writes a `.rayzee` file with the session and, when the model came

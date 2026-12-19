@@ -87,6 +87,18 @@ turns it off or supplies a host manager; `openHeadless` defaults to off.
   session's volumes together (`proceduralVoxels`), is skipped, and saved paths after a skipped entry move up one (each
   entry records its place, `at`). Not restored: texture swaps and texture-transform edits, other host Object3D
   loads, a picked OCIO folder.
+- **Studios.** `app.exportStudio()` / `importStudio( studio, { resolve } )` (`viewer/SceneState.js`): the look settings
+  in `STUDIO_SETTINGS` at their effective values, not only the host-set ones (a shared look is whole), and no other: a
+  list of what travels, so a new setting stays the scene's until someone decides it is a look. The environment whole or
+  not at all (`restoreStudioEnvironment`: an HDRI it cannot load leaves the scene's sky, where a session restores the rest
+  round it; another mode never asks for the image); colour as in a scene state (settled only where the working space and
+  context match too); the lights a host added alone
+  (`serialize( { added: true } )`), restored by `replaceUserLights`, which makes every record before removing any light
+  and leaves the model's. The lights are fitted to the models' frame (`modelFrame`: bounding box centre and diagonal):
+  moved and scaled by the diagonals' ratio s, point and spot lights × s^decay, a normalized area light × s², so the
+  models are lit as the studio's were; the same frame leaves them bit for bit. The app (`lib/studio.js`) carries the
+  panel values showing those settings, the sky's only where the engine took the environment, the view's only where it
+  took the colour, and recognises a studio by its `format`, from any `.json`.
 - **Sessions and projects** (app: `lib/session.js`, `lib/project.js`, `SessionDialog`): autosave
   2 s after the last change and on hide, only in Preview and only when the JSON fingerprint differs
   from the last save — an untouched startup scene is never saved. Startup offers only an unfinished

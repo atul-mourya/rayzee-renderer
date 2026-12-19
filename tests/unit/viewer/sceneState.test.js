@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { BufferGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, PointLight, Scene, Vector2, Vector3 } from 'three';
+import { Box3, BufferGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, PointLight, Scene, Vector2, Vector3 } from 'three';
 import { toPortable, fromPortable } from '@/core/Portable.js';
-import { captureSceneState, applySceneState, SCENE_STATE_VERSION } from '@/core/viewer/SceneState.js';
+import { captureSceneState, applySceneState, captureStudio, applyStudio, SCENE_STATE_VERSION, STUDIO_FORMAT, STUDIO_SETTINGS } from '@/core/viewer/SceneState.js';
 import { VERSION } from '@/core/Version.js';
 import { LightManager } from '@/core/lights/LightManager.js';
 import { CameraManager } from '@/core/viewer/camera/CameraManager.js';
@@ -105,6 +105,30 @@ describe( 'LightManager sessions', () => {
 		expect( restored[ 0 ].target.parent ).toBe( b.scene );
 		expect( restored[ 1 ].quaternion.toArray() ).toEqual( rect.quaternion.toArray() );
 		expect( restored[ 0 ].userData.gobo ).toEqual( spot.userData.gobo );
+
+	} );
+
+	it( 'serialises the lights a host added alone, and replaces only those, the model\'s own staying', () => {
+
+		const a = lightManager();
+		const model = new Scene();
+		const fromFile = new PointLight();
+		fromFile.name = 'from the file';
+		model.add( fromFile );
+		a.transferSceneLights( model );
+		a.addLight( 'SpotLight' );
+		expect( a.serialize( { added: true } ).map( r => r.type ) ).toEqual( [ 'SpotLight' ] );
+		expect( a.serialize().map( r => r.type ).sort() ).toEqual( [ 'PointLight', 'SpotLight' ] );
+
+		const b = lightManager();
+		b.transferSceneLights( model );
+		b.addLight( 'DirectionalLight' );
+		const records = json( a.serialize( { added: true } ) );
+		const added = b.replaceUserLights( records );
+		expect( added.map( l => l.type ) ).toEqual( [ 'SpotLight' ] );
+		expect( b.getLights().map( l => l.name ).sort() ).toEqual( [ records[ 0 ].name, 'from the file' ].sort() );
+		// Still the host's: a second studio replaces it in turn.
+		expect( b.serialize( { added: true } ).map( r => r.type ) ).toEqual( [ 'SpotLight' ] );
 
 	} );
 
@@ -412,6 +436,7 @@ describe( 'applySceneState', () => {
 			app.scene.leg.visible = false;
 			app.scene.bulb.visible = true;
 			app.scene.table.position.set( 0, 5, 0 );
+			app.scene.table.rotation.set( 0, 0.5, 0 );
 			app.scene.table.scale.setScalar( 2 );
 			app.transformManager.movedObjects = [ app.scene.table ];
 			app.stages.pathTracer.materialData.serializeHostEdits = () => [ { index: 0, props: { roughness: 0.3, color: toPortable( new Color( 1, 0, 0 ) ) } } ];
@@ -430,10 +455,13 @@ describe( 'applySceneState', () => {
 		expect( bulb.visible ).toBe( true );
 		expect( app.updateAllMeshVisibility ).toHaveBeenCalledOnce();
 		expect( table.position.toArray() ).toEqual( [ 0, 5, 0 ] );
-		expect( table.matrixWorld.elements[ 0 ] ).toBe( 2 );
+		expect( table.rotation.y ).toBeCloseTo( 0.5, 12 );
+		expect( table.matrixWorld.elements[ 0 ] ).toBeCloseTo( 2 * Math.cos( 0.5 ), 12 );
 		expect( app.transformManager.noteMoved ).toHaveBeenCalledWith( table );
 		expect( app.updateMeshTransforms ).toHaveBeenCalledWith( [ 0, 1 ] );
 		expect( top.material.roughness ).toBe( 0.3 );
+		// Raster passes (the selection outline) rebuild it too.
+		expect( top.material.version ).toBeGreaterThan( 0 );
 		expect( top.material.color ).toBe( color );
 		expect( color.toArray() ).toEqual( [ 1, 0, 0 ] );
 		expect( app.setMaterialProperty ).toHaveBeenCalledWith( 0, 'roughness', 0.3 );
@@ -567,7 +595,9 @@ describe( 'applySceneState', () => {
 			const cloud = new Volume( VolumeGrid.procedural( 'cloud', { resolution: 12, seed: 7 } ), { density: 3, color: 0xffeedd, anisotropy: 0.5 } );
 			cloud.name = 'Cloud';
 			cloud.position.set( 1, 4, - 2 );
+			cloud.rotation.set( 0.25, 0, 0 );
 			cloud.scale.setScalar( 2.5 );
+			cloud.visible = false;
 			// Edited after it was added: the density, the colour, the group moved.
 			cloud.density = 9;
 			cloud.color.setRGB( 0.2, 0.4, 0.6 );
@@ -593,7 +623,9 @@ describe( 'applySceneState', () => {
 		expect( Array.from( volume.grid.data ) ).toEqual( Array.from( drawn.data ) );
 		expect( [ volume.name, volume.density, volume.anisotropy, ...volume.color.toArray() ] ).toEqual( [ 'Cloud', 9, 0.5, 0.2, 0.4, 0.6 ] );
 		expect( volume.position.toArray() ).toEqual( [ 1, 4, - 2 ] );
+		expect( volume.rotation.x ).toBeCloseTo( 0.25, 12 );
 		expect( volume.scale.toArray() ).toEqual( [ 2.5, 2.5, 2.5 ] );
+		expect( volume.visible ).toBe( false );
 		expect( group.position.toArray() ).toEqual( [ 0, 1, 0 ] );
 
 	} );
@@ -602,7 +634,7 @@ describe( 'applySceneState', () => {
 
 		const state = saved( ( app ) => {
 
-			for ( const [ name, seed ] of [[ 'Big', 1 ], [ 'Next', 2 ], [ 'Hidden', 3 ]] ) {
+			for ( const [ name, seed ] of [[ 'Big', 1 ], [ 'Next', 2 ], [ 'Odd', 4 ], [ 'Hidden', 3 ]] ) {
 
 				const group = Object.assign( new Group().add( new Volume( VolumeGrid.procedural( 'smoke', { resolution: 8, seed } ) ) ), { userData: { __rayzeeSceneObject: true, __rayzeeName: name } } );
 				group.visible = name !== 'Hidden';
@@ -613,6 +645,7 @@ describe( 'applySceneState', () => {
 		} );
 		state.appended[ 0 ].volume.recipe.resolution = 800; // a shared file asking for 1.9 GB
 		state.appended[ 1 ].volume.recipe.v = 99; // drawn by a later build's noise
+		state.appended[ 2 ].volume.recipe.resolution = 1.5; // hand-edited
 		const app = stateApp();
 		app.addModelFromObject3D = vi.fn( async () => 'id' );
 
@@ -621,6 +654,7 @@ describe( 'applySceneState', () => {
 		expect( skipped ).toEqual( [
 			{ section: 'appended', reason: 'a smoke of resolution 800: past the 134217728 voxels the session\'s volumes may draw', name: 'Big' },
 			{ section: 'appended', reason: 'a smoke drawn by recipe version 99, not 1', name: 'Next' },
+			{ section: 'appended', reason: 'a smoke of resolution 1.5, seed 4', name: 'Odd' },
 		] );
 		const [ group ] = app.addModelFromObject3D.mock.calls[ 0 ];
 		expect( group.visible ).toBe( false );
@@ -674,7 +708,9 @@ describe( 'applySceneState', () => {
 			const cloud = Object.assign( new Group().add( new Volume( VolumeGrid.procedural( 'cloud', { resolution: 4, seed: 1 } ) ) ), { userData: { __rayzeeSceneObject: true, __rayzeeName: 'Cloud' } } );
 			const vase = Object.assign( new Group(), { name: 'Vase', userData: { __rayzeeSceneObject: true, __rayzeeName: 'Vase', __rayzeeSourceUrl: 'vase.glb' } } );
 			vase.add( Object.assign( new Group(), { name: 'Lid' } ) );
-			app.scene.root.add( cloud, vase );
+			// One more after it, which will not come back either: only those before an object move it up.
+			const lamp = Object.assign( new Group(), { name: 'Lamp', userData: { __rayzeeSceneObject: true, __rayzeeName: 'Lamp', __rayzeeSourceUrl: 'lamp.glb' } } );
+			app.scene.root.add( cloud, vase, lamp );
 			vase.children[ 0 ].visible = false;
 			vase.position.set( 3, 0, 0 );
 			app.transformManager.movedObjects = [ vase ];
@@ -684,11 +720,16 @@ describe( 'applySceneState', () => {
 		const app = stateApp();
 		const vase = Object.assign( new Group(), { name: 'Vase' } );
 		vase.add( Object.assign( new Group(), { name: 'Lid' } ) );
-		app.addModel = vi.fn( async () => void app.scene.root.add( vase ) );
+		app.addModel = vi.fn( async ( url ) => {
+
+			if ( url === 'lamp.glb' ) throw new Error( 'gone' );
+			app.scene.root.add( vase );
+
+		} );
 
 		const { skipped } = await applySceneState( app, state );
 
-		expect( skipped.map( s => s.name ) ).toEqual( [ 'Cloud' ] );
+		expect( skipped.map( s => s.name ) ).toEqual( [ 'Cloud', 'Lamp' ] );
 		expect( vase.children[ 0 ].visible ).toBe( false );
 		expect( vase.visible ).toBe( true );
 		expect( vase.position.toArray() ).toEqual( [ 3, 0, 0 ] );
@@ -713,11 +754,13 @@ describe( 'applySceneState', () => {
 
 		const app = stateApp();
 		const light = { uuid: 'L1', userData: { gobo: { name: 'window', scale: 2 }, ies: { name: 'cone', intensity: 3 } } };
-		app.lightManager.restore = () => [ light ];
+		const plain = { uuid: 'L2', userData: {} };
+		app.lightManager.restore = () => [ plain, light ];
 		app.goboManager = { entries: [ {} ], setLightGobo: vi.fn() };
 		app.iesManager = { entries: [], setSpotLightProfile: vi.fn() };
 
 		await applySceneState( app, saved() );
+		expect( app.goboManager.setLightGobo ).toHaveBeenCalledOnce();
 		expect( app.goboManager.setLightGobo ).toHaveBeenCalledWith( 'L1', 'window', { name: 'window', scale: 2 } );
 		expect( app.iesManager.setSpotLightProfile ).not.toHaveBeenCalled();
 
@@ -841,6 +884,39 @@ describe( 'applySceneState', () => {
 
 		} );
 
+		it( 'puts back the saved working space where this scene had adopted another, the view already the same', async () => {
+
+			const app = stateApp();
+			app.color = new ColorPipeline( { config: { id: 'studio-config' }, activeView: { ...view }, workingSpaceAdopted: true, workingSpace: 'ACEScg' } );
+			await applySceneState( app, withColor( { config: { id: 'studio-config' }, view, workingSpace: null } ) );
+			expect( app.color.setWorkingSpace ).toHaveBeenCalledWith( null );
+			expect( app.applyColorWorkingSpace ).toHaveBeenCalledOnce();
+
+		} );
+
+		it( 'leaves the pipeline alone for a state saved with none, and settles on a transform alone', async () => {
+
+			const app = stateApp();
+			app.color = new ColorPipeline( { activeTransform: { id: 'filmic' } } );
+			await applySceneState( app, withColor( null ) );
+			await applySceneState( app, withColor( { config: null, view: null, transform: 'filmic' } ) );
+			expect( app.color.setActiveView ).not.toHaveBeenCalled();
+			await applySceneState( app, withColor( { config: null, view: null, transform: 'agx' } ) );
+			expect( app.color.setActiveView ).toHaveBeenCalledWith( 'agx' );
+
+		} );
+
+		it( 'changes only the view where the config loaded is the saved one', async () => {
+
+			const app = stateApp();
+			app.color = new ColorPipeline( { config: { id: 'studio-config' }, activeView: { display: 'sRGB', view: 'Filmic', look: null } } );
+			await applySceneState( app, withColor( { config: { id: 'studio-config' }, view } ) );
+			expect( app.color.setView ).toHaveBeenCalledWith( view );
+			expect( app.unloadColorConfig ).not.toHaveBeenCalled();
+			expect( app.loadColorConfig ).not.toHaveBeenCalled();
+
+		} );
+
 		it( 'takes a config the host loaded itself', async () => {
 
 			const app = stateApp();
@@ -879,6 +955,225 @@ describe( 'applySceneState', () => {
 			expect( skipped ).toEqual( [ { section: 'color', reason: 'runtime gone', config: null } ] );
 
 		} );
+
+	} );
+
+} );
+
+describe( 'studios', () => {
+
+	// A scene as a studio sees it: real settings and lights, its models in `bounds`, a stand-in for the rest.
+	function studioApp( settings = {}, bounds = new Box3( new Vector3( - 1, - 1, - 1 ), new Vector3( 1, 1, 1 ) ) ) {
+
+		const app = stateApp();
+		app.settings = new RenderSettings( ENGINE_DEFAULTS );
+		app.settings.setMany( settings );
+		app.lightManager = lightManager();
+		app.getModelBounds = () => bounds.clone();
+		return app;
+
+	}
+
+	const userLights = ( app ) => app.lightManager.scene.getObjectsByProperty( 'isLight', true ).filter( ( l ) => l.userData.__rayzeeUserLight );
+
+	it( 'carries the look settings at their values, the environment, the colour and the added lights, not the scene\'s own', () => {
+
+		const app = studioApp( { exposure: 1.5, focusDistance: 7, fogDensity: 0.2, maxBounces: 9, cameraProjection: 'orthographic', enableDOF: true } );
+		app.lightManager.addLight( 'RectAreaLight' );
+		const model = new Scene().add( Object.assign( new PointLight(), { name: 'lamp' } ) );
+		app.lightManager.transferSceneLights( model, { keepUserLights: true } );
+		const studio = json( captureStudio( app ) );
+
+		expect( studio ).toMatchObject( { format: STUDIO_FORMAT, v: 1, environment: { hdri: 'https://x.test/studio.hdr' }, frame: { center: [ 0, 0, 0 ], size: 2 * Math.sqrt( 3 ) } } );
+		expect( studio.settings.exposure ).toBe( 1.5 );
+		// A look setting never touched travels at its value too: the look is the studio's whole.
+		expect( studio.settings.saturation ).toBe( ENGINE_DEFAULTS.saturation );
+		expect( Object.keys( studio.settings ).sort() ).toEqual( [ ...STUDIO_SETTINGS ].sort() );
+		// The camera's, the scene's sizes and seeds, quality and sampling, the device's and debug ones stay behind.
+		for ( const key of [ 'focusDistance', 'fogDensity', 'maxBounces', 'maxSamples', 'cameraProjection', 'panoramaLonRange', 'enableDOF',
+			'dofMode', 'aperture', 'groundProjectionLevel', 'groundProjectionRadius', 'enableEmissiveTriangleSampling', 'maxTextureSize',
+			'convergenceOverlay', 'visMode', 'unitsPerMetre', 'sampleClamp', 'integrator' ] ) expect( studio.settings, key ).not.toHaveProperty( key );
+		expect( studio.lights.map( r => r.type ) ).toEqual( [ 'RectAreaLight' ] );
+
+	} );
+
+	it( 'names only settings this engine has', () => {
+
+		for ( const key of STUDIO_SETTINGS ) expect( ENGINE_DEFAULTS, key ).toHaveProperty( key );
+
+	} );
+
+	it( 'lands on another model: its look and sky replaced, its own lights, camera and scene-unit settings kept', async () => {
+
+		const from = studioApp( { exposure: 2, saturation: 1.3 } );
+		from.lightManager.addLight( 'SpotLight' );
+		const studio = json( captureStudio( from ) );
+		// A file edited by hand: a setting the studio does not carry is still not its to set.
+		Object.assign( studio.settings, { focusDistance: 99, cameraProjection: 'orthographic', maxBounces: 30 } );
+
+		const to = studioApp( { exposure: - 1, focusDistance: 3, fogDensity: 0.5 } );
+		to.lightManager.transferSceneLights( new Scene().add( Object.assign( new PointLight(), { name: 'its own' } ) ) );
+		to.lightManager.addLight( 'DirectionalLight' );
+		const { skipped } = await applyStudio( to, studio );
+
+		expect( skipped ).toEqual( [] );
+		expect( to.settings.get( 'exposure' ) ).toBe( 2 );
+		expect( to.settings.get( 'saturation' ) ).toBe( 1.3 );
+		expect( to.settings.get( 'focusDistance' ) ).toBe( 3 );
+		expect( to.settings.get( 'fogDensity' ) ).toBe( 0.5 );
+		expect( to.settings.get( 'cameraProjection' ) ).toBe( ENGINE_DEFAULTS.cameraProjection );
+		expect( to.settings.get( 'maxBounces' ) ).toBe( ENGINE_DEFAULTS.maxBounces );
+		expect( to.environmentManager.restore ).toHaveBeenCalledWith( { hdri: 'https://x.test/studio.hdr' } );
+		expect( to.lightManager.getLights().map( l => l.name ).sort() ).toEqual( [ studio.lights[ 0 ].name, 'its own' ].sort() );
+
+	} );
+
+	it( 'places its lights round the models as they were round the studio\'s, as bright on them', async () => {
+
+		const from = studioApp();
+		const lights = from.lightManager;
+		const add = ( type, props ) => {
+
+			const light = from.lightManager.scene.getObjectByProperty( 'uuid', lights.addLight( type ).uuid );
+			Object.assign( light, props );
+			return light;
+
+		};
+
+		add( 'PointLight', { intensity: 10, decay: 2, distance: 3 } ).position.set( 1, 0, 0 );
+		add( 'SpotLight', { intensity: 5, decay: 1 } ).target.position.set( 0, - 1, 0 );
+		add( 'RectAreaLight', { intensity: 8, width: 1, height: 0.5 } ).position.set( 0, 1, 0 );
+		const raw = add( 'RectAreaLight', { intensity: 8 } );
+		raw.userData.normalize = false;
+		add( 'DirectionalLight', { intensity: 3 } );
+		const studio = json( captureStudio( from ) );
+
+		// Twice the size, moved 10 along x.
+		const to = studioApp( {}, new Box3( new Vector3( 8, - 2, - 2 ), new Vector3( 12, 2, 2 ) ) );
+		await applyStudio( to, studio );
+		const [ point, spot, rect, rectRaw, sun ] = userLights( to );
+
+		expect( point.position.toArray() ).toEqual( [ 12, 0, 0 ] );
+		expect( point.intensity ).toBeCloseTo( 40, 9 );
+		expect( point.distance ).toBeCloseTo( 6, 9 );
+		expect( spot.intensity ).toBeCloseTo( 10, 9 );
+		expect( spot.target.position.toArray() ).toEqual( [ 10, - 2, 0 ] );
+		expect( [ rect.width, rect.height, rect.intensity ] ).toEqual( [ 2, 1, 32 ] );
+		expect( rect.position.toArray() ).toEqual( [ 10, 2, 0 ] );
+		expect( rectRaw.intensity ).toBe( 8 );
+		expect( sun.intensity ).toBe( 3 );
+
+		// The same frame: every record as saved, bit for bit.
+		const same = studioApp();
+		await applyStudio( same, studio );
+		expect( json( same.lightManager.serialize( { added: true } ) ).map( ( r ) => ( { ...r, name: 0 } ) ) ).toEqual( studio.lights.map( ( r ) => ( { ...r, name: 0 } ) ) );
+
+	} );
+
+	it( 'fits a light\'s radius and keeps a no-falloff light\'s strength; places nothing where either frame is unknown', async () => {
+
+		const from = studioApp();
+		const bulb = from.lightManager.scene.getObjectByProperty( 'uuid', from.lightManager.addLight( 'PointLight' ).uuid );
+		Object.assign( bulb, { decay: 0, intensity: 7 } );
+		bulb.userData.radius = 0.5;
+		bulb.position.set( 1, 0, 0 );
+		const studio = json( captureStudio( from ) );
+
+		const to = studioApp( {}, new Box3( new Vector3( - 2, - 2, - 2 ), new Vector3( 2, 2, 2 ) ) );
+		await applyStudio( to, studio );
+		const [ fitted ] = userLights( to );
+		expect( fitted.position.toArray() ).toEqual( [ 2, 0, 0 ] );
+		expect( fitted.userData.radius ).toBe( 1 );
+		expect( fitted.intensity ).toBe( 7 );
+
+		// A file from before frames, a model of no size, or none: the lights stay where they were.
+		const old = { ...studio, frame: undefined };
+		await applyStudio( to, old );
+		expect( userLights( to )[ 0 ].position.toArray() ).toEqual( [ 1, 0, 0 ] );
+		const point = studioApp( {}, new Box3( new Vector3( 3, 3, 3 ), new Vector3( 3, 3, 3 ) ) );
+		expect( captureStudio( point ).frame ).toBeNull();
+		await applyStudio( point, studio );
+		expect( userLights( point )[ 0 ].position.toArray() ).toEqual( [ 1, 0, 0 ] );
+
+	} );
+
+	it( 'puts a rig back exactly round the frame it was made in, off the origin too', async () => {
+
+		const bounds = new Box3( new Vector3( - 1, - 1.6216389961408686, - 1 ), new Vector3( 1, 0.3783610038591314, 1 ) );
+		const from = studioApp( {}, bounds );
+		from.lightManager.scene.getObjectByProperty( 'uuid', from.lightManager.addLight( 'PointLight' ).uuid ).position.set( 3.876, 2.608, 2.584 );
+		const studio = json( captureStudio( from ) );
+		const same = studioApp( {}, bounds );
+		await applyStudio( same, studio );
+		expect( userLights( same )[ 0 ].position.toArray() ).toEqual( [ 3.876, 2.608, 2.584 ] );
+
+	} );
+
+	it( 'gives a studio\'s lights their gobo once the gobos are loaded', async () => {
+
+		const from = studioApp();
+		const spot = from.lightManager.scene.getObjectByProperty( 'uuid', from.lightManager.addLight( 'SpotLight' ).uuid );
+		spot.userData.gobo = { name: 'window', index: 1, intensity: 1, inverted: false, scale: 2 };
+		const studio = json( captureStudio( from ) );
+		const to = studioApp();
+		to.goboManager = { entries: [ {} ], setLightGobo: vi.fn() };
+		await applyStudio( to, studio );
+		expect( to.goboManager.setLightGobo ).toHaveBeenCalledWith( userLights( to )[ 0 ].uuid, 'window', spot.userData.gobo );
+
+	} );
+
+	it( 'keeps the scene\'s lights when a record is broken, and reports types it does not know', async () => {
+
+		const app = studioApp();
+		app.lightManager.addLight( 'PointLight' );
+		const before = userLights( app ).map( ( l ) => l.uuid );
+		const good = json( app.lightManager.serialize( { added: true } ) )[ 0 ];
+
+		expect( () => app.lightManager.replaceUserLights( [ good, { ...good, color: null } ] ) ).toThrow();
+		expect( userLights( app ).map( ( l ) => l.uuid ) ).toEqual( before );
+		expect( app.lightManager.scene.getObjectsByProperty( 'isLight', true ) ).toHaveLength( 1 );
+
+		const studio = json( captureStudio( app ) );
+		studio.lights.push( { ...good, type: 'HemisphereGlow' } );
+		const { skipped } = await applyStudio( app, studio );
+		expect( skipped ).toEqual( [ { section: 'lights', reason: 'light types this engine does not know', types: [ 'HemisphereGlow' ] } ] );
+		expect( userLights( app ) ).toHaveLength( 1 );
+
+	} );
+
+	it( 'takes a sky whole or not at all: an image it cannot reach leaves this scene\'s, a sky showing none needs none', async () => {
+
+		const studio = json( captureStudio( studioApp() ) );
+		const resolve = vi.fn( async () => null );
+
+		// A physical sky, the sharer's last image a file on their computer: the sky comes, the image is not asked for.
+		const sky = studioApp();
+		const procedural = { ...studio, environment: { mode: 'procedural', hdri: 'local:sunset.hdr', skyTurbidity: 4 } };
+		expect( ( await applyStudio( sky, procedural, { resolve } ) ).skipped ).toEqual( [] );
+		expect( resolve ).not.toHaveBeenCalled();
+		expect( sky.environmentManager.restore ).toHaveBeenCalledWith( procedural.environment );
+
+		// That image shown: nothing of the sky changes, and it says why.
+		const shown = studioApp();
+		const local = { ...studio, environment: { mode: 'hdri', hdri: 'local:sunset.hdr' } };
+		expect( ( await applyStudio( shown, local, { resolve } ) ).skipped ).toEqual( [ { section: 'environment', reason: 'source unavailable', source: 'local:sunset.hdr' } ] );
+		expect( shown.environmentManager.restore ).not.toHaveBeenCalled();
+
+		// An image on the web loads, and the rest follows.
+		const web = studioApp();
+		const linked = { ...studio, environment: { mode: 'hdri', hdri: 'https://x.test/dusk.hdr' } };
+		expect( ( await applyStudio( web, linked ) ).skipped ).toEqual( [] );
+		expect( web.loadEnvironment ).toHaveBeenCalledWith( 'https://x.test/dusk.hdr' );
+		expect( web.environmentManager.restore ).toHaveBeenCalledWith( linked.environment );
+
+	} );
+
+	it( 'refuses what is not a studio, a saved scene state included, and says when a newer Rayzee saved it', async () => {
+
+		const app = studioApp();
+		await expect( applyStudio( app, json( captureSceneState( app ) ) ) ).rejects.toThrow( /not a Rayzee studio/ );
+		await expect( applyStudio( app, { format: STUDIO_FORMAT, v: 0 } ) ).rejects.toThrow( /not a Rayzee studio of version 1/ );
+		await expect( applyStudio( app, { format: STUDIO_FORMAT, v: 2 } ) ).rejects.toThrow( /newer Rayzee/ );
 
 	} );
 

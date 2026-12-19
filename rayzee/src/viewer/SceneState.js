@@ -6,12 +6,21 @@
  * UUID — those change on every load.
  */
 
-import { Color, Group } from 'three';
+import { Color, Group, Vector3 } from 'three';
 import { VERSION } from '../Version.js';
-import { fromPortable } from '../Portable.js';
+import { fromPortable, toPortable } from '../Portable.js';
 import { Volume, VolumeGrid, PROCEDURAL_VERSION, MAX_VOLUME_VOXELS, proceduralVoxels } from '../scene/Volumes.js';
 
 export const SCENE_STATE_VERSION = 1;
+
+/** A studio's `format`: how a scene is lit and rendered, carried to another model (captureStudio). */
+export const STUDIO_FORMAT = 'rayzee-studio';
+const STUDIO_VERSION = 1;
+// A studio's settings: how the scene is lit and its picture looks. Never the camera's (lens, projection, focus), sizes in
+// the scene's units, quality, sampling, the device's or debug ones: the scene it lands on, and its mode, keep their own.
+export const STUDIO_SETTINGS = new Set( [ 'exposure', 'saturation', 'whiteBalance', 'globalIlluminationIntensity', 'enableEnvironment',
+	'environmentIntensity', 'environmentRotation', 'showBackground', 'backgroundIntensity', 'backgroundBlurriness', 'backgroundBlurSamples',
+	'backgroundColor', 'transparentBackground', 'groundProjectionEnabled', 'enableGroundCatcher', 'fogColor', 'fogAnisotropy' ] );
 
 const isUrl = source => typeof source === 'string' && /^https?:\/\//.test( source );
 
@@ -165,6 +174,32 @@ async function restoreEnvironment( app, env, resolve, skip ) {
 
 }
 
+// A studio's sky comes whole or not at all: an image this machine cannot reach leaves this scene's own sky (a session
+// restores the rest round it, its panels following). A sky that shows no image needs none.
+async function restoreStudioEnvironment( app, env, resolve, skip ) {
+
+	if ( ! env ) return;
+	if ( env.mode === 'hdri' && env.hdri && env.hdri !== app.environmentManager.hdriSource ) {
+
+		const input = isUrl( env.hdri ) ? env.hdri : await resolve( { kind: 'environment', source: env.hdri } );
+		try {
+
+			if ( typeof input === 'string' ) await app.loadEnvironment( input );
+			else if ( input ) await app.loadFile( input );
+			else return skip( 'environment', 'source unavailable', { source: env.hdri } );
+
+		} catch ( error ) {
+
+			return skip( 'environment', error.message, { source: env.hdri } );
+
+		}
+
+	}
+
+	await app.environmentManager.restore( env );
+
+}
+
 async function restoreColor( app, color, resolve, skip ) {
 
 	const cm = app.color;
@@ -176,7 +211,10 @@ async function restoreColor( app, color, resolve, skip ) {
 		&& active.display === color.view.display && active.view === color.view.view && ( active.look ?? null ) === color.view.look;
 	const loadedId = status.config?.id ?? null;
 	const shownId = loadedId ?? active?.configId ?? null;
-	const settled = ( color.config?.id ?? null ) === shownId && ! color.workingSpace && ! color.context
+	// Settled only where this scene's own working space and context are the saved ones too (a studio lands on another's).
+	const space = status.workingSpaceAdopted ? status.workingSpace : null;
+	const settled = ( color.config?.id ?? null ) === shownId && ( color.workingSpace ?? null ) === space
+		&& JSON.stringify( color.context ?? null ) === JSON.stringify( status.context ?? null )
 		&& ( color.view ? sameView : ! active && ( ! color.transform || color.transform === status.activeTransform?.id ) );
 	if ( settled ) return;
 
@@ -325,14 +363,7 @@ export async function applySceneState( app, state, { resolve = async () => null 
 
 	}
 
-	const lights = app.lightManager.restore( state.lights );
-	for ( const light of lights ) {
-
-		const { gobo, ies } = light.userData;
-		if ( gobo && app.goboManager?.entries?.length ) app.goboManager.setLightGobo( light.uuid, gobo.name, gobo );
-		if ( ies && app.iesManager?.entries?.length ) app.iesManager.setSpotLightProfile( light.uuid, ies.name, ies.intensity, { applyAutoCone: false } );
-
-	}
+	relinkLightMaps( app, app.lightManager.restore( state.lights ) );
 
 	if ( sameScene ) {
 
@@ -461,5 +492,112 @@ function volumeFrom( saved, budget ) {
 	}
 
 	return { group, voxels };
+
+}
+
+// A restored light's gobo and IES profile, by the names it saved.
+function relinkLightMaps( app, lights ) {
+
+	for ( const light of lights ) {
+
+		const { gobo, ies } = light.userData;
+		if ( gobo && app.goboManager?.entries?.length ) app.goboManager.setLightGobo( light.uuid, gobo.name, gobo );
+		if ( ies && app.iesManager?.entries?.length ) app.iesManager.setSpotLightProfile( light.uuid, ies.name, ies.intensity, { applyAutoCone: false } );
+
+	}
+
+}
+
+// Where the models sit and how big they are (bounding box centre and diagonal): what a studio's lights are placed by.
+function modelFrame( app ) {
+
+	const box = app.getModelBounds?.();
+	if ( ! box || box.isEmpty() ) return null;
+	const size = box.getSize( new Vector3() ).length();
+	return size > 0 && Number.isFinite( size ) ? { center: box.getCenter( new Vector3() ).toArray(), size } : null;
+
+}
+
+// The studio's lights moved and scaled from the models they were set round onto these, as bright on them: a point or spot
+// light's falloff is 1 / distanceᵈᵉᶜᵃʸ, and an area light's strength is its power over its area unless normalize is off.
+function fitLights( records, from, to ) {
+
+	if ( ! from || ! to ) return records;
+	const s = to.size / from.size;
+	if ( s === 1 && from.center.every( ( c, i ) => c === to.center[ i ] ) ) return records;
+	const place = point => point.map( ( v, i ) => to.center[ i ] + ( v - from.center[ i ] ) * s );
+	return records.map( ( record ) => {
+
+		const fitted = { ...record, position: place( record.position ) };
+		if ( record.target ) fitted.target = place( record.target );
+		if ( typeof record.distance === 'number' ) fitted.distance = record.distance * s;
+		if ( typeof record.width === 'number' ) Object.assign( fitted, { width: record.width * s, height: record.height * s } );
+		if ( typeof record.userData?.radius === 'number' ) fitted.userData = { ...record.userData, radius: record.userData.radius * s };
+		if ( record.type === 'PointLight' || record.type === 'SpotLight' ) fitted.intensity = record.intensity * s ** ( record.decay ?? 2 );
+		if ( record.type === 'RectAreaLight' && record.userData?.normalize !== false ) fitted.intensity = record.intensity * s * s;
+		return fitted;
+
+	} );
+
+}
+
+/**
+ * How the scene is lit and its picture looks, for another model: the look settings at their values
+ * ({@link STUDIO_SETTINGS}), the environment, the colour pipeline, and the lights a host added with the models' frame
+ * they were set round — never the model's own lights, materials or objects, nor the camera. JSON-safe.
+ * @returns {Object}
+ */
+export function captureStudio( app ) {
+
+	const settings = {};
+	for ( const [ key, { value, routed } ] of Object.entries( app.settings.getEffective() ) ) {
+
+		if ( ! routed || ! STUDIO_SETTINGS.has( key ) ) continue;
+		const portable = toPortable( value );
+		if ( portable !== undefined ) settings[ key ] = portable;
+
+	}
+
+	return {
+		format: STUDIO_FORMAT,
+		v: STUDIO_VERSION,
+		engine: VERSION,
+		savedAt: Date.now(),
+		settings,
+		environment: app.environmentManager?.serialize() ?? null,
+		color: colorState( app.color ),
+		lights: app.lightManager.serialize( { added: true } ),
+		frame: modelFrame( app ),
+	};
+
+}
+
+/**
+ * Applies {@link captureStudio}'s data to the scene now loaded: its lights replace the ones a host added, the model's
+ * own stay, placed round these models as they were round the studio's (moved and scaled, as bright on them); the
+ * settings it does not carry stay this scene's.
+ * @param {Object} studio
+ * @param {{ resolve?: function(Object): Promise<*> }} [options] - as {@link applySceneState}'s
+ * @returns {Promise<{skipped: Array<{section: string, reason: string}>}>} what could not be put back
+ */
+export async function applyStudio( app, studio, { resolve = async () => null } = {} ) {
+
+	if ( studio?.format !== STUDIO_FORMAT ) throw new Error( 'not a Rayzee studio' );
+	if ( studio.v !== STUDIO_VERSION ) throw new Error( studio.v > STUDIO_VERSION ? 'saved by a newer Rayzee: update to open it' : `not a Rayzee studio of version ${STUDIO_VERSION}` );
+
+	const skipped = [];
+	const skip = ( section, reason, detail = {} ) => skipped.push( { section, reason, ...detail } );
+	await restoreStudioEnvironment( app, studio.environment, resolve, skip );
+	await restoreColor( app, studio.color, resolve, skip );
+	const settings = Object.fromEntries( Object.entries( studio.settings ?? {} ).filter( ( [ key ] ) => STUDIO_SETTINGS.has( key ) ) );
+	const unknown = app.settings.restore( settings );
+	if ( unknown.length ) skip( 'settings', 'not settings in this engine', { keys: unknown } );
+	const records = fitLights( studio.lights ?? [], studio.frame, modelFrame( app ) );
+	const lights = app.lightManager.replaceUserLights( records );
+	const made = new Set( lights.map( light => light.type ) );
+	const types = [ ...new Set( records.map( record => record.type ) ) ].filter( type => ! made.has( type ) );
+	if ( types.length ) skip( 'lights', 'light types this engine does not know', { types } );
+	relinkLightMaps( app, lights );
+	return { skipped };
 
 }

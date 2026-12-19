@@ -26,7 +26,7 @@ const MODEL_PARTS = [ '.bin', '.mtl', '.ktx2', '.tga', '.bmp', '.gif', '.tif', '
 function openableTypes( app ) {
 
 	const formats = Object.keys( app.assetLoader.getSupportedFormats() ).map( extension => `.${extension}` );
-	return [ ...formats, '.rayzee', ...MODEL_PARTS ].join( ',' );
+	return [ ...formats, '.rayzee', '.json', ...MODEL_PARTS ].join( ',' );
 
 }
 
@@ -96,6 +96,7 @@ const MenuBar = ( { onOpenImportModal, onOpenStorage, onOpenRecent } ) => {
 
 	const fileInputRef = useRef( null );
 	const rendersInputRef = useRef( null );
+	const studioInputRef = useRef( null );
 	const { toast } = useToast();
 	const onResults = useStore( state => state.appMode === 'results' );
 	const fullScreen = useSyncExternalStore( watchFullScreen, isFullScreen );
@@ -121,6 +122,49 @@ const MenuBar = ( { onOpenImportModal, onOpenStorage, onOpenRecent } ) => {
 
 			if ( error?.name === 'AbortError' ) return;
 			toast( { title: 'Could not save the project', description: error.message, variant: 'destructive' } );
+
+		}
+
+	};
+
+	// How the scene is lit and rendered, to share: another model opens with it (Open Studio…).
+	const handleSaveStudio = async () => {
+
+		const app = getApp();
+		if ( ! app ) return;
+
+		try {
+
+			const { saveStudio } = await import( '@/lib/studio' );
+			const name = await saveStudio( app );
+			toast( { title: 'Studio saved', description: `${name}: open it with any model to light and render it the same way.` } );
+
+		} catch ( error ) {
+
+			if ( error?.name === 'AbortError' ) return;
+			toast( { title: 'Could not save the studio', description: error.message, variant: 'destructive' } );
+
+		}
+
+	};
+
+	const openStudioFile = async ( file ) => {
+
+		const app = getApp();
+		if ( ! app || ! file ) return;
+
+		try {
+
+			const { openStudio } = await import( '@/lib/studio' );
+			const { skipped } = await openStudio( app, file );
+			toast( {
+				title: 'Studio opened',
+				description: skipped.length ? `${file.name}, except: ${skipped.map( ( s ) => s.reason ).join( '; ' )}.` : file.name,
+			} );
+
+		} catch ( error ) {
+
+			toast( { title: 'Could not open the studio', description: error.message, variant: 'destructive' } );
 
 		}
 
@@ -225,6 +269,15 @@ const MenuBar = ( { onOpenImportModal, onOpenStorage, onOpenRecent } ) => {
 
 		}
 
+		// Any .json: a studio is known by what it holds, not its name (a browser saves a second copy as "x.studio (1).json").
+		if ( file.name.toLowerCase().endsWith( '.json' ) ) {
+
+			event.target.value = '';
+			await openStudioFile( file );
+			return;
+
+		}
+
 		const app = getApp();
 		const format = app?.assetLoader.getFileFormat( file.name );
 		if ( ! format ) {
@@ -232,7 +285,7 @@ const MenuBar = ( { onOpenImportModal, onOpenStorage, onOpenRecent } ) => {
 			event.target.value = '';
 			toast( {
 				title: 'Cannot open this file',
-				description: `Rayzee opens 3D models, scene archives (.zip, .tar), skies (.hdr, .exr, .pfm) and .rayzee projects. A model made of several files opens with all of them selected, or with Open Folder…`,
+				description: `Rayzee opens 3D models, scene archives (.zip, .tar), skies (.hdr, .exr, .pfm), .rayzee projects and studios (.studio.json). A model made of several files opens with all of them selected, or with Open Folder…`,
 				variant: 'destructive',
 			} );
 			return;
@@ -290,6 +343,19 @@ const MenuBar = ( { onOpenImportModal, onOpenStorage, onOpenRecent } ) => {
 				style={{ display: 'none' }}
 			/>
 			<input
+				ref={studioInputRef}
+				type="file"
+				accept=".json"
+				onChange={async ( event ) => {
+
+					const file = event.target.files?.[ 0 ];
+					event.target.value = '';
+					await openStudioFile( file );
+
+				}}
+				style={{ display: 'none' }}
+			/>
+			<input
 				ref={rendersInputRef}
 				type="file"
 				accept=".zip"
@@ -306,6 +372,8 @@ const MenuBar = ( { onOpenImportModal, onOpenStorage, onOpenRecent } ) => {
 						<MenubarItem onSelect={onOpenRecent}>Open Recent…</MenubarItem>
 						<MenubarSeparator />
 						<MenubarItem onSelect={handleSaveProject}>Save Project…</MenubarItem>
+						<MenubarItem onSelect={handleSaveStudio}>Save Studio…</MenubarItem>
+						<MenubarItem onSelect={() => studioInputRef.current?.click()}>Open Studio…</MenubarItem>
 						<MenubarSeparator />
 						<MenubarItem onSelect={() => useStore.getState().setExportRequest( { tab: 'picture', from: 'live' } )}>Export Picture…</MenubarItem>
 						<MenubarItem onSelect={() => useStore.getState().setExportRequest( { tab: 'video', from: 'live' } )}>Export Video…</MenubarItem>

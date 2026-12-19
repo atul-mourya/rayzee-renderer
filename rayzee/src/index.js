@@ -45,7 +45,7 @@ export { ARCHIVE_FORMATS, localFolder } from './loaders/ArchiveFormats.js';
 export { VERSION } from './Version.js';
 
 // A loaded scene's edits as plain data (app.exportSceneState / importSceneState)
-export { SCENE_STATE_VERSION } from './viewer/SceneState.js';
+export { SCENE_STATE_VERSION, STUDIO_FORMAT } from './viewer/SceneState.js';
 export { toPortable, fromPortable } from './Portable.js';
 
 // glTF alphaMode derivation — the one definition, shared with hosts that edit materials

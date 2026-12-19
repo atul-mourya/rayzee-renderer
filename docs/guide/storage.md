@@ -86,6 +86,25 @@ Objects, materials and cameras are matched by position in the scene plus a name 
 change on every load — so a different model keeps its own objects and materials and the rest still
 applies; `skipped` lists what could not be put back. Texture swaps on materials are not included yet.
 
+## Sharing a Studio
+
+How a scene is lit and rendered, to open on another model:
+
+```js
+const studio = engine.exportStudio();         // JSON-safe, format STUDIO_FORMAT: render settings at their values,
+                                              // the sky, the colour pipeline and the lights you added
+await otherEngine.importStudio( studio, { resolve } );   // after loading any model
+```
+
+It carries the look: exposure, saturation, white balance, the sky and backdrop settings, ground projection and shadow
+catcher on or off, the fog's colour and glow, the colour pipeline, and the lights you added. It never carries the model's
+own lights, materials or objects, the camera (lens, focus, projection), quality and sampling, or a size in the scene's
+own units: the scene it lands on keeps its own. Its lights replace the ones you added there, the model's stay, and they
+are placed round the models as they were round the studio's: moved and scaled to the models' bounding box, as bright on
+them. A sky comes whole or not at all: one showing an image loaded from a file on your computer cannot travel, and the scene
+keeps its own sky (`skipped` says so); a physical sky or a colour needs no image. The app saves one with
+File → Save Studio… (`.studio.json`) and opens one with Open Studio…, Open… or a drop.
+
 ## Render Checkpoints
 
 ```js

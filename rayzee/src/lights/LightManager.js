@@ -375,11 +375,12 @@ export class LightManager extends EventDispatcher {
 
 	/**
 	 * Every light as plain data, for a saved session: the model's (with any edits) and the host's.
+	 * @param {{ added?: boolean }} [options] - `added`: the host's alone (a studio's)
 	 * @returns {Object[]}
 	 */
-	serialize() {
+	serialize( { added = false } = {} ) {
 
-		return this.scene.getObjectsByProperty( 'isLight', true ).map( light => {
+		return this.scene.getObjectsByProperty( 'isLight', true ).filter( light => ! added || light.userData?.[ USER_LIGHT ] ).map( light => {
 
 			const record = {
 				type: light.type,
@@ -418,35 +419,8 @@ export class LightManager extends EventDispatcher {
 		const lights = [];
 		for ( const record of records ?? [] ) {
 
-			const Type = LIGHT_TYPES[ record.type ];
-			if ( ! Type ) continue;
-
-			const light = new Type();
-			light.name = record.name ?? '';
-			light.visible = record.visible !== false;
-			light.color.setRGB( ...record.color );
-			light.intensity = record.intensity;
-			light.position.fromArray( record.position );
-			light.quaternion.fromArray( record.quaternion );
-			light.scale.fromArray( record.scale ?? [ 1, 1, 1 ] );
-			light.userData = fromPortable( record.userData ) ?? {};
-
-			for ( const key of [ 'angle', 'penumbra', 'distance', 'decay', 'width', 'height' ] ) {
-
-				if ( typeof record[ key ] === 'number' ) light[ key ] = record[ key ];
-
-			}
-
-			if ( record.target ) {
-
-				const target = new Object3D();
-				target.position.fromArray( record.target );
-				this.scene.add( target );
-				light.target = target;
-
-			}
-
-			this.scene.add( light );
+			const light = this._lightFrom( record );
+			if ( ! light ) continue;
 			lights.push( light );
 			const at = light.userData[ USER_LIGHT ] ? - 1 : linked.findIndex( ( { entry } ) => entry.copy.type === light.type && entry.copy.name === light.name );
 			if ( at >= 0 ) {
@@ -462,6 +436,80 @@ export class LightManager extends EventDispatcher {
 		this._syncHelpers();
 		this._onReset?.();
 		return lights;
+
+	}
+
+	/**
+	 * Replaces the lights a host added ({@link addLight}) with the ones `records` describe, added too; the model's own
+	 * lights stay. What a studio brings.
+	 * @param {Object[]} records - {@link serialize}'s, `{ added: true }`
+	 * @returns {import('three').Light[]} the new lights, in record order (unknown types skipped)
+	 */
+	replaceUserLights( records ) {
+
+		// Every record made before any light goes: a broken one throws with the scene as it was. Records carry the user
+		// mark in their userData, so the lights to replace are the ones there now.
+		const replaced = new Set( this.scene.getObjectsByProperty( 'isLight', true ).filter( light => light.userData?.[ USER_LIGHT ] ) );
+		const lights = [];
+		try {
+
+			for ( const record of records ?? [] ) {
+
+				const light = this._lightFrom( record );
+				if ( light ) lights.push( light );
+
+			}
+
+		} catch ( error ) {
+
+			for ( const light of lights ) this.scene.remove( light, light.target );
+			throw error;
+
+		}
+
+		this.sceneHelpers?.clear();
+		this._removeAllLights( light => replaced.has( light ) );
+		for ( const light of lights ) light.userData[ USER_LIGHT ] = true;
+		this.updateLights();
+		this._syncHelpers();
+		this._onReset?.();
+		return lights;
+
+	}
+
+	// A light as {@link serialize} described it, in the scene; null for a type it does not know.
+	_lightFrom( record ) {
+
+		const Type = LIGHT_TYPES[ record.type ];
+		if ( ! Type ) return null;
+
+		const light = new Type();
+		light.name = record.name ?? '';
+		light.visible = record.visible !== false;
+		light.color.setRGB( ...record.color );
+		light.intensity = record.intensity;
+		light.position.fromArray( record.position );
+		light.quaternion.fromArray( record.quaternion );
+		light.scale.fromArray( record.scale ?? [ 1, 1, 1 ] );
+		light.userData = fromPortable( record.userData ) ?? {};
+
+		for ( const key of [ 'angle', 'penumbra', 'distance', 'decay', 'width', 'height' ] ) {
+
+			if ( typeof record[ key ] === 'number' ) light[ key ] = record[ key ];
+
+		}
+
+		if ( record.target ) {
+
+			const target = new Object3D();
+			target.position.fromArray( record.target );
+			this.scene.add( target );
+			light.target = target;
+
+		}
+
+		this.scene.add( light );
+		return light;
 
 	}
 

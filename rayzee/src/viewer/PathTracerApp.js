@@ -22,7 +22,7 @@ import { OverlayManager } from './overlays/OverlayManager.js';
 import { AnimationManager } from './animation/AnimationManager.js';
 import { TransformManager } from './overlays/TransformManager.js';
 import { TransformGizmoHelper } from './overlays/TransformGizmoHelper.js';
-import { captureSceneState, applySceneState } from './SceneState.js';
+import { captureSceneState, applySceneState, captureStudio, applyStudio } from './SceneState.js';
 import { setMaterialProperties } from '../scene/SceneEdits.js';
 import { deriveAlphaMode } from '../scene/GeometryExtractor.js';
 import { textureTransformSlots } from '../materials/MaterialDataManager.js';
@@ -815,6 +815,29 @@ export class PathTracerApp extends RayzeeRenderer {
 	async importSceneState( state, options ) {
 
 		return await applySceneState( this, state, options );
+
+	}
+
+	/**
+	 * How the scene is lit and rendered, to share and open on another model: render settings, environment, colour and
+	 * the lights a host added; never the model's own lights, materials or objects, nor settings in the scene's units.
+	 * @returns {Object} JSON-safe, `format: STUDIO_FORMAT`
+	 */
+	exportStudio() {
+
+		return captureStudio( this );
+
+	}
+
+	/**
+	 * Applies {@link exportStudio}'s data to the scene now loaded: its lights replace the ones a host added.
+	 * @param {Object} studio
+	 * @param {Object} [options] - `resolve`, as {@link importSceneState}'s
+	 * @returns {Promise<{skipped: Array<{section: string, reason: string}>}>}
+	 */
+	async importStudio( studio, options ) {
+
+		return await applyStudio( this, studio, options );
 
 	}
 

@@ -36,7 +36,8 @@ export function isRestorable( source ) {
 
 }
 
-function titleOf( source, app ) {
+/** A scene's name for people: the catalogue entry, the file or folder, else the model's own name. */
+export function titleOf( source, app ) {
 
 	if ( source?.catalog ) return source.catalog;
 	if ( source?.kind === 'local-file' ) return source.file.name;
