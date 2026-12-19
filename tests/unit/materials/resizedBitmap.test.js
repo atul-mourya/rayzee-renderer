@@ -163,3 +163,26 @@ describe( 'resizedBitmap', () => {
 	} );
 
 } );
+
+describe( 'TexturesWorker — the thumbnails it makes', () => {
+
+	it( 'says which it resized premultiplied (Firefox), so the page marks only the straight ones', async () => {
+
+		for ( const raisesAlpha of [ true, false ] ) {
+
+			fakeBrowser( { raisesAlpha } );
+			vi.resetModules();
+			const posted = [];
+			vi.stubGlobal( 'self', { postMessage: ( data ) => posted.push( data ) } );
+			await import( '@/core/materials/TexturesWorker.js' );
+			const bitmap = { width: 512, height: 256, data: new Uint8ClampedArray( 512 * 256 * 4 ), close() {} };
+			const texture = { isDirect: true, copy: true, bitmap, width: 512, height: 256, thumbnail: { id: 3, width: 128, height: 64 } };
+			await self.onmessage( { data: { textures: [ texture ], maxTextureSize: 512, method: 'direct-transfer' } } );
+
+			expect( posted[ 0 ].thumbnails ).toEqual( [ { id: 3, bitmap: expect.objectContaining( { width: 128, height: 64 } ), premultiplied: raisesAlpha } ] );
+
+		}
+
+	} );
+
+} );

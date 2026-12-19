@@ -6,6 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { DataTexture } from 'three';
 import { TextureCreator, setImageReader, holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
 import { IssueLog } from '@/core/EngineIssues.js';
+import { readsStraight } from '@/core/materials/UnpremultipliedPixels.js';
 
 class FakeBitmap {
 
@@ -102,6 +103,38 @@ describe( 'TextureCreator — images a pack alone holds go to the worker as they
 		expect( read ).toHaveBeenCalledOnce();
 		expect( texture.image ).toBeInstanceOf( FakeBitmap );
 		releaseImages( [ texture ] );
+
+	} );
+
+	it( 'keeps the worker\'s thumbnail as it says it resized it: straight, or premultiplied (Firefox)', async () => {
+
+		vi.stubGlobal( 'ImageBitmap', FakeBitmap );
+		vi.stubGlobal( 'createImageBitmap', vi.fn( async ( source ) => new FakeBitmap( source.width, source.height ) ) );
+		for ( const premultiplied of [ false, true ] ) {
+
+			// A worker handing back an empty layer and the thumbnail it was asked for.
+			vi.stubGlobal( 'Worker', class {
+
+				postMessage( { textures: [ { thumbnail } ] } ) {
+
+					const reply = { data: new ArrayBuffer( 512 * 256 * 4 ), width: 512, height: 256, depth: 1, thumbnails: [ { id: thumbnail.id, bitmap: new FakeBitmap( 128, 64 ), premultiplied } ] };
+					setTimeout( () => this.onmessage( { data: reply } ) );
+
+				}
+
+				terminate() {}
+
+			} );
+			const { texture } = readable( new FakeBitmap( 512, 256 ) );
+			await holdImages( [ texture ] );
+			await new TextureCreator().processWithWorkerDirect( [ texture ] );
+			releaseImages( [ texture ] );
+
+			expect( texture.image.thumbnail ).toMatchObject( { width: 128, height: 64 } );
+			// A premultiplied one read as straight would weigh its colour under low alpha darker than it renders.
+			expect( readsStraight( texture.image.thumbnail ) ).toBe( ! premultiplied );
+
+		}
 
 	} );
 

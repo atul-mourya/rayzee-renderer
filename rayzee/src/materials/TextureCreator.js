@@ -2212,10 +2212,10 @@ const thumbnailStubs = new WeakMap();
 function adoptThumbnails( texturesData, thumbnails ) {
 
 	const stubs = thumbnailStubs.get( texturesData );
-	for ( const { id, bitmap } of thumbnails ?? [] ) {
+	for ( const { id, bitmap, premultiplied } of thumbnails ?? [] ) {
 
 		const stub = stubs?.[ id ];
-		if ( stub && ! stub.thumbnail ) stub.thumbnail = straightBitmap( bitmap );
+		if ( stub && ! stub.thumbnail ) stub.thumbnail = premultiplied ? bitmap : straightBitmap( bitmap );
 		else bitmap.close();
 
 	}

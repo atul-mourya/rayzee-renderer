@@ -1,5 +1,5 @@
 import { TEXTURE_CONSTANTS, alignBucketWidth } from './TextureBuckets.js';
-import { resizedBitmap } from './ResampleRGBA8.js';
+import { resizedBitmap, resizedPremultiplied } from './ResampleRGBA8.js';
 import { prepareExactReads, restoreUnderAlpha } from './UnpremultipliedPixels.js';
 
 let canvas, ctx;
@@ -13,7 +13,7 @@ const MEMORY_LIMITS = {
 
 let stream = null;
 
-// Thumbnails this job was asked for, `{ id, bitmap }`: handed back with its result.
+// Thumbnails this job was asked for, `{ id, bitmap, premultiplied }`: handed back with its result.
 let thumbnails = [];
 
 function takeThumbnails() {
@@ -371,7 +371,7 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 			if ( thumbnail ) {
 
 				await resizedBitmap( textureData.bitmap, thumbnail.width, thumbnail.height, { resizeQuality: 'medium', premultiplyAlpha: 'none' } )
-					.then( ( bitmap ) => thumbnails.push( { id: thumbnail.id, bitmap } ), () => {} );
+					.then( ( bitmap ) => thumbnails.push( { id: thumbnail.id, bitmap, premultiplied: resizedPremultiplied( bitmap ) } ), () => {} );
 
 			}
 
