@@ -264,8 +264,8 @@ function checkGPU() {
 
 /**
  * Starts this thread's checks ahead of the first read, so that read need not wait for them.
- * @param {boolean} [known] - the page's {@link exactReadsKnown}: false settles both as failed, unrun (in Safari each
- * worker's WebGL2 context and WebGPU device cost ~45 ms)
+ * @param {boolean} [known] - the page's {@link exactReadsKnown}: false settles both as failed, unrun (Safari is slow to
+ * make each worker's WebGL2 context and WebGPU device)
  */
 export function prepareExactReads( known ) {
 
