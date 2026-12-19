@@ -4,7 +4,7 @@
  */
 
 import { it, expect, beforeAll, afterAll } from 'vitest';
-import { Scene, Mesh, InstancedMesh, BoxGeometry, SphereGeometry, PlaneGeometry, MeshPhysicalMaterial, Matrix4, Vector3, Raycaster, FrontSide, PerspectiveCamera } from 'three';
+import { Scene, Mesh, InstancedMesh, BoxGeometry, SphereGeometry, PlaneGeometry, MeshPhysicalMaterial, Matrix4, Vector3, Raycaster, FrontSide, PerspectiveCamera, Box3 } from 'three';
 import { vec4 } from 'three/tsl';
 import { describeGPU, createRenderer, evaluate } from './gpu.js';
 import { buildInvDir } from '@/core/shaders/BVHTraversal.js';
@@ -12,6 +12,7 @@ import { nodePlatform } from '@/core/node/NodePlatform.js';
 import { NodeWorker } from '@/core/node/NodeWorker.js';
 import { configurePlatform } from '@/core/Platform.js';
 import { configureAssets } from '@/core/AssetConfig.js';
+import { Volume, VolumeGrid } from '@/core/scene/Volumes.js';
 import { openHeadless } from '@/core/viewer/Headless.js';
 
 const ROOT = new URL( '../../', import.meta.url );
@@ -349,6 +350,134 @@ describeGPU( 'The orbit target a load leaves', () => {
 			app.settings.set( 'cameraProjection', 'perspective' );
 
 		}
+
+	} );
+
+	it( 'Zoom to Fit frames the models, then the selection, from where the camera looks, in any picture shape', async () => {
+
+		fresh();
+		const big = new Mesh( new BoxGeometry( 2, 2, 2 ), material( 'big' ) );
+		big.position.set( 0, 1, 0 );
+		const small = new Mesh( new BoxGeometry( 0.5, 0.5, 0.5 ), material( 'small' ) );
+		small.name = 'small';
+		small.position.set( 3, 0.25, 1 );
+		await app.loadObject3D( new Scene().add( big, small ), 'fit' );
+		const near0 = app.camera.near;
+		const corners = ( box ) => [ 0, 1, 2, 3, 4, 5, 6, 7 ].map( ( i ) => new Vector3( i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z ) );
+		const inPicture = ( box ) => corners( box ).every( ( p ) => {
+
+			const q = p.clone().project( app.camera );
+			return Math.abs( q.x ) <= 1 + 1e-9 && Math.abs( q.y ) <= 1 + 1e-9 && q.z < 1;
+
+		} );
+
+		try {
+
+			for ( const aspect of [ 0.5, 1, 2 ] ) {
+
+				app.camera.position.set( 20, 15, 30 );
+				app.camera.lookAt( 10, 0, 0 );
+				Object.assign( app.camera, { aspect } ).updateProjectionMatrix();
+				app.cameraManager.controls.target.set( 10, 0, 0 );
+				const direction = app.camera.getWorldDirection( new Vector3() );
+				expect( app.fitToView() ).toBe( true );
+				const bounds = app.getModelBounds();
+				expect( app.cameraManager.controls.target.distanceTo( bounds.getCenter( new Vector3() ) ) ).toBeLessThan( 1e-9 );
+				expect( app.camera.getWorldDirection( new Vector3() ).angleTo( direction ) ).toBeLessThan( 1e-9 );
+				expect( inPicture( bounds ), `aspect ${ aspect }` ).toBe( true );
+
+			}
+
+			// Again: already there, nothing restarts.
+			expect( app.fitToView() ).toBe( false );
+
+			// What is hidden is left out (the load's own copy of it).
+			const shown = app.meshScene.getObjectByName( 'small' );
+			shown.visible = false;
+			app.camera.position.set( 20, 15, 30 );
+			expect( app.fitToView() ).toBe( true );
+			expect( app.cameraManager.controls.target.distanceTo( new Vector3( 0, 1, 0 ) ) ).toBeLessThan( 1e-9 );
+			shown.visible = true;
+
+			// The selection alone, kept between the clip planes the overlays use.
+			app.interactionManager.selectedObject = small;
+			app.camera.near = 50;
+			expect( app.fitToView() ).toBe( true );
+			const own = new Box3().setFromObject( small );
+			const ownRadius = own.getSize( new Vector3() ).length() / 2;
+			expect( app.cameraManager.controls.target.distanceTo( own.getCenter( new Vector3() ) ) ).toBeLessThan( 1e-9 );
+			expect( orbitDistance() / fitting( ownRadius ) ).toBeCloseTo( 1, 6 );
+			expect( app.camera.near ).toBeLessThan( orbitDistance() - ownRadius );
+			// Reset Camera puts the clip planes back.
+			app.cameraManager.resetView();
+			expect( app.camera.near ).toBe( near0 );
+
+			// Never nearer than an imported camera's clip start.
+			app.camera.userData.clipStart = 10;
+			expect( app.fitToView() ).toBe( true );
+			expect( orbitDistance() - ownRadius ).toBeGreaterThan( 10 );
+			app.camera.userData.clipStart = 0;
+
+			// Every copy of an instanced mesh, wherever they stand round it.
+			const copies = new InstancedMesh( new BoxGeometry( 1, 1, 1 ), material( 'copies' ), 2 );
+			copies.setMatrixAt( 0, new Matrix4().makeTranslation( 10, 0, 0 ) );
+			copies.setMatrixAt( 1, new Matrix4().makeTranslation( 30, 0, 0 ) );
+			app.interactionManager.selectedObject = copies;
+			expect( app.fitToView() ).toBe( true );
+			expect( app.cameraManager.controls.target.distanceTo( new Vector3( 20, 0, 0 ) ) ).toBeLessThan( 1e-9 );
+			// A spilled scene's copies: their list emptied on the page, their box kept, and kept as it is.
+			app.camera.position.set( 20, 15, 30 );
+			copies.instanceMatrix.array = new Float32Array( 0 );
+			expect( app.fitToView() ).toBe( true );
+			expect( copies.boundingBox.min.toArray() ).toEqual( [ 9.5, - 0.5, - 0.5 ] );
+			expect( app.cameraManager.controls.target.distanceTo( new Vector3( 20, 0, 0 ) ) ).toBeLessThan( 1e-9 );
+
+			// A cloud by its own bounds; an empty group round where it is.
+			const cloud = new Volume( VolumeGrid.fromFunction( 8, () => 1 ), {} );
+			cloud.position.set( - 5, 1, 0 );
+			cloud.scale.setScalar( 3 );
+			app.interactionManager.selectedObject = cloud;
+			expect( app.fitToView() ).toBe( true );
+			const cloudBox = cloud.getLocalBounds( new Box3() ).applyMatrix4( cloud.matrixWorld );
+			expect( app.cameraManager.controls.target.distanceTo( cloudBox.getCenter( new Vector3() ) ) ).toBeLessThan( 1e-9 );
+			const marker = new Scene();
+			marker.position.set( 5, 5, 5 );
+			app.interactionManager.selectedObject = marker;
+			expect( app.fitToView() ).toBe( true );
+			expect( app.cameraManager.controls.target.distanceTo( marker.position ) ).toBeLessThan( 1e-9 );
+
+			// Locked (a final render, Results, a video export): the view stays.
+			app.camera.position.set( 20, 15, 30 );
+			app.cameraManager.controls.enabled = false;
+			expect( app.fitToView() ).toBe( false );
+			app.cameraManager.controls.enabled = true;
+
+			// A panorama sees every way at once: left as it is.
+			app.settings.set( 'cameraProjection', 'equirectangular' );
+			const before = app.camera.position.clone();
+			expect( app.fitToView() ).toBe( false );
+			expect( app.camera.position.distanceTo( before ) ).toBe( 0 );
+
+		} finally {
+
+			app.settings.set( 'cameraProjection', 'perspective' );
+			app.interactionManager.selectedObject = null;
+			Object.assign( app.camera, { aspect: 1 } ).updateProjectionMatrix();
+
+		}
+
+	} );
+
+	it( 'Reset Camera keeps the clip planes a model added widened', async () => {
+
+		fresh();
+		await app.loadObject3D( sceneWith( 1, [ 0, 0, 0 ] ), 'small' );
+		const far0 = app.camera.far;
+		await app.addModelFromObject3D( sceneWith( 5000, [ 0, 0, - 3000 ] ), { name: 'terrain' } );
+		const grown = app.camera.far;
+		expect( grown ).toBeGreaterThan( far0 );
+		app.cameraManager.resetView();
+		expect( app.camera.far ).toBe( grown );
 
 	} );
 

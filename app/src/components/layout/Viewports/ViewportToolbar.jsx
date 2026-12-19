@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, Maximize, Orbit, Camera, Download, Minimize, Move, RotateCw, Maximize2, Globe, Box } from "lucide-react";
+import { ZoomIn, ZoomOut, RotateCcw, Maximize, House, Camera, Download, Proportions, Move, RotateCw, Maximize2, Globe, Box, ScanSearch } from "lucide-react";
 import { useStore, useCameraStore } from '@/store';
 import {
 	Tooltip,
@@ -160,6 +160,7 @@ const ViewportToolbar = ( {
 	}, [ viewportWrapperRef ] );
 
 	const handleResetCamera = useCameraStore( state => state.handleResetCamera );
+	const handleFitToView = useCameraStore( state => state.handleFitToView );
 
 	// The Results view passes `appRef`: there the button exports the saved render, elsewhere the live one.
 	const handleScreenshot = useCallback( () => {
@@ -247,7 +248,7 @@ const ViewportToolbar = ( {
 					<ControlButton
 						onClick={handleResetZoom}
 						tooltip={onResetToAutoFit ? "Auto-fit" : "Reset Zoom"}
-						icon={onResetToAutoFit ? <Minimize /> : <RotateCcw />}
+						icon={onResetToAutoFit ? <Proportions /> : <RotateCcw />}
 						isAutoFit={!! onResetToAutoFit}
 					/>
 				)}
@@ -290,7 +291,11 @@ const ViewportToolbar = ( {
 				)}
 
 				{controls.resetCamera && (
-					<ControlButton onClick={handleResetCamera} tooltip="Reset Camera" icon={<Orbit />}/>
+					<ControlButton onClick={handleResetCamera} tooltip="Reset Camera" icon={<House />}/>
+				)}
+
+				{controls.resetCamera && (
+					<ControlButton onClick={handleFitToView} tooltip="Zoom to Fit (F)" icon={<ScanSearch />}/>
 				)}
 
 				{controls.fullscreen && (

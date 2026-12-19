@@ -52,7 +52,8 @@ How each of these works: [Opening models and skies](loading.md) and [Projects an
 **Light** tab to set it up, or a **Cloud** or **Smoke** where the camera looks: see
 [Smoke, clouds and fire](scene.md#smoke-clouds-and-fire). It is greyed out on the Results page.
 
-**View** has **Reset Camera** (also <kbd>R</kbd>) and **Enter Full Screen**, which fills the screen with the whole app
+**View** has **Reset Camera** (also <kbd>R</kbd>), **Zoom to Fit** (also <kbd>F</kbd>: the selected object, or the whole
+scene, filling the view from where the camera looks) and **Enter Full Screen**, which fills the screen with the whole app
 (the toolbar's **Fullscreen** fills it with the picture alone).
 
 **Help** opens these pages in a new tab: **User Guide** (this page), **Keyboard and Mouse**, **Troubleshooting** and
@@ -89,6 +90,7 @@ few seconds; hover a tile to see what it measures.
 | **Auto-fit** | Fits the picture to the view. |
 | **Zoom Out**, the zoom slider, **Zoom In** | Shows the picture smaller or larger (5–300 %). This does not change the render. |
 | **Export Picture** | Opens the export window for the current render. |
+| **Zoom to Fit** | Frames the selected object, or the whole scene, from where the camera looks (also <kbd>F</kbd>). |
 | **Reset Camera** | Puts the camera back where it started (also <kbd>R</kbd>). |
 | **Fullscreen** | Fills the screen with the picture alone; <kbd>Esc</kbd> comes back. |
 

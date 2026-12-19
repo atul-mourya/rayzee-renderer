@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Box3, Vector3 } from 'three';
 import { RayzeeRenderer, describeAdapter, RENDER_CHECKPOINT_VERSION, takeFrameStep } from '../RayzeeRenderer.js';
 import { NormalDepth } from './denoise/NormalDepth.js';
 import { MotionVector } from './denoise/MotionVector.js';
@@ -58,6 +58,32 @@ const log = createLogger( 'engine' );
  *
  * Extends EventDispatcher for event-driven communication with stores/UI.
  */
+// What `root` shows, in world space: its visible meshes (every copy of an InstancedMesh) and volumes. Box3.setFromObject
+// counts hidden ones and no volume.
+function visibleBounds( root, box = new Box3() ) {
+
+	const part = new Box3();
+	root.updateWorldMatrix( true, true );
+	root.traverseVisible( ( object ) => {
+
+		if ( object.isInstancedMesh ) {
+
+			// Its own box where it has one, as Box3.setFromObject: a spilled scene's instance list is empty on the page.
+			if ( ! object.boundingBox ) object.computeBoundingBox();
+			box.union( part.copy( object.boundingBox ).applyMatrix4( object.matrixWorld ) );
+
+		} else if ( object.isMesh ) {
+
+			if ( ! object.geometry.boundingBox ) object.geometry.computeBoundingBox();
+			box.union( part.copy( object.geometry.boundingBox ).applyMatrix4( object.matrixWorld ) );
+
+		} else if ( object.isVolume && object.grid ) box.union( object.getLocalBounds( part ).applyMatrix4( object.matrixWorld ) );
+
+	} );
+	return box;
+
+}
+
 export class PathTracerApp extends RayzeeRenderer {
 
 	/**
@@ -709,6 +735,32 @@ export class PathTracerApp extends RayzeeRenderer {
 	}
 
 	/**
+	 * Zoom to Fit: frames what the selected object shows, else what every model shows, from the camera's own direction
+	 * (`cameraManager.frameBounds`); a light or an empty group, a twentieth of the models round where it is. Nothing while
+	 * the camera is locked (a final render, Results, a video export, a gizmo drag) or in a panorama, which sees every way.
+	 * @returns {boolean} whether the view moved
+	 */
+	fitToView() {
+
+		const { cameraManager } = this;
+		if ( cameraManager.controls?.enabled === false ) return false;
+		if ( isPanoramaProjection( CAMERA_PROJECTION_IDS[ this.settings.get( 'cameraProjection' ) ] ) ) return false;
+		const selected = this.interactionManager?.selectedObject;
+		const models = new Box3();
+		for ( const child of this.meshScene?.children ?? [] ) if ( child.userData?.__rayzeeSceneObject ) visibleBounds( child, models );
+		const bounds = selected ? visibleBounds( selected ) : models;
+		if ( selected && bounds.isEmpty() ) {
+
+			const size = models.isEmpty() ? 1 : models.getSize( new Vector3() ).length() / 20;
+			bounds.setFromCenterAndSize( selected.getWorldPosition( new Vector3() ), new Vector3().setScalar( size ) );
+
+		}
+
+		return cameraManager.frameBounds( bounds );
+
+	}
+
+	/**
 	 * Snapshot the current view as a new named camera and switch to it.
 	 * @param {Object} [opts]
 	 * @param {string} [opts.name] - Display name (auto-generated otherwise).
@@ -1350,6 +1402,7 @@ export class PathTracerApp extends RayzeeRenderer {
 			camera.near = maxDim / 100;
 			camera.far = maxDim * 100;
 			camera.updateProjectionMatrix();
+			controls.keepClip?.();
 
 		}
 

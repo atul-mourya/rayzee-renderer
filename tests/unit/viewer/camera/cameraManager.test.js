@@ -117,8 +117,9 @@ vi.mock( 'three', () => {
 vi.mock( 'three/addons/controls/OrbitControls.js', () => ( {
 	OrbitControls: class {
 
-		constructor() {
+		constructor( object ) {
 
+			this.object = object;
 			this.target = { x: 0, y: 0, z: 0, copy: vi.fn(), clone: vi.fn( function () {
 
 				return { ...this };

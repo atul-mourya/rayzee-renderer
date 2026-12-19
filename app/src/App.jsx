@@ -70,6 +70,7 @@ const App = () => {
 			event.preventDefault();
 			if ( action === 'deselect' ) handleDeselect();
 			else if ( action === 'resetCamera' ) useCameraStore.getState().handleResetCamera();
+			else if ( action === 'fitToView' ) useCameraStore.getState().handleFitToView();
 			else if ( action === 'playPause' ) handleTogglePlayPause();
 			else if ( action === 'undo' ) useEditStore.getState().undo();
 			else if ( action === 'redo' ) useEditStore.getState().redo();

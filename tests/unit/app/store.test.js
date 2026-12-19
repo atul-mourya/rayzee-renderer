@@ -421,6 +421,29 @@ describe( 'walk speed', () => {
 
 } );
 
+describe( 'Reset Camera and Zoom to Fit', () => {
+
+	it( 'reset the view only while the camera is free to move, as Zoom to Fit', async () => {
+
+		const cameraManager = { controls: { enabled: false }, camera: { fov: 50 }, resetView: vi.fn() };
+		const fitToView = vi.fn();
+		( await import( '@/lib/appProxy.js' ) ).__setMockApp( { cameraManager, fitToView } );
+		const cameraStore = () => store.useCameraStore.getState();
+
+		cameraStore().handleResetCamera();
+		expect( cameraManager.resetView ).not.toHaveBeenCalled();
+
+		cameraManager.controls.enabled = true;
+		cameraStore().handleResetCamera();
+		expect( cameraManager.resetView ).toHaveBeenCalledOnce();
+
+		cameraStore().handleFitToView();
+		expect( fitToView ).toHaveBeenCalledOnce();
+
+	} );
+
+} );
+
 describe( 'orthographic view height', () => {
 
 	const withApp = async ( state = {}, projection = 'orthographic' ) => {

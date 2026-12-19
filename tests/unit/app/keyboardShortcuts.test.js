@@ -21,20 +21,35 @@ function press( key, { tag = 'DIV', inside = null, keyboardFocus = false, preven
 
 describe( 'shortcutFor', () => {
 
-	it( 'maps Esc, R and Space', () => {
+	it( 'maps Esc, R, F and Space', () => {
 
 		expect( shortcutFor( press( 'Escape' ) ) ).toBe( 'deselect' );
 		expect( shortcutFor( press( 'r' ) ) ).toBe( 'resetCamera' );
 		expect( shortcutFor( press( 'R' ) ) ).toBe( 'resetCamera' );
+		expect( shortcutFor( press( 'f' ) ) ).toBe( 'fitToView' );
+		expect( shortcutFor( press( 'F' ) ) ).toBe( 'fitToView' );
 		expect( shortcutFor( press( ' ' ), { appMode: 'preview' } ) ).toBe( 'playPause' );
 		expect( shortcutFor( press( ' ' ), { appMode: 'final-render' } ) ).toBe( 'playPause' );
 		expect( shortcutFor( press( 'a' ) ) ).toBeNull();
 
 	} );
 
-	it( 'leaves R with a modifier to the browser (Cmd+R reloads)', () => {
+	it( 'acts on R and F once a press, and leaves them to an open menu or list (it types ahead) or dialog', () => {
+
+		expect( shortcutFor( press( 'f', { mods: { repeat: true } } ) ) ).toBeNull();
+		expect( shortcutFor( press( 'r', { mods: { repeat: true } } ) ) ).toBeNull();
+		for ( const role of [ 'menu', 'menuitem', 'listbox', 'option', 'combobox', 'dialog', 'alertdialog' ] ) {
+
+			for ( const key of [ 'f', 'r' ] ) expect( shortcutFor( press( key, { inside: `[role="${ role }"]` } ) ), `${ key } in a ${ role }` ).toBeNull();
+
+		}
+
+	} );
+
+	it( 'leaves R and F with a modifier to the browser (Cmd+R reloads, Cmd+F finds)', () => {
 
 		expect( shortcutFor( press( 'r', { mods: { metaKey: true } } ) ) ).toBeNull();
+		expect( shortcutFor( press( 'f', { mods: { metaKey: true } } ) ) ).toBeNull();
 		expect( shortcutFor( press( 'R', { mods: { shiftKey: true } } ) ) ).toBeNull();
 
 	} );

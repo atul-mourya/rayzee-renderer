@@ -220,6 +220,7 @@ engine.cameraManager.switchCamera(index)      // Switch between scene cameras
 engine.cameraManager.getNames()              // List available cameras
 engine.cameraManager.focusOn(center)         // Focus orbit camera on a world-space point
 engine.cameraManager.frameBounds(box)        // Frame a Box3 from the camera's own direction (orthographic: its size)
+engine.fitToView()                           // Zoom to Fit: what the selection, else every model, shows (locked or a panorama: nothing)
 engine.cameraManager.setAutoFocusMode(mode)  // 'auto' | 'manual'
 engine.cameraManager.setAFScreenPoint(x, y)  // Set normalized AF screen point (0-1)
 engine.cameraManager.setNavigationMode(mode) // 'orbit' | 'walk'

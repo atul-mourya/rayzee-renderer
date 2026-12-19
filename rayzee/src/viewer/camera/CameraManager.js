@@ -9,7 +9,7 @@ import { toPortable, fromPortable } from '../../Portable.js';
 import { createLogger } from '../../Logger.js';
 
 const log = createLogger( 'camera' );
-const _forward = /*@__PURE__*/ new Vector3(), _offset = /*@__PURE__*/ new Vector3(), _across = /*@__PURE__*/ new Vector3();
+const _forward = /*@__PURE__*/ new Vector3(), _offset = /*@__PURE__*/ new Vector3(), _across = /*@__PURE__*/ new Vector3(), _aim = /*@__PURE__*/ new Vector3();
 const _centre = /*@__PURE__*/ new Vector3(), _size = /*@__PURE__*/ new Vector3();
 const _sphere = /*@__PURE__*/ new Sphere(), _frustum = /*@__PURE__*/ new Frustum(), _view = /*@__PURE__*/ new Matrix4(), _viewProjection = /*@__PURE__*/ new Matrix4();
 const _yAxis = /*@__PURE__*/ new Vector3( 0, 1, 0 );
@@ -33,6 +33,28 @@ class ViewOrbitControls extends OrbitControls {
 		this.object.up.copy( up ).normalize();
 		this._quat.setFromUnitVectors( this.object.up, _yAxis );
 		this._quatInverse.copy( this._quat ).invert();
+
+	}
+
+	saveState() {
+
+		super.saveState();
+		this._clip0 = [ this.object.near, this.object.far ];
+
+	}
+
+	/** The clip planes as they are now are the scene's (a model added widened them): Reset returns to them. */
+	keepClip() {
+
+		this._clip0 = [ this.object.near, this.object.far ];
+
+	}
+
+	/** Back to the saved state, the clip planes a fit moved included. */
+	reset() {
+
+		if ( this._clip0 ) [ this.object.near, this.object.far ] = this._clip0;
+		super.reset();
 
 	}
 
@@ -540,16 +562,30 @@ export class CameraManager extends EventDispatcher {
 	 * Frames `bounds` (a Box3) from the camera's own direction: it moves along its view until their bounding sphere fits
 	 * the picture, and orbits their centre. An orthographic view is sized to the sphere instead.
 	 * @param {import('three').Box3} bounds
+	 * @returns {boolean} whether the view moved (not for empty or unbounded bounds)
 	 */
 	frameBounds( bounds ) {
 
-		const sphere = bounds.getBoundingSphere( _sphere );
-		if ( ! ( sphere.radius > 0 && Number.isFinite( sphere.radius ) ) ) return;
+		const sphere = bounds.isEmpty() ? null : bounds.getBoundingSphere( _sphere );
+		if ( ! ( sphere?.radius > 0 && Number.isFinite( sphere.radius ) ) ) return false;
 		const { camera, controls } = this;
 		const forward = new Vector3( 0, 0, - 1 ).applyQuaternion( camera.quaternion );
 		const half = MathUtils.degToRad( camera.fov ) / 2;
-		const distance = sphere.radius / Math.sin( Math.min( half, Math.atan( Math.tan( half ) * camera.aspect ) ) );
-		camera.position.copy( sphere.center ).addScaledVector( forward, - distance );
+		// Never nearer than an imported camera's clip start, where its rays begin.
+		const distance = Math.max( sphere.radius / Math.sin( Math.min( half, Math.atan( Math.tan( half ) * camera.aspect ) ) ), sphere.radius + 1.01 * ( camera.userData.clipStart ?? 0 ) );
+		const place = _offset.copy( sphere.center ).addScaledVector( forward, - distance );
+		const halfHeight = camera.orthographic ? sphere.radius / Math.min( 1, camera.aspect ) : camera.orthoHalfHeight;
+		// Already there (a second Zoom to Fit, nothing restarts): that far from the centre and facing it, the target on it. Straight down or up, the fit leaned the
+		// target a milliradian off the axis and the view turned to it: that much is the same fit.
+		const lean = Math.abs( forward.dot( camera.up ) ) > 1 - 1e-6 ? 2e-3 : 0;
+		const toCentre = _aim.subVectors( sphere.center, camera.position );
+		const there = Math.abs( toCentre.length() - distance ) <= 1e-9 * Math.max( 1, distance ) && toCentre.angleTo( forward ) <= lean + 1e-9;
+		if ( there && ( ! controls || controls.target.distanceTo( sphere.center ) <= ( lean + 1e-9 ) * Math.max( 1, distance ) ) && halfHeight === camera.orthoHalfHeight ) return false;
+		camera.position.copy( place );
+		// The render ignores the clip planes and picking reads the clip start; the overlays do not: the sphere stays between them.
+		camera.near = Math.min( camera.near, Math.max( distance - sphere.radius, distance * 1e-3 ) / 2 );
+		camera.far = Math.max( camera.far, 2 * ( distance + sphere.radius ) );
+		camera.updateProjectionMatrix();
 		camera.updateMatrixWorld();
 		if ( controls ) {
 
@@ -560,8 +596,9 @@ export class CameraManager extends EventDispatcher {
 
 		}
 
-		if ( camera.orthographic ) this._setView( true, sphere.radius / Math.min( 1, camera.aspect ) );
+		if ( camera.orthographic ) this._setView( true, halfHeight );
 		this._onReset?.();
+		return true;
 
 	}
 

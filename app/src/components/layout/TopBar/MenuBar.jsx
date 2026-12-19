@@ -335,6 +335,9 @@ const MenuBar = ( { onOpenImportModal, onOpenStorage, onOpenRecent } ) => {
 						<MenubarItem disabled={onResults} onSelect={() => useCameraStore.getState().handleResetCamera()}>
 							Reset Camera<MenubarShortcut>R</MenubarShortcut>
 						</MenubarItem>
+						<MenubarItem disabled={onResults} onSelect={() => useCameraStore.getState().handleFitToView()}>
+							Zoom to Fit<MenubarShortcut>F</MenubarShortcut>
+						</MenubarItem>
 						<MenubarItem onSelect={toggleFullScreen}>{fullScreen ? 'Exit Full Screen' : 'Enter Full Screen'}</MenubarItem>
 					</MenubarContent>
 				</MenubarMenu>

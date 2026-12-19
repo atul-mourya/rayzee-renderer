@@ -1171,3 +1171,48 @@ describe( 'CameraManager after a load', () => {
 	} );
 
 } );
+
+describe( 'CameraManager framing (Zoom to Fit)', () => {
+
+	const box = ( [ x, y, z ], r ) => new Box3( new Vector3( x - r, y - r, z - r ), new Vector3( x + r, y + r, z + r ) );
+
+	it( 'frames nothing for empty bounds, and fits again once the target moved, though the camera had not', () => {
+
+		const { cm } = manager();
+		expect( cm.frameBounds( new Box3() ) ).toBe( false );
+		expect( cm.frameBounds( box( [ 0, 0, 0 ], 1 ) ) ).toBe( true );
+		expect( cm.frameBounds( box( [ 0, 0, 0 ], 1 ) ) ).toBe( false );
+		// The target moved along the line of sight: the picture is the same, the orbit is not.
+		const forward = cm.camera.getWorldDirection( new Vector3() );
+		cm.controls.target.addScaledVector( forward, 3 );
+		cm.controls.keepView();
+		expect( cm.frameBounds( box( [ 0, 0, 0 ], 1 ) ) ).toBe( true );
+		expect( cm.controls.target.length() ).toBeLessThan( 1e-9 );
+
+	} );
+
+	it( 'fits straight down once: a second fit finds it already there, the lean included', () => {
+
+		const { cm } = manager();
+		cm.camera.position.set( 0, 10, 0 );
+		cm.camera.quaternion.setFromUnitVectors( new Vector3( 0, 0, - 1 ), new Vector3( 0, - 1, 0 ) );
+		expect( cm.frameBounds( box( [ 0, 0, 0 ], 1 ) ) ).toBe( true );
+		expect( cm.frameBounds( box( [ 0, 0, 0 ], 1 ) ) ).toBe( false );
+
+	} );
+
+	it( 'reaches the far plane past a large framing, the projection matrix with it', () => {
+
+		const { cm } = manager();
+		cm.camera.far = 100;
+		cm.camera.updateProjectionMatrix();
+		expect( cm.frameBounds( box( [ 0, 0, 0 ], 1000 ) ) ).toBe( true );
+		const distance = cm.camera.position.length();
+		expect( cm.camera.far ).toBeGreaterThanOrEqual( 2 * ( distance + Math.sqrt( 3 ) * 1000 ) - 1e-6 );
+		const fresh = cm.camera.clone();
+		fresh.updateProjectionMatrix();
+		expect( cm.camera.projectionMatrix.elements ).toEqual( fresh.projectionMatrix.elements );
+
+	} );
+
+} );

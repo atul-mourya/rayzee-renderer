@@ -354,11 +354,19 @@ export const useCameraStore = create( ( set, get ) => ( {
 
 	},
 
+	// Zoom to Fit: the selection, else every model, framed from where the camera looks.
+	handleFitToView: () => {
+
+		getApp()?.fitToView();
+
+	},
+
 	// Back to the active camera's own view, whose field of view may differ from the slider's.
 	handleResetCamera: () => {
 
 		const cameraManager = getApp()?.cameraManager;
-		if ( ! cameraManager ) return;
+		// Locked (a final render, Results, a video export) the view stays, as Zoom to Fit leaves it.
+		if ( ! cameraManager?.controls?.enabled ) return;
 		cameraManager.resetView();
 		const { fov } = cameraManager.camera;
 		if ( fov !== get().fov ) set( { fov } );

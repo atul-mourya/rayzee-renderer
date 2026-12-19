@@ -37,6 +37,7 @@ The camera cannot move in **Render** and **Results**.
 |---|---|
 | <kbd>Space</kbd> | Pause or resume the render; once it is done, render again (not on the **Results** page). After you tab to a button, Space presses that button instead |
 | <kbd>R</kbd> | Reset the camera to where it started (same as **Reset Camera**) |
+| <kbd>F</kbd> | Zoom to fit: frame the selected object, or the whole scene, from where the camera looks (same as **Zoom to Fit**) |
 | <kbd>Esc</kbd> | Deselect |
 | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo an edit to a saved render (**Results** page); add <kbd>Shift</kbd> to redo |
 
