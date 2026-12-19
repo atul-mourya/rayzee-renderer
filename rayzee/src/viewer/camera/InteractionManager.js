@@ -39,7 +39,7 @@ export function focusDistanceOfHit( hit, camera, panorama = false ) {
  */
 export class InteractionManager extends EventDispatcher {
 
-	constructor( { scene, camera, canvas, assetLoader, pathTracer, floorPlane, isGeometryOnDisk = null, renderer = null, sceneProcessor = null } ) {
+	constructor( { scene, camera, canvas, assetLoader, pathTracer, floorPlane, isGeometryOnDisk = null, renderer = null, sceneProcessor = null, sceneLoad = null } ) {
 
 		super();
 
@@ -49,6 +49,7 @@ export class InteractionManager extends EventDispatcher {
 		this._gpuPick = null;
 		this.scene = scene;
 		this.isGeometryOnDisk = isGeometryOnDisk;
+		this.sceneLoad = sceneLoad;
 		this.camera = camera;
 		this.canvas = canvas;
 		this.assetLoader = assetLoader;
@@ -728,8 +729,10 @@ export class InteractionManager extends EventDispatcher {
 	 * `pickSurface`.
 	 * @returns {Promise<?{ point: Vector3, distance: number, object: ?import('three').Object3D, instanceId?: number, normal?: Vector3 }>}
 	 */
-	async pickSurfaceAsync( ndcX, ndcY, { anySurface = false } = {} ) {
+	async pickSurfaceAsync( ndcX, ndcY, { anySurface = false, afterLoad = false } = {} ) {
 
+		// The engine's own pick for a load's camera traces the scene being built, not the one before it.
+		if ( afterLoad ) await this.sceneLoad?.();
 		if ( ! this.renderer || ! this.pathTracer ) return this.pickSurface( ndcX, ndcY );
 
 		this.raycaster.setFromCamera( { x: ndcX, y: ndcY }, this.camera );
@@ -919,6 +922,8 @@ export class InteractionManager extends EventDispatcher {
 		this._gpuPick = null;
 		this.renderer = null;
 		this.sceneProcessor = null;
+		// It holds the app.
+		this.sceneLoad = null;
 
 	}
 

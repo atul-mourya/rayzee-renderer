@@ -245,9 +245,9 @@
 		"denoisedRmse": 0.014366734007414067
 	},
 	"furnace-diffuse-transmission/oidn/64": {
-		"ratio": 0.4268696936418109,
+		"ratio": 0.42686597340478555,
 		"rawRmse": 0.014366734007414067,
-		"denoisedRmse": 0.006132723344378229
+		"denoisedRmse": 0.006132669896722441
 	},
 	"translucent-panel/nrd/1": {
 		"ratio": 0.3619113763797254,
@@ -285,9 +285,9 @@
 		"denoisedRmse": 0.0056089337170957005
 	},
 	"furnace-diffuse-transmission-bidirectional/nrd/1": {
-		"ratio": 0.05367377447759186,
+		"ratio": 0.05367433783993608,
 		"rawRmse": 0.1466048154343478,
-		"denoisedRmse": 0.007868833800952163
+		"denoisedRmse": 0.00786891639258466
 	},
 	"furnace-diffuse-transmission-bidirectional/oidn/1": {
 		"ratio": 0.05239520730373737,
@@ -296,13 +296,13 @@
 	},
 	"furnace-diffuse-transmission-bidirectional/nrd/64": {
 		"ratio": 1,
-		"rawRmse": 0.01218579560910982,
-		"denoisedRmse": 0.01218579560910982
+		"rawRmse": 0.0121859557248905,
+		"denoisedRmse": 0.0121859557248905
 	},
 	"furnace-diffuse-transmission-bidirectional/oidn/64": {
-		"ratio": 0.5944510300899373,
-		"rawRmse": 0.01218579560910982,
-		"denoisedRmse": 0.0072438587523007665
+		"ratio": 0.5944481329531148,
+		"rawRmse": 0.0121859557248905,
+		"denoisedRmse": 0.007243918628910479
 	},
 	"translucent-panel-bidirectional/nrd/1": {
 		"ratio": 0.383983034990945,
@@ -551,18 +551,18 @@
 	},
 	"furnace-glass-rougher/nrd/64": {
 		"ratio": 1,
-		"rawRmse": 0.020511518648384252,
-		"denoisedRmse": 0.020511518648384252
+		"rawRmse": 0.020511554749657577,
+		"denoisedRmse": 0.020511554749657577
 	},
 	"furnace-glass-rougher/oidn/64": {
-		"ratio": 0.38659797485547664,
-		"rawRmse": 0.020511518648384252,
-		"denoisedRmse": 0.007929711570675695
+		"ratio": 0.38659212238212715,
+		"rawRmse": 0.020511554749657577,
+		"denoisedRmse": 0.007929605484027323
 	},
 	"furnace-glass-dense-rough/nrd/1": {
-		"ratio": 0.0789508535212217,
+		"ratio": 0.07894951758199185,
 		"rawRmse": 0.056229499839298064,
-		"denoisedRmse": 0.004439367005383981
+		"denoisedRmse": 0.004439291886189271
 	},
 	"furnace-glass-dense-rough/oidn/1": {
 		"ratio": 0.09798714290192467,
@@ -571,13 +571,13 @@
 	},
 	"furnace-glass-dense-rough/nrd/64": {
 		"ratio": 1,
-		"rawRmse": 0.0039296720911901045,
-		"denoisedRmse": 0.0039296720911901045
+		"rawRmse": 0.0039304390662702705,
+		"denoisedRmse": 0.0039304390662702705
 	},
 	"furnace-glass-dense-rough/oidn/64": {
-		"ratio": 0.42285349871113254,
-		"rawRmse": 0.0039296720911901045,
-		"denoisedRmse": 0.0016616755925472283
+		"ratio": 0.42272101070158735,
+		"rawRmse": 0.0039304390662702705,
+		"denoisedRmse": 0.001661479174594772
 	},
 	"sky-bidirectional/nrd/1": {
 		"ratio": 0.5613777413499116,

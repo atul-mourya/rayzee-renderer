@@ -4,8 +4,10 @@
  */
 
 import { it, expect, beforeAll, afterAll } from 'vitest';
-import { Scene, Mesh, InstancedMesh, BoxGeometry, SphereGeometry, PlaneGeometry, MeshPhysicalMaterial, Matrix4, Vector3, Raycaster, FrontSide } from 'three';
-import { describeGPU } from './gpu.js';
+import { Scene, Mesh, InstancedMesh, BoxGeometry, SphereGeometry, PlaneGeometry, MeshPhysicalMaterial, Matrix4, Vector3, Raycaster, FrontSide, PerspectiveCamera } from 'three';
+import { vec4 } from 'three/tsl';
+import { describeGPU, createRenderer, evaluate } from './gpu.js';
+import { buildInvDir } from '@/core/shaders/BVHTraversal.js';
 import { nodePlatform } from '@/core/node/NodePlatform.js';
 import { NodeWorker } from '@/core/node/NodeWorker.js';
 import { configurePlatform } from '@/core/Platform.js';
@@ -132,6 +134,60 @@ describeGPU( 'GPU picking', () => {
 
 	} );
 
+	it( 'hits along an axis: the centre of a view straight down −z, a shared geometry\'s copy included', async () => {
+
+		const { position, quaternion } = app.camera;
+		const saved = [ position.clone(), quaternion.clone() ];
+		try {
+
+			for ( const [ name, x, y ] of [[ 'box', - 1.6, 0.5 ], [ 'twinB', 0.5, 0.3 ]] ) {
+
+				app.camera.position.set( x, y, 6 );
+				app.camera.lookAt( x, y, 0 );
+				app.camera.updateMatrixWorld();
+				const want = reference( 0, 0 );
+				const raycaster = new Raycaster();
+				raycaster.setFromCamera( { x: 0, y: 0 }, app.camera );
+				// Exactly along the axis: the case a jittered render ray never meets.
+				expect( [ raycaster.ray.direction.x, raycaster.ray.direction.y ] ).toEqual( [ 0, 0 ] );
+				const got = await app.interactionManager.pickSurfaceAsync( 0, 0, { anySurface: true } );
+				expect( got?.object?.name, name ).toBe( want.object.name );
+				expect( Math.abs( got.distance - want.distance ) ).toBeLessThan( 1e-3 * want.distance );
+
+			}
+
+		} finally {
+
+			position.copy( saved[ 0 ] );
+			quaternion.copy( saved[ 1 ] );
+			app.camera.updateMatrixWorld();
+
+		}
+
+	} );
+
+	it( 'walks a ray exactly along an axis, unturned: a placed or shared box off its edges', async () => {
+
+		await app.interactionManager.pickSurfaceAsync( 0, 0 );
+		const pick = app.interactionManager._gpuPick;
+		for ( const [ x, y, z ] of [[ - 1.4, 0.55, 0.5 ], [ 0.6, 0.35, 1.59 ]] ) {
+
+			const hit = await pick._trace( app.stages.pathTracer, new Vector3( x, y, 6 ), new Vector3( 0, 0, - 1 ), - 1 );
+			expect( hit?.point.z ).toBeCloseTo( z, 4 );
+
+		}
+
+	} );
+
+	// Most trees shrug a NaN off on Apple GPUs, so the inverse is checked itself: a real model's axis-aligned centre missed.
+	it( 'inverts a direction with exact zero components to a large finite value, never NaN', async () => {
+
+		const d = new Float32Array( [ 0, 0, - 1, 0, - 0, 0, - 1, 0, 1e-9, 0, - 1, 0, 0.5, 0.5, - 0.7, 0 ] );
+		const out = await evaluate( await createRenderer(), 4, { d: [ d, 'vec4' ] }, 'vec4', ( { d } ) => vec4( buildInvDir( d.xyz ), 0 ) );
+		expect( Array.from( new Float32Array( out ) ) ).toEqual( [ 1e8, 1e8, - 1, 0, 1e8, 1e8, - 1, 0, 1e8, 1e8, - 1, 0, 2, 2, Math.fround( 1 / - 0.7 ), 0 ] );
+
+	} );
+
 	it( 'sees through a hidden mesh, which the CPU pick still returns, and selects a copy as the CPU pick does', async () => {
 
 		const at = new Vector3( - 1.6, 0.5, 0.5 ).project( app.camera );
@@ -141,6 +197,158 @@ describeGPU( 'GPU picking', () => {
 		const copy = new Vector3( 0.9, 1.6, - 2.3 ).project( app.camera );
 		expect( app.interactionManager.pickSurface( copy.x, copy.y )?.object.name ).toBe( 'crowd' );
 		expect( await app.interactionManager.pickSurfaceAsync( copy.x, copy.y ) ).toMatchObject( { object: { name: 'crowd' }, instanceId: 2 } );
+
+	} );
+
+} );
+
+describeGPU( 'The orbit target a load leaves', () => {
+
+	let app;
+
+	beforeAll( async () => {
+
+		configurePlatform( { ...nodePlatform(), Worker: SourceWorker } );
+		configureAssets( { oidnWeightsBaseUrl: new URL( 'tests/__nothing__/', ROOT ).href } );
+		app = await openHeadless( { width: 32, height: 32, strict: false } );
+
+	}, 60000 );
+
+	afterAll( () => app?.dispose() );
+
+	const orbitDistance = () => app.camera.position.distanceTo( app.cameraManager.controls.target );
+	const until = async ( done ) => {
+
+		for ( let i = 0; i < 250 && ! done(); i ++ ) await new Promise( ( resolve ) => setTimeout( resolve, 20 ) );
+
+	};
+
+	const sceneWith = ( size, at, camera = null ) => {
+
+		const box = new Mesh( new BoxGeometry( size, size, size ), material( 'box' ) );
+		box.position.set( ...at );
+		return camera ? new Scene().add( box, camera ) : new Scene().add( box );
+
+	};
+
+	it( 'an imported camera orbits the surface at its view\'s centre, picked once the model is on the GPU', async () => {
+
+		const camera = new PerspectiveCamera( 40, 1, 0.1, 100 );
+		camera.position.set( 0.2, 0.5, 8 );
+		camera.lookAt( 0.2, 0.5, 0 );
+		await app.loadObject3D( sceneWith( 1, [ 0.2, 0.5, 0 ], camera ), 'camera' );
+		expect( app.cameraManager.currentCameraIndex ).toBe( 1 );
+		await until( () => Math.abs( orbitDistance() - 7.5 ) < 1e-3 );
+		expect( orbitDistance() ).toBeCloseTo( 7.5, 3 );
+
+	} );
+
+	it( 'where its view\'s centre shows no surface, the models\' depth along it, not a fixed 0.8', async () => {
+
+		const camera = new PerspectiveCamera( 40, 1, 1, 100 );
+		camera.position.set( 0, 0, 10000 );
+		camera.lookAt( 0, 0, 0 );
+		await app.loadObject3D( sceneWith( 1000, [ 5000, 0, 0 ], camera ), 'beside' );
+		// Picks run in turn: this one lands after the load's own.
+		await app.interactionManager.pickSurfaceAsync( 0, 0, { afterLoad: true } );
+		expect( orbitDistance() ).toBeCloseTo( 10000, 1 );
+
+	} );
+
+	// The default camera where a fresh engine leaves it, looking down −z at the origin.
+	const fresh = () => {
+
+		app.cameraManager.switchCamera( 0 );
+		app.camera.position.set( 0, 0, 5 );
+		app.camera.lookAt( 0, 0, 0 );
+		app.cameraManager.controls.target.set( 0, 0, 0 );
+		Object.assign( app.cameraManager.controls, { minDistance: 0, maxDistance: Infinity } );
+		app.cameraManager.controls.update();
+
+	};
+
+	// The distance that fits a sphere of `radius` in the picture.
+	const fitting = ( radius ) => {
+
+		const half = app.camera.fov * Math.PI / 360;
+		return radius / Math.sin( Math.min( half, Math.atan( Math.tan( half ) * app.camera.aspect ) ) );
+
+	};
+
+	for ( const [ where, size, centre ] of [[ 'around the camera (a chair in millimetres)', [ 652, 1000, 696 ], [ 260, 500, 227 ]], [ 'wholly behind it', [ 100, 100, 100 ], [ 0, 0, 3000 ]]] ) {
+
+		it( `a camera-less model ${ where }: framed from the camera's own direction`, async () => {
+
+			fresh();
+			// Left by an earlier scene, the zoom limits must not clamp the framing.
+			app.cameraManager.controls.minDistance = 1e5;
+			const box = new Mesh( new BoxGeometry( ...size ), material( 'box' ) );
+			box.position.set( ...centre );
+			await app.loadObject3D( new Scene().add( box ), 'unseen' );
+			const radius = new Vector3( ...size ).length() / 2;
+			expect( app.cameraManager.controls.target.distanceTo( new Vector3( ...centre ) ) ).toBeLessThan( 1e-6 * radius );
+			expect( orbitDistance() / fitting( radius ) ).toBeCloseTo( 1, 6 );
+			expect( app.camera.getWorldDirection( new Vector3() ).angleTo( new Vector3( 0, 0, - 1 ) ) ).toBeLessThan( 1e-9 );
+
+		} );
+
+	}
+
+	it( 'a camera-less model far larger than the view: the camera stays, its orbit target goes onto the model', async () => {
+
+		fresh();
+		const before = app.camera.position.clone();
+		await app.loadObject3D( sceneWith( 20000, [ 0, 0, - 15000 ] ), 'large' );
+		expect( app.camera.position.distanceTo( before ) ).toBeLessThan( 1e-9 );
+		// The pick lands after the load: the view is the same, so nothing restarts.
+		let changes = 0;
+		const count = () => changes ++;
+		app.cameraManager.controls.addEventListener( 'change', count );
+		await app.interactionManager.pickSurfaceAsync( 0, 0, { afterLoad: true } );
+		app.cameraManager.updateControls();
+		app.cameraManager.controls.removeEventListener( 'change', count );
+		expect( changes ).toBe( 0 );
+		expect( orbitDistance() ).toBeCloseTo( 5005, 0 );
+		expect( app.camera.position.distanceTo( before ) ).toBeLessThan( 1e-9 );
+		// Reset Camera orbits the surface too.
+		app.cameraManager.resetView();
+		expect( orbitDistance() ).toBeCloseTo( 5005, 0 );
+
+	} );
+
+	it( 'a camera inside a room at room scale stays where it was, orbiting what it did', async () => {
+
+		fresh();
+		const before = app.camera.position.clone();
+		await app.loadObject3D( sceneWith( 20, [ 0, 5, 0 ] ), 'room' );
+		await app.interactionManager.pickSurfaceAsync( 0, 0, { afterLoad: true } );
+		expect( app.camera.position.distanceTo( before ) ).toBeLessThan( 1e-9 );
+		expect( orbitDistance() ).toBeCloseTo( 5, 6 );
+
+	} );
+
+	it( 'a panorama is never framed; an orthographic view is sized to the models instead', async () => {
+
+		const chair = () => sceneWith( 1000, [ 260, 500, 227 ] );
+		try {
+
+			app.settings.set( 'cameraProjection', 'equirectangular' );
+			fresh();
+			const before = app.camera.position.clone();
+			await app.loadObject3D( chair(), 'panorama' );
+			expect( app.camera.position.distanceTo( before ) ).toBeLessThan( 1e-9 );
+
+			app.settings.set( 'cameraProjection', 'orthographic' );
+			fresh();
+			await app.loadObject3D( chair(), 'orthographic' );
+			const radius = Math.sqrt( 3 ) * 500;
+			expect( app.cameraManager.orthoHeight / ( 2 * radius / Math.min( 1, app.camera.aspect ) ) ).toBeCloseTo( 1, 6 );
+
+		} finally {
+
+			app.settings.set( 'cameraProjection', 'perspective' );
+
+		}
 
 	} );
 

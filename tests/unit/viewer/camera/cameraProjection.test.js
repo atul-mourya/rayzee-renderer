@@ -187,6 +187,28 @@ describe( 'CameraManager projection', () => {
 
 describe( 'CameraManager poses', () => {
 
+	it( 'leaves a camera placed exactly where it is through an update with nothing to apply, and still orbits', () => {
+
+		const { cm } = manager();
+		for ( const at of [[ 0, 0, 2.6 ], [ 1, 2, 3 ], [ - 4, 0.5, 0 ]] ) {
+
+			cm.controls.target.set( 0, 0, 0 );
+			cm.camera.position.set( ...at );
+			cm.camera.lookAt( 0, 0, 0 );
+			const aimed = cm.camera.quaternion.toArray();
+			cm.controls.update();
+			// Three's own update put the first 2.6 · cos 90° = 1.6e-16 off its axis.
+			expect( cm.camera.position.toArray() ).toEqual( at );
+			expect( cm.camera.quaternion.toArray() ).toEqual( aimed );
+
+		}
+
+		cm.controls._rotateLeft( 0.5 );
+		cm.controls.update();
+		expect( cm.camera.position.distanceTo( new Vector3( - 4, 0.5, 0 ) ) ).toBeGreaterThan( 1 );
+
+	} );
+
 	it( 'captures the view: where it is, what it looks at, and what it shows there', () => {
 
 		const { cm, setProjection } = manager();
@@ -278,7 +300,7 @@ describe( 'CameraManager reset view', () => {
 		cm.setCameras( [ cm.camera, lens ] );
 		cm.switchCamera( 1 );
 
-		expect( pickSurfaceAsync ).toHaveBeenCalledWith( 0, 0 );
+		expect( pickSurfaceAsync ).toHaveBeenCalledWith( 0, 0, { afterLoad: true } );
 		// Until then, the focus distance; then 12 deep along the view, whatever the hit's offset across it.
 		expect( cm.controls.target.distanceTo( new Vector3( 0, 2, 4 ) ) ).toBeLessThan( 1e-9 );
 		await vi.waitFor( () => expect( cm.controls.target.distanceTo( new Vector3( 0, 2, - 3 ) ) ).toBeLessThan( 1e-9 ) );
@@ -584,7 +606,7 @@ describe( 'CameraManager navigation', () => {
 		cm.setNavigationMode( 'orbit' );
 		const ahead = cm.camera.position.clone().addScaledVector( cm.camera.getWorldDirection( new Vector3() ), 4 );
 		await vi.waitFor( () => expect( cm.controls.target.distanceTo( ahead ) ).toBeLessThan( 1e-9 ) );
-		expect( cm.interactionManager.pickSurfaceAsync ).toHaveBeenCalledWith( 0, 0 );
+		expect( cm.interactionManager.pickSurfaceAsync ).toHaveBeenCalledWith( 0, 0, { afterLoad: true } );
 
 	} );
 
@@ -1033,6 +1055,118 @@ describe( 'CameraManager sessions', () => {
 		expect( other.restore( state ) ).toEqual( { mismatched: [ 'Shot A' ] } );
 		expect( other.currentCameraIndex ).toBe( 0 );
 		expect( renamed.userData.__rayzeeEffects ).toBeUndefined();
+
+	} );
+
+} );
+
+describe( 'CameraManager after a load', () => {
+
+	// A manager over these models' bounds, whose centre pick lands on `pick` (null: nothing there).
+	function fitted( { bounds = new Box3(), pick = null } = {} ) {
+
+		const { cm } = manager();
+		cm._getSceneBounds = () => bounds.clone();
+		cm.interactionManager = { pickSurfaceAsync: vi.fn( async () => pick ) };
+		cm._onReset.mockClear();
+		return cm;
+
+	}
+
+	const box = ( [ x, y, z ], r ) => new Box3( new Vector3( x - r, y - r, z - r ), new Vector3( x + r, y + r, z + r ) );
+	const settle = () => new Promise( ( r ) => setTimeout( r, 0 ) );
+
+	it( 'lets go of the models\' bounds and the load to wait for when disposed: both hold the app', () => {
+
+		const cm = fitted();
+		cm.dispose();
+		expect( cm._getSceneBounds ).toBeNull();
+
+		const interaction = Object.assign( Object.create( InteractionManager.prototype ), {
+			canvas: { removeEventListener: vi.fn(), style: {} }, sceneLoad: () => null,
+		} );
+		interaction.dispose();
+		expect( interaction.sceneLoad ).toBeNull();
+
+	} );
+
+	it( 'orbits a model camera round a point at the focus distance with no models, past an earlier zoom limit', () => {
+
+		const cm = fitted();
+		cm.controls.maxDistance = 3;
+		const source = new PerspectiveCamera();
+		source.position.set( 0, 0, 10 );
+		cm._placeAt( source, 7 );
+		expect( cm.controls.target.toArray() ).toEqual( [ 0, 0, 3 ] );
+		expect( cm.camera.position.toArray() ).toEqual( [ 0, 0, 10 ] );
+
+	} );
+
+	it( 'frames models in front of the camera but outside the picture\'s edges, and leaves them in view alone', () => {
+
+		const cm = fitted( { bounds: box( [ 0, 0, 0 ], 1 ) } );
+		const at = cm.camera.position.clone();
+		cm._fitViewToScene();
+		expect( cm.camera.position.toArray() ).toEqual( at.toArray() );
+		expect( cm._onReset ).not.toHaveBeenCalled();
+
+		// Turned well to the side: still in front of it, outside the picture.
+		cm.camera.lookAt( - 20, 3, - 2 );
+		cm.controls.target.set( - 20, 3, - 2 );
+		cm._fitViewToScene();
+		expect( cm.controls.target.toArray() ).toEqual( [ 0, 0, 0 ] );
+		expect( cm.camera.position.distanceTo( at ) ).toBeGreaterThan( 1 );
+		expect( cm._onReset ).toHaveBeenCalledOnce();
+
+	} );
+
+	it( 'leaves the view alone for models of no size', () => {
+
+		const cm = fitted();
+		const at = cm.camera.position.clone();
+		cm.frameBounds( box( [ 5, 5, 5 ], 0 ) );
+		expect( cm.camera.position.toArray() ).toEqual( at.toArray() );
+		expect( cm._onReset ).not.toHaveBeenCalled();
+
+	} );
+
+	it( 'frames straight down without turning the picture', () => {
+
+		const cm = fitted();
+		cm.camera.position.set( 0, 10, 0 );
+		// Looking down, the picture's top towards +x.
+		cm.camera.quaternion.setFromUnitVectors( new Vector3( 0, 0, - 1 ), new Vector3( 0, - 1, 0 ) );
+		cm.camera.quaternion.premultiply( new Quaternion().setFromAxisAngle( new Vector3( 0, 1, 0 ), - Math.PI / 2 ) );
+		const top = () => new Vector3( 0, 1, 0 ).applyQuaternion( cm.camera.quaternion );
+		expect( top().x ).toBeCloseTo( 1, 6 );
+		cm.frameBounds( box( [ 0, 0, 0 ], 1 ) );
+		expect( top().x ).toBeGreaterThan( 0.999 );
+		expect( new Vector3( 0, 0, - 1 ).applyQuaternion( cm.camera.quaternion ).y ).toBeLessThan( - 0.999 );
+
+	} );
+
+	it( 'orbits the models\' depth where the centre pick finds nothing, and a far surface it finds, past the zoom limit', async () => {
+
+		const far = box( [ 0, 0, - 1000 ], 500 );
+		const missed = fitted( { bounds: far } );
+		missed.camera.position.set( 0, 0, 0 );
+		missed.camera.lookAt( 0, 0, - 1 );
+		missed.controls.target.set( 0, 0, - 0.01 );
+		missed.controls.maxDistance = 10;
+		missed._fitViewToScene();
+		await settle();
+		expect( missed.controls.target.toArray() ).toEqual( [ 0, 0, - 1000 ] );
+		expect( missed.camera.position.toArray() ).toEqual( [ 0, 0, 0 ] );
+
+		const hit = fitted( { bounds: far, pick: { point: new Vector3( 0, 0, - 5000 ) } } );
+		hit.camera.position.set( 0, 0, 0 );
+		hit.camera.lookAt( 0, 0, - 1 );
+		hit.controls.target.set( 0, 0, - 0.01 );
+		hit.controls.maxDistance = 10;
+		hit._fitViewToScene();
+		await settle();
+		expect( hit.controls.target.toArray() ).toEqual( [ 0, 0, - 5000 ] );
+		expect( hit.camera.position.toArray() ).toEqual( [ 0, 0, 0 ] );
 
 	} );
 

@@ -1,19 +1,24 @@
-import { EventDispatcher, MathUtils, Matrix4, OrthographicCamera, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { EventDispatcher, Frustum, MathUtils, Matrix4, OrthographicCamera, PerspectiveCamera, Quaternion, Sphere, Vector3 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EngineEvents, } from '../../EngineEvents.js';
-import { isPanoramaProjection } from '../../EngineDefaults.js';
+import { CAMERA_PROJECTION_IDS, isPanoramaProjection } from '../../EngineDefaults.js';
 import { viewDepth } from './InteractionManager.js';
-import { ViewCamera, mirrorSign } from '../../scene/ViewCamera.js';
+import { ViewCamera, mirrorSign, viewMatrixOf } from '../../scene/ViewCamera.js';
 import { WalkControls } from './WalkControls.js';
 import { toPortable, fromPortable } from '../../Portable.js';
 import { createLogger } from '../../Logger.js';
 
 const log = createLogger( 'camera' );
 const _forward = /*@__PURE__*/ new Vector3(), _offset = /*@__PURE__*/ new Vector3(), _across = /*@__PURE__*/ new Vector3();
+const _centre = /*@__PURE__*/ new Vector3(), _size = /*@__PURE__*/ new Vector3();
+const _sphere = /*@__PURE__*/ new Sphere(), _frustum = /*@__PURE__*/ new Frustum(), _view = /*@__PURE__*/ new Matrix4(), _viewProjection = /*@__PURE__*/ new Matrix4();
 const _yAxis = /*@__PURE__*/ new Vector3( 0, 1, 0 );
+const _restPosition = /*@__PURE__*/ new Vector3();
+const _restQuaternion = /*@__PURE__*/ new Quaternion();
 
 // The horizontal turn follows a mirrored camera's picture (pan reads the camera's matrix already).
-// `_rotateLeft`, `_quat` and `_quatInverse` are three's own: re-check on each upgrade.
+// `_rotateLeft`, `_quat`, `_quatInverse`, `_lastTargetPosition`, `_sphericalDelta`, `_scale` and `_panOffset` are three's own:
+// re-check on each upgrade.
 class ViewOrbitControls extends OrbitControls {
 
 	_rotateLeft( angle ) {
@@ -28,6 +33,36 @@ class ViewOrbitControls extends OrbitControls {
 		this.object.up.copy( up ).normalize();
 		this._quat.setFromUnitVectors( this.object.up, _yAxis );
 		this._quatInverse.copy( this._quat ).invert();
+
+	}
+
+	/** The target as already seen: moved along the line of sight, the view is the same and nothing restarts. */
+	keepView() {
+
+		this._lastTargetPosition.copy( this.target );
+
+	}
+
+	// Three rebuilds the position from angles on every update. With nothing to apply that only rounds: a camera set
+	// exactly on an axis moved 2.6 · cos 90° off it, and the core and full engine traced one ray each side of a seam.
+	update( deltaTime = null ) {
+
+		const idle = this._sphericalDelta.theta === 0 && this._sphericalDelta.phi === 0 && this._scale === 1 && this._panOffset.lengthSq() === 0;
+		if ( ! idle ) return super.update( deltaTime );
+		const { position, quaternion } = this.object;
+		_restPosition.copy( position );
+		_restQuaternion.copy( quaternion );
+		const changed = super.update( deltaTime );
+		const rounding = 1e-12 * ( 1 + position.distanceTo( this.target ) );
+		const turned = Math.max( ...[ 'x', 'y', 'z', 'w' ].map( ( k ) => Math.abs( quaternion[ k ] - _restQuaternion[ k ] ) ) );
+		if ( position.distanceTo( _restPosition ) <= rounding && turned <= 1e-12 ) {
+
+			position.copy( _restPosition );
+			quaternion.copy( _restQuaternion );
+
+		}
+
+		return changed;
 
 	}
 
@@ -108,6 +143,7 @@ export class CameraManager extends EventDispatcher {
 		this._onResize = null;
 		this._onReset = null;
 		this._getSettings = null;
+		this._getSceneBounds = null;
 		this._applySettings = null;
 
 	}
@@ -226,13 +262,15 @@ export class CameraManager extends EventDispatcher {
 	 * @param {Function} callbacks.onReset      - Trigger accumulation reset
 	 * @param {Function} callbacks.getSettings  - (key) => value
 	 * @param {Function} callbacks.applySettings - (updates) => void, batch-writes render settings
+	 * @param {Function} [callbacks.getSceneBounds] - () => Box3, the models' bounds
 	 */
-	initCallbacks( { onResize, onReset, getSettings, applySettings } ) {
+	initCallbacks( { onResize, onReset, getSettings, applySettings, getSceneBounds = null } ) {
 
 		this._onResize = onResize;
 		this._onReset = onReset;
 		this._getSettings = getSettings;
 		this._applySettings = applySettings;
+		this._getSceneBounds = getSceneBounds;
 
 	}
 
@@ -435,10 +473,12 @@ export class CameraManager extends EventDispatcher {
 
 		} else {
 
-			// An imported camera orbits what it looks at once the pick lands; until then, a point at the focus distance
-			// (the default 0.8 right after a load).
+			// An imported camera orbits what it looks at once the pick lands; until then, and where it lands on nothing,
+			// the model's depth along the view (a fixed 0.8 or 5 turned the view in place before a model 30 km across).
 			const forward = new Vector3( 0, 0, - 1 ).applyQuaternion( source.quaternion );
-			this.controls.target.copy( this.camera.position ).addScaledVector( forward, focusDistance || 5.0 );
+			const depth = this._sceneDepth( forward, this._getSceneBounds?.() ) ?? ( focusDistance || 5.0 );
+			this._allowOrbit( depth );
+			this.controls.target.copy( this.camera.position ).addScaledVector( forward, depth );
 			this._orbitViewedSurface( ( hit ) => {
 
 				const depth = viewDepth( hit.point, this.camera );
@@ -454,12 +494,118 @@ export class CameraManager extends EventDispatcher {
 	}
 
 	/**
-	 * Hands `place( hit )` the surface at the centre of the view once its pick lands, then updates the controls — unless
-	 * nothing is there, the camera has moved meanwhile, or `place` returns false. @private
+	 * How far along `forward` the models lie: the depth of their bounds' centre, at least a twentieth of their size (a
+	 * camera inside a room, or one with the models beside it); null without a model. @private
 	 */
-	_orbitViewedSurface( place ) {
+	_sceneDepth( forward, bounds ) {
 
-		const picking = this.interactionManager?.pickSurfaceAsync( 0, 0 );
+		if ( ! bounds || bounds.isEmpty() ) return null;
+		const depth = Math.max( _offset.subVectors( bounds.getCenter( _centre ), this.camera.position ).dot( forward ), bounds.getSize( _size ).length() / 20 );
+		return Number.isFinite( depth ) ? depth : null;
+
+	}
+
+	/**
+	 * After a load. The camera stays where it was unless its view cannot show the models: they lie wholly outside it, or it
+	 * stands inside them orbiting a point closer than a hundredth of their size (a fresh camera in a chair modelled in
+	 * millimetres; a camera in a room at room scale stays). Then they are framed from its direction. Staying, its orbit
+	 * target moves only from that close (`_fitTarget`). A panorama is never framed. @private
+	 */
+	_fitViewToScene() {
+
+		const bounds = this._getSceneBounds?.();
+		if ( ! this.controls || ! bounds || bounds.isEmpty() ) return;
+		const camera = this.camera;
+		const close = camera.position.distanceTo( this.controls.target ) < bounds.getSize( _size ).length() / 100;
+		const unseen = ( close && bounds.containsPoint( camera.position ) ) || ! this._inView( bounds );
+		if ( unseen && ! isPanoramaProjection( CAMERA_PROJECTION_IDS[ this._getSettings?.( 'cameraProjection' ) ] ) ) this.frameBounds( bounds );
+		else this._fitTarget( bounds, close );
+
+	}
+
+	// Whether some of `bounds` is in front of the camera and inside the picture's edges; the clip planes do not count (the
+	// render ignores them).
+	_inView( bounds ) {
+
+		const camera = this.camera;
+		camera.updateMatrixWorld();
+		_frustum.setFromProjectionMatrix( _viewProjection.multiplyMatrices( camera.projectionMatrix, viewMatrixOf( camera, _view ) ) );
+		const front = _frustum.planes[ 4 ].setFromNormalAndCoplanarPoint( _forward.set( 0, 0, - 1 ).applyQuaternion( camera.quaternion ), camera.position );
+		_frustum.planes[ 5 ].copy( front );
+		return _frustum.intersectsBox( bounds );
+
+	}
+
+	/**
+	 * Frames `bounds` (a Box3) from the camera's own direction: it moves along its view until their bounding sphere fits
+	 * the picture, and orbits their centre. An orthographic view is sized to the sphere instead.
+	 * @param {import('three').Box3} bounds
+	 */
+	frameBounds( bounds ) {
+
+		const sphere = bounds.getBoundingSphere( _sphere );
+		if ( ! ( sphere.radius > 0 && Number.isFinite( sphere.radius ) ) ) return;
+		const { camera, controls } = this;
+		const forward = new Vector3( 0, 0, - 1 ).applyQuaternion( camera.quaternion );
+		const half = MathUtils.degToRad( camera.fov ) / 2;
+		const distance = sphere.radius / Math.sin( Math.min( half, Math.atan( Math.tan( half ) * camera.aspect ) ) );
+		camera.position.copy( sphere.center ).addScaledVector( forward, - distance );
+		camera.updateMatrixWorld();
+		if ( controls ) {
+
+			controls.target.copy( sphere.center );
+			this._leanIfVertical( forward, distance );
+			this._allowOrbit( distance );
+			controls.update();
+
+		}
+
+		if ( camera.orthographic ) this._setView( true, sphere.radius / Math.min( 1, camera.aspect ) );
+		this._onReset?.();
+
+	}
+
+	// The orbit target onto the models when it sits closer than a hundredth of their size (a fresh camera before a large
+	// model turned in place and zoomed by centimetres): their depth along the view, then the surface at its centre once
+	// the new scene is on the GPU.
+	_fitTarget( bounds, close ) {
+
+		const { camera, controls } = this;
+		const forward = new Vector3( 0, 0, - 1 ).applyQuaternion( camera.quaternion );
+		const depth = close ? this._sceneDepth( forward, bounds ) : null;
+		if ( depth === null ) return;
+
+		this._allowOrbit( depth );
+		controls.target.copy( camera.position ).addScaledVector( forward, depth );
+		controls.update();
+		this._orbitViewedSurface( ( hit ) => {
+
+			const depth = viewDepth( hit.point, camera );
+			if ( ! ( depth > 0 ) ) return false;
+			controls.target.copy( camera.position ).addScaledVector( forward, depth );
+
+		}, { saveState: true } );
+
+	}
+
+	// Zoom limits that let the orbit sit `distance` from its target: limits sized for an earlier scene clamped a new one,
+	// and the controls' update moved the camera off its pose.
+	_allowOrbit( distance ) {
+
+		const controls = this.controls;
+		controls.minDistance = Math.min( controls.minDistance, distance );
+		controls.maxDistance = Math.max( controls.maxDistance, distance * 1.1 );
+
+	}
+
+	/**
+	 * Hands `place( hit )` the surface at the centre of the view once its pick lands (after a load in progress), then
+	 * updates the controls — unless nothing is there, the camera has moved meanwhile, or `place` returns false. `place`
+	 * moves the target along the line of sight only, so nothing restarts. `saveState`: Reset Camera orbits it too. @private
+	 */
+	_orbitViewedSurface( place, { saveState = false } = {} ) {
+
+		const picking = this.interactionManager?.pickSurfaceAsync( 0, 0, { afterLoad: true } );
 		if ( ! picking ) return;
 		const position = this.camera.position.clone(), quaternion = this.camera.quaternion.clone();
 		picking.then( ( hit ) => {
@@ -467,7 +613,11 @@ export class CameraManager extends EventDispatcher {
 			const camera = this.camera;
 			if ( ! hit || ! this.controls || camera.position.distanceTo( position ) > 1e-6 * Math.max( 1, position.length() )
 				|| camera.quaternion.angleTo( quaternion ) > 1e-6 ) return;
-			if ( place( hit ) !== false ) this.controls.update();
+			if ( place( hit ) === false ) return;
+			this._allowOrbit( camera.position.distanceTo( this.controls.target ) );
+			this.controls.keepView();
+			this.controls.update();
+			if ( saveState ) this.controls.saveState();
 
 		}, () => {} );
 
@@ -638,9 +788,15 @@ export class CameraManager extends EventDispatcher {
 		const distance = offset.length();
 		if ( distance > 0 && offset.dot( forward ) > 0 && _across.crossVectors( offset, forward ).lengthSq() <= 1e-12 * distance * distance ) return;
 		controls.target.copy( camera.position ).addScaledVector( forward, distance || 1 );
-		// Straight down or up the controls cannot tell the turn: the target leans a milliradian to the picture's top, as a
-		// view orbited there does, or the next update turns the view to face −z.
-		if ( Math.abs( forward.dot( camera.up ) ) > 1 - 1e-6 ) controls.target.addScaledVector( _across.set( 0, 1, 0 ).applyQuaternion( camera.quaternion ), 1e-3 * ( distance || 1 ) );
+		this._leanIfVertical( forward, distance || 1 );
+
+	}
+
+	// Straight down or up the controls cannot tell the turn: the target leans a milliradian to the picture's top, as a view
+	// orbited there does, or the next update turns the view to face −z.
+	_leanIfVertical( forward, distance ) {
+
+		if ( Math.abs( forward.dot( this.camera.up ) ) > 1 - 1e-6 ) this.controls.target.addScaledVector( _across.set( 0, 1, 0 ).applyQuaternion( this.camera.quaternion ), 1e-3 * distance );
 
 	}
 
@@ -1182,6 +1338,8 @@ export class CameraManager extends EventDispatcher {
 		this.walkControls?.dispose();
 		this.controls?.removeEventListener( 'change', this._reportOrthoHeight );
 		this.controls?.dispose();
+		// It holds the app.
+		this._getSceneBounds = null;
 
 	}
 

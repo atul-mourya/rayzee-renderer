@@ -194,6 +194,7 @@ export class PathTracerApp extends RayzeeRenderer {
 			isGeometryOnDisk: () => this.geometryOnDisk,
 			renderer: this.renderer,
 			sceneProcessor: () => this._sdf,
+			sceneLoad: () => this._sceneLoad,
 		} );
 
 		this.interactionManager.wireAppEvents( this );
@@ -287,6 +288,7 @@ export class PathTracerApp extends RayzeeRenderer {
 			getSettings: ( k ) => this.settings.get( k ),
 			// Per-camera DOF restore — silent + reset:false so switchCamera's own onReset() is the single reset.
 			applySettings: ( updates ) => this.settings.setMany( updates, { silent: true, reset: false } ),
+			getSceneBounds: () => this.getModelBounds(),
 		} );
 
 		// Auto-focus context — CameraManager stores it, reads it each frame
@@ -1306,6 +1308,7 @@ export class PathTracerApp extends RayzeeRenderer {
 
 		// A load leaves the camera where it was: the controls' update must not turn it to a target it does not face.
 		this.cameraManager._alignTarget();
+		this.cameraManager._fitViewToScene();
 		this.cameraManager.controls.saveState();
 		this.cameraManager.controls.update();
 		this.cameraManager.walkControls.fitSpeed( this.assetLoader.getSceneScale() );

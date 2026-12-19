@@ -213,7 +213,7 @@ describe( 'CameraManager navigation mode', () => {
 		const cm = Object.create( CameraManager.prototype );
 		Object.assign( cm, {
 			camera, interactionManager,
-			controls: { target: new Vector3(), minDistance: 0, maxDistance: Infinity, enableRotate: true, enablePan: true, enableZoom: true, update: vi.fn() },
+			controls: { target: new Vector3(), minDistance: 0, maxDistance: Infinity, enableRotate: true, enablePan: true, enableZoom: true, update: vi.fn(), keepView: vi.fn() },
 			walkControls: { enabled: false, release: vi.fn() },
 		} );
 		return cm;

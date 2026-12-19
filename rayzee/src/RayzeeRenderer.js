@@ -348,6 +348,8 @@ export class RayzeeRenderer extends EventDispatcher {
 		this.animationManagerId = null;
 		this.needsReset = false;
 		this._loadingInProgress = false;
+		// Settles when the load in progress ends (SceneLoading.loadWithSceneRebuild); null between loads.
+		this._sceneLoad = null;
 		this._needsDisplayRefresh = false;
 		this._paused = false;
 		// Emissive-triangle NEE auto-follows the scene (on when it has emissive geometry)

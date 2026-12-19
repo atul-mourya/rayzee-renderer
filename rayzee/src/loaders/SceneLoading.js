@@ -272,6 +272,9 @@ export async function loadWithSceneRebuild( app, loadFn, eventPayload, source = 
 	releaseSceneData( app );
 	// The previous scene's sky width must not narrow this one's while it loads.
 	if ( app.assetLoader ) app.assetLoader.maxEnvironmentWidth = app._memorySpill === true ? SPILL_ENVIRONMENT_WIDTH : 0;
+	// The orbit pick for the load's camera waits for this: it traces the new scene, not the one before.
+	let settled;
+	app._sceneLoad = new Promise( ( resolve ) => settled = resolve );
 
 	try {
 
@@ -285,6 +288,8 @@ export async function loadWithSceneRebuild( app, loadFn, eventPayload, source = 
 		// loadFn() succeeds, so a failed load leaves the current scene intact.
 		// (The old primary was already released by releaseTargetModel() in loadFn.)
 		app._clearAppendedModels();
+		// Before the camera is placed for it: its bounds size the orbit target.
+		tagPrimarySceneObject( app );
 		app._modelReplaced();
 		// Before the scene's own environment starts loading: a spilling scene's is narrowed as it decodes.
 		app._planSpill();
@@ -316,6 +321,8 @@ export async function loadWithSceneRebuild( app, loadFn, eventPayload, source = 
 
 		app._loadingInProgress = false;
 		app._spillPlan = null;
+		app._sceneLoad = null;
+		settled();
 
 	}
 

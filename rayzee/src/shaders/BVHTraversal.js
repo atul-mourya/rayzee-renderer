@@ -97,11 +97,12 @@ const leafTagTest = ( folded ) => ( folded
 	? ( tag ) => tag.shiftRight( uint( 30 ) ).equal( uint( 1 ) )
 	: ( tag ) => tag.greaterThanEqual( uint( BVH_MAX_INDEX ) ) );
 
-// Reciprocal ray direction with the axis-aligned cases pinned to a large signed value.
-const buildInvDir = ( d ) => {
+// Reciprocal ray direction with the axis-aligned cases pinned to a large signed value. A select, not a mix: mix weighs
+// 1 / 0 by 0, NaN, and a ray exactly along an axis (a pick at the centre of an axis-aligned view) hit nothing.
+export const buildInvDir = ( d ) => {
 
 	const dirSign = mix( vec3( 1.0 ), sign( d ), notEqual( d, vec3( 0.0 ) ) );
-	return mix( vec3( 1.0 ).div( d ), vec3( HUGE_VAL ).mul( dirSign ), lessThan( abs( d ), vec3( 1e-8 ) ) );
+	return select( lessThan( abs( d ), vec3( 1e-8 ) ), vec3( HUGE_VAL ).mul( dirSign ), vec3( 1.0 ).div( d ) );
 
 };
 

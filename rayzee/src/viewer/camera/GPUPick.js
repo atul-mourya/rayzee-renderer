@@ -8,6 +8,9 @@ import { KernelManager } from '../../pathtracer/KernelManager.js';
 
 const MAX_SKIPS = 8;
 const OUT_LANES = 12;
+// The walk is watertight only in exact arithmetic: a ray along an axis can pass between two triangles of a shared
+// geometry's edge, and the centre of an axis-aligned view often meets a centred object's. Pick rays turn by ~3e-6 rad.
+const NUDGE = new Vector3( 1, 1.618, 2.618 ).multiplyScalar( 1e-6 );
 
 /**
  * One ray through the path tracer's own BVH: what the camera sees, hidden meshes and culled faces left out, as rendered.
@@ -39,7 +42,7 @@ export class GPUPick {
 	 */
 	pick( stage, origin, direction, skipMesh = - 1 ) {
 
-		const o = origin.clone(), d = direction.clone();
+		const o = origin.clone(), d = direction.clone().add( NUDGE ).normalize();
 		const run = this._queue.then( () => this._trace( stage, o, d, skipMesh ) );
 		this._queue = run.catch( () => {} );
 		return run;

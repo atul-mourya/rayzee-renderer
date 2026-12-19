@@ -65,6 +65,9 @@ vi.mock( 'three', () => {
 	return {
 		EventDispatcher,
 		PerspectiveCamera,
+		Frustum: class {},
+		Matrix4: class {},
+		Sphere: class {},
 		Quaternion: class {},
 		Vector3: class {
 
