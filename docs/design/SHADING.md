@@ -248,7 +248,9 @@ the shadow terminator, shadow-ray picking, sized lights and fog. CLAUDE.md keeps
 - **Emission maps in light sampling** (`emissionMapAt`, `shaders/EmissiveSampling.js`) — each emitting triangle's
   emission stays flat (emissive × intensity); the light tree draws it by that times the map's mean over the triangle
   (`EmissiveTriangleBuilder`: `prepareEmissionMaps` reads the map at most 256² before packing renumbers the materials'
-  maps, `emissionMapMean` 16 R2 points one pyramid level coarser than their footprint, the material's uv transform, a
+  maps, with its colour under clear alpha as the arrays pack it: a map over 1024 px is drawn smaller through a canvas,
+  then `restoreUnderAlpha` puts back what the canvas premultiplied away (Safari's decode has none to give);
+  `emissionMapMean` 16 R2 points one pyramid level coarser than their footprint, the material's uv transform, a
   floor of 1e-4 of the flat power). The flat list (its CDF, `emissiveTotalPower`) stays by colour alone: the
   bidirectional light paths start by it and are weighed by `emitterAreaPdf` of the flat emission. Equal samples against
   a 8192–16384-spp reference: `buster_drone.glb` lit by its own lights (83 % of its emitting area black) relative MSE

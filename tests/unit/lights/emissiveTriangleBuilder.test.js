@@ -36,7 +36,7 @@ vi.mock( '@/core/lights/LightBVHBuilder.js', () => ( {
 
 import { EmissiveTriangleBuilder, emissionMapPyramid, emissionMapMean } from '@/core/lights/EmissiveTriangleBuilder.js';
 import { TRI_EMIT_SIDE_SHIFT } from '@/core/scene/BufferLayout.js';
-import { Texture, SRGBColorSpace, NoColorSpace, RepeatWrapping, MirroredRepeatWrapping, ClampToEdgeWrapping } from 'three';
+import { Texture, SRGBColorSpace, NoColorSpace, RepeatWrapping, MirroredRepeatWrapping, ClampToEdgeWrapping, NearestFilter } from 'three';
 import { straightBitmap } from '@/core/materials/UnpremultipliedPixels.js';
 
 // TRIANGLE_DATA_LAYOUT: 20 uint lanes per tri; material flags at 18, meshIndex at 19
@@ -862,26 +862,26 @@ describe( 'emission maps', () => {
 	// Triangles in the lower (v < 0.5) and upper halves of the unit square.
 	const LOW = [ 0, 0, 1, 0, 0, 0.45 ], HIGH = [ 0, 0.55, 1, 0.55, 0, 1 ];
 
-	it( 'reads a map\'s rows as the packed layer holds them: a flipY map turned over', () => {
+	it( 'reads a map\'s rows as the packed layer holds them: a flipY map turned over', async () => {
 
-		const plain = emissionMapPyramid( halfMap() );
+		const plain = await emissionMapPyramid( halfMap() );
 		expect( emissionMapMean( plain, LOW, WHITE ) ).toBeCloseTo( 0 );
 		expect( emissionMapMean( plain, HIGH, WHITE ) ).toBeCloseTo( 1 );
-		const flipped = emissionMapPyramid( halfMap( { flipY: true } ) );
+		const flipped = await emissionMapPyramid( halfMap( { flipY: true } ) );
 		expect( emissionMapMean( flipped, LOW, WHITE ) ).toBeCloseTo( 1 );
 		expect( emissionMapMean( flipped, HIGH, WHITE ) ).toBeCloseTo( 0 );
 
 	} );
 
-	it( 'averages a large triangle from a coarser level, and decodes sRGB', () => {
+	it( 'averages a large triangle from a coarser level, and decodes sRGB', async () => {
 
 		const tiled = halfMap();
 		tiled.wrapS = tiled.wrapT = RepeatWrapping;
-		const map = emissionMapPyramid( tiled );
+		const map = await emissionMapPyramid( tiled );
 		expect( map.levels.map( l => l.width ) ).toEqual( [ 8, 4, 2, 1 ] );
 		// Four tiles a side: half its texels lit, read from the 1×1 level.
 		expect( emissionMapMean( map, [ 0, 0, 4, 0, 0, 4 ], WHITE ) ).toBeCloseTo( 0.5 );
-		const srgb = emissionMapPyramid( halfMap( { colorSpace: SRGBColorSpace, rgb: [ 128, 128, 128 ] } ) );
+		const srgb = await emissionMapPyramid( halfMap( { colorSpace: SRGBColorSpace, rgb: [ 128, 128, 128 ] } ) );
 		expect( emissionMapMean( srgb, HIGH, WHITE ) ).toBeCloseTo( 0.2158, 3 );
 		// Decoded before it is averaged: a 512² map, one texel in four white, kept at 256² reads a quarter, not sRGB 64's 0.05.
 		const sparse = new Texture();
@@ -889,16 +889,16 @@ describe( 'emission maps', () => {
 		for ( let y = 0; y < 512; y += 2 ) for ( let x = 0; x < 512; x += 2 ) bytes.set( [ 255, 255, 255, 255 ], ( y * 512 + x ) * 4 );
 		sparse.image = { data: bytes, width: 512, height: 512 };
 		sparse.colorSpace = SRGBColorSpace;
-		const kept = emissionMapPyramid( sparse );
+		const kept = await emissionMapPyramid( sparse );
 		expect( kept.levels[ 0 ].width ).toBe( 256 );
 		expect( emissionMapMean( kept, [ 0, 0, 1, 0, 0, 1 ], WHITE ) ).toBeCloseTo( 0.25 );
 
 	} );
 
-	it( 'weighs by the material\'s colour and follows the texture\'s transform and wrap', () => {
+	it( 'weighs by the material\'s colour and follows the texture\'s transform and wrap', async () => {
 
 		const red = halfMap( { rgb: [ 255, 0, 0 ] } );
-		const pyramid = emissionMapPyramid( red );
+		const pyramid = await emissionMapPyramid( red );
 		// A red map under a green emitter emits nothing.
 		expect( emissionMapMean( pyramid, HIGH, [ 0, 1, 0 ] ) ).toBe( 0 );
 		expect( emissionMapMean( pyramid, HIGH, [ 1, 0, 0 ] ) ).toBeCloseTo( 1 );
@@ -907,13 +907,13 @@ describe( 'emission maps', () => {
 		shifted.offset.set( 0, 0.5 );
 		shifted.updateMatrix();
 		shifted.wrapT = RepeatWrapping;
-		expect( emissionMapMean( emissionMapPyramid( shifted ), LOW, WHITE, shifted.matrix.elements ) ).toBeCloseTo( 1 );
+		expect( emissionMapMean( await emissionMapPyramid( shifted ), LOW, WHITE, shifted.matrix.elements ) ).toBeCloseTo( 1 );
 		shifted.wrapT = MirroredRepeatWrapping;
-		expect( emissionMapMean( emissionMapPyramid( shifted ), LOW, WHITE, shifted.matrix.elements ) ).toBeCloseTo( 1 );
+		expect( emissionMapMean( await emissionMapPyramid( shifted ), LOW, WHITE, shifted.matrix.elements ) ).toBeCloseTo( 1 );
 		const clamped = halfMap();
 		clamped.wrapT = ClampToEdgeWrapping;
-		expect( emissionMapMean( emissionMapPyramid( clamped ), [ 0, 1.5, 1, 1.5, 0, 2 ], WHITE ) ).toBeCloseTo( 1 );
-		expect( emissionMapMean( emissionMapPyramid( clamped ), [ 0, - 2, 1, - 2, 0, - 1 ], WHITE ) ).toBeCloseTo( 0 );
+		expect( emissionMapMean( await emissionMapPyramid( clamped ), [ 0, 1.5, 1, 1.5, 0, 2 ], WHITE ) ).toBeCloseTo( 1 );
+		expect( emissionMapMean( await emissionMapPyramid( clamped ), [ 0, - 2, 1, - 2, 0, - 1 ], WHITE ) ).toBeCloseTo( 0 );
 
 	} );
 
@@ -1060,6 +1060,136 @@ describe( 'emission maps', () => {
 			expect( await power( straightBitmap( new Bitmap( straight ) ) ) ).toBeCloseTo( 0.5 );
 			// Made premultiplied, a thumbnail's colour there is gone: the floor.
 			expect( await power( new Bitmap( straight ) ) ).toBeLessThan( 0.01 );
+
+		} finally {
+
+			vi.unstubAllGlobals();
+
+		}
+
+	} );
+
+	it( 'reads a map over the read size with its colour under clear alpha, rows in place, as the arrays pack it', async () => {
+
+		// 1280² is past the read size: drawn smaller through a canvas, which keeps it premultiplied (black under alpha 0).
+		// Its first half of rows are white under alpha 0, the rest opaque black.
+		const W = 1280, H = 1280;
+		class Bitmap {
+
+			constructor( straight, width = W, height = H ) {
+
+				Object.assign( this, { width, height, straight } );
+
+			}
+
+			close() {}
+
+		}
+		const sized = ( image, width, height ) => {
+
+			const out = new Uint8Array( width * height * 4 );
+			for ( let y = 0; y < height; y ++ ) for ( let x = 0; x < width; x ++ ) {
+
+				const at = ( Math.floor( y * image.height / height ) * image.width + Math.floor( x * image.width / width ) ) * 4;
+				out.set( image.straight.subarray( at, at + 4 ), ( y * width + x ) * 4 );
+
+			}
+
+			return out;
+
+		};
+
+		const gl = {
+			TEXTURE_2D: 1, FRAMEBUFFER: 2, FRAMEBUFFER_COMPLETE: 3, NO_ERROR: 0,
+			isContextLost: () => false, getParameter: () => 4096, createTexture: () => ( {} ), createFramebuffer: () => ( {} ),
+			bindTexture() {}, bindFramebuffer() {}, framebufferTexture2D() {}, pixelStorei() {}, deleteTexture() {}, deleteFramebuffer() {},
+			texImage2D( ...args ) {
+
+				this.source = args.at( - 1 );
+
+			},
+			checkFramebufferStatus: () => 3,
+			readPixels( x, y, width, height, f, t, out ) {
+
+				out.set( this.source.straight.subarray( 0, width * height * 4 ) );
+
+			},
+			getError: () => 0,
+		};
+		const resizes = [];
+		vi.stubGlobal( 'ImageBitmap', Bitmap );
+		// The exact-read probe decodes as stored; a resize keeps a straight source straight.
+		vi.stubGlobal( 'createImageBitmap', async ( source, options = {} ) => {
+
+			if ( ! ( source instanceof Bitmap ) ) return new Bitmap( new Uint8Array( [ 255, 128, 64, 0 ] ), 1, 1 );
+			resizes.push( options );
+			const width = options.resizeWidth ?? source.width, height = options.resizeHeight ?? source.height;
+			return straightBitmap( new Bitmap( sized( source, width, height ), width, height ) );
+
+		} );
+		vi.stubGlobal( 'OffscreenCanvas', class {
+
+			constructor( width, height ) {
+
+				Object.assign( this, { width, height } );
+
+			}
+
+			getContext( kind ) {
+
+				if ( kind === 'webgl2' ) return gl;
+				const canvas = this;
+				return {
+					drawImage( image ) {
+
+						this.data = sized( image, canvas.width, canvas.height ).map( ( v, i, all ) => ( all[ i - ( i % 4 ) + 3 ] === 0 ? 0 : v ) );
+
+					},
+					getImageData() {
+
+						return { data: Uint8ClampedArray.from( this.data ) };
+
+					},
+				};
+
+			}
+
+		} );
+
+		try {
+
+			const straight = new Uint8Array( W * H * 4 );
+			for ( let i = 0; i < W * H; i ++ ) straight.set( i < W * H / 2 ? [ 255, 255, 255, 0 ] : [ 0, 0, 0, 255 ], i * 4 );
+			const pyramid = ( image, props = {} ) => {
+
+				const map = Object.assign( new Texture(), { flipY: false }, props );
+				map.image = image;
+				map.colorSpace = NoColorSpace;
+				return emissionMapPyramid( map );
+
+			};
+
+			// The first rows are the low half (v < 0.5), or the high one turned over: lit where the packed layer is.
+			const plain = await pyramid( straightBitmap( new Bitmap( straight ) ) );
+			expect( plain.levels[ 0 ].width ).toBe( 256 );
+			expect( emissionMapMean( plain, LOW, WHITE ) ).toBeCloseTo( 1 );
+			expect( emissionMapMean( plain, HIGH, WHITE ) ).toBeCloseTo( 0 );
+			const turned = await pyramid( straightBitmap( new Bitmap( straight ) ), { flipY: true } );
+			expect( emissionMapMean( turned, LOW, WHITE ) ).toBeCloseTo( 0 );
+			expect( emissionMapMean( turned, HIGH, WHITE ) ).toBeCloseTo( 1 );
+			expect( resizes.map( ( o ) => [ o.resizeWidth, o.resizeHeight, o.resizeQuality ] ) ).toEqual( [[ 1024, 1024, 'high' ], [ 1024, 1024, 'high' ]] );
+
+			// A nearest map is resized as the packer resizes it; an opaque one is read once, through the canvas.
+			resizes.length = 0;
+			await pyramid( straightBitmap( new Bitmap( straight ) ), { magFilter: NearestFilter } );
+			expect( resizes.map( ( o ) => o.resizeQuality ) ).toEqual( [ 'pixelated' ] );
+			resizes.length = 0;
+			await pyramid( straightBitmap( new Bitmap( straight.map( ( v, i ) => ( i % 4 === 3 ? 255 : v ) ) ) ) );
+			expect( resizes ).toEqual( [] );
+
+			// Decoded premultiplied, it stores black there: read again it is still black.
+			const stored = straight.map( ( v, i, all ) => ( all[ i - ( i % 4 ) + 3 ] === 0 ? 0 : v ) );
+			expect( emissionMapMean( await pyramid( new Bitmap( stored ) ), LOW, WHITE ) ).toBeCloseTo( 0 );
 
 		} finally {
 

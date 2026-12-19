@@ -100,8 +100,6 @@
   `~/RayzeeScratch/night/2026-11-04/rough-glass-furnace/`.
 - [ ] Extension maps (transmission, clearcoat, sheen, …) are read on the base-colour map's UV transform (the coat's normal map on the base normal map's, or its own when there is none) and the first UV set; glTF gives each its own `texCoord` and `KHR_texture_transform`.
 - [ ] Fluted glass (24233846.glb): firefly threshold, bounce counts and LED brightness change nothing — don't retry. The leftover noise is the LED-lit cabinet seen through the glass; it needs ReSTIR DI or a radiance cache (neither built).
-- [ ] Emitter weighting reads an emission map over 1024 px through a 2D canvas resize (`mapLevel`,
-  `EmissiveTriangleBuilder.js`): colour under alpha 0 weighs nothing there, though the packed map glows with it.
 - [ ] Safari decodes every image premultiplied whatever `premultiplyAlpha` says, so a map's colour under low alpha is
   rounded (black under alpha 0) there, as main always did; Chrome and Firefox now pack it exact
 - [ ] Same glass at `normalScale` 100 loses half its light: steep normals send samples under the surface and the leak guard kills them. Cycles' fix (`ensure_valid_specular_reflection`) on the shared normal brightened diffuse +17.6 % (2026-09), so it needs a separate normal for the glossy lobe.

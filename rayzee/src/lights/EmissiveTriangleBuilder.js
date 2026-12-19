@@ -12,7 +12,8 @@ import { LightBVHBuilder } from './LightBVHBuilder.js';
 import { createLogger, fmt } from '../Logger.js';
 import { convertLinearTriple, getWorkingMatrix } from '../color/WorkingMatrix.js';
 import { holdImages, releaseImages, rgba8Pixels } from '../materials/TextureCreator.js';
-import { drawablePixels, exactReadsReady } from '../materials/UnpremultipliedPixels.js';
+import { drawablePixels, exactReadsReady, restoreUnderAlpha } from '../materials/UnpremultipliedPixels.js';
+import { isNearest } from '../materials/MaterialPacking.js';
 
 const NO_EMISSION = Object.freeze( { r: 0, g: 0, b: 0 } );
 
@@ -39,7 +40,7 @@ const srgbToLinear = c => ( c <= 0.04045 ? c / 12.92 : ( ( c + 0.055 ) / 1.055 )
  * A texture's linear colour at most MAP_SIDE a side, as RGB rows in the order its GPU layer holds them (v = 0 first); or
  * null. Averaged after decoding: an average of sRGB bytes read a sparse bright map up to 2.5× dark.
  */
-function mapLevel( texture ) {
+async function mapLevel( texture ) {
 
 	const image = texture?.image;
 	if ( ! ( image?.width > 0 && image?.height > 0 ) ) return null;
@@ -63,6 +64,9 @@ function mapLevel( texture ) {
 				const context = new OffscreenCanvas( sourceWidth, sourceHeight ).getContext( '2d', { willReadFrequently: true } );
 				context.drawImage( drawable, 0, 0, sourceWidth, sourceHeight );
 				source = context.getImageData( 0, 0, sourceWidth, sourceHeight ).data;
+				// The canvas keeps it premultiplied: colour under clear alpha, which the packed layer keeps, read back as the
+				// packer reads it.
+				await restoreUnderAlpha( source, 0, sourceWidth, sourceHeight, drawable, undefined, isNearest( texture ) ? 'pixelated' : 'high' ).catch( () => false );
 
 			}
 
@@ -104,9 +108,9 @@ function mapLevel( texture ) {
 }
 
 /** A map's linear colour as a pyramid of RGB levels (level 0 = mapLevel's size); null where it cannot be read. */
-export function emissionMapPyramid( texture ) {
+export async function emissionMapPyramid( texture ) {
 
-	const first = mapLevel( texture );
+	const first = await mapLevel( texture );
 	if ( ! first ) return null;
 	let { data: level, width, height } = first;
 	const levels = [ { data: level, width, height } ];
@@ -263,7 +267,7 @@ export class EmissiveTriangleBuilder {
 		try {
 
 			await holdImages( maps );
-			for ( const map of maps ) this._emissionMaps.set( map, emissionMapPyramid( map ) );
+			for ( const map of maps ) this._emissionMaps.set( map, await emissionMapPyramid( map ) );
 
 		} catch ( error ) {
 
