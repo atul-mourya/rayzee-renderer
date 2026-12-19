@@ -102,10 +102,10 @@
 - [ ] FinalWrite's per-pixel luminance² (`m2`) restarts by `mix( prev, x, 1 )`: a NaN that reached it (the NaN view,
   11, mixes unchecked samples into it) stays through every later restart, in the OIDN blend's variance and the EXR
   `variance` layer. `select( frame == 0, x, mix( … ) )` would clear it; editing FinalWrite moves goldens by ~1e-4.
-- [ ] Material maps are read through a 2D canvas in the browser, which premultiplies alpha: a data map whose alpha
-  carries data (a packed mask) loses its colour channels where alpha is low, and they read 0 where it is 0. AMD's
-  Brass Brushed roughness PNG (alpha mean 0.22): green mean 65.6 of 255 against 71.8 decoded exactly (sharp), red 1.1
-  against 2.0. Every packing path (`TextureCreator`, `TexturesWorker`) and `texturePixels` share it.
+- [ ] Emitter weighting reads an emission map over 1024 px through a 2D canvas resize (`mapLevel`,
+  `EmissiveTriangleBuilder.js`): colour under alpha 0 weighs nothing there, though the packed map glows with it.
+- [ ] Safari decodes every image premultiplied whatever `premultiplyAlpha` says, so a map's colour under low alpha is
+  rounded (black under alpha 0) there, as main always did; Chrome and Firefox now pack it exact
 - [ ] Same glass at `normalScale` 100 loses half its light: steep normals send samples under the surface and the leak guard kills them. Cycles' fix (`ensure_valid_specular_reflection`) on the shared normal brightened diffuse +17.6 % (2026-09), so it needs a separate normal for the glossy lobe.
 
 

@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { DataTexture, MeshStandardMaterial, MeshBasicMaterial, MeshPhongMaterial, SRGBColorSpace } from 'three';
+import { describe, it, expect, vi } from 'vitest';
+import { DataTexture, MeshStandardMaterial, MeshBasicMaterial, MeshPhongMaterial, SRGBColorSpace, Texture } from 'three';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { TextureCreator, withAlphaFrom, holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
 import { GeometryExtractor, deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
@@ -76,6 +76,45 @@ describe( 'alpha maps', () => {
 
 		const grey = Object.assign( image( 1, 1, () => [ 0, 128, 0, 255 ] ), { colorSpace: SRGBColorSpace } );
 		expect( alphas( await pixelsOf( colorWithAlphaMap( new MeshStandardMaterial( { map: colour(), alphaMap: grey } ) ) ) ) ).toEqual( [ 55, 55, 55, 55 ] );
+
+	} );
+
+	it( 'read a decoded colour map as it is where no read can be exact (Safari): no straight copy made', async () => {
+
+		class Bitmap {
+
+			width = 2;
+			height = 2;
+			close() {}
+
+		}
+
+		vi.stubGlobal( 'ImageBitmap', Bitmap );
+		vi.stubGlobal( 'navigator', {} );
+		// A 2D canvas and no WebGL2: neither check can pass.
+		vi.stubGlobal( 'OffscreenCanvas', class {
+
+			getContext( kind ) {
+
+				return kind === '2d' ? { drawImage() {}, getImageData: ( x, y, w, h ) => ( { data: new Uint8ClampedArray( w * h * 4 ).fill( 255 ) } ) } : null;
+
+			}
+
+		} );
+		const copies = vi.fn();
+		vi.stubGlobal( 'createImageBitmap', copies );
+		try {
+
+			const map = Object.assign( new Texture( new Bitmap() ), { colorSpace: SRGBColorSpace } );
+			const data = await pixelsOf( colorWithAlphaMap( new MeshStandardMaterial( { map, alphaMap: leftClear() } ) ) );
+			expect( alphas( data ) ).toEqual( [ 0, 255, 0, 255 ] );
+			expect( copies ).not.toHaveBeenCalled();
+
+		} finally {
+
+			vi.unstubAllGlobals();
+
+		}
 
 	} );
 

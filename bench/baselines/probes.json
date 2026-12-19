@@ -274,24 +274,24 @@
 	},
 	"alpha-cutout": {
 		"truth": {
-			"meanR": 0.797177828688632,
-			"meanG": 0.8545969487066714,
-			"meanB": 0.8480956277581981,
-			"meanLuminance": 0.8419202484183537,
-			"maxLuminance": 1.545732732248306,
+			"meanR": 0.7971727886035467,
+			"meanG": 0.85453486831193,
+			"meanB": 0.848014705915034,
+			"meanLuminance": 0.8418689344408815,
+			"maxLuminance": 1.5458582005500794,
 			"nonFinite": 0,
 			"samples": 2048
 		},
 		"golden": {
-			"meanR": 0.7971031082804529,
-			"meanG": 0.8546192659381973,
-			"meanB": 0.8481857167205362,
-			"meanLuminance": 0.8419268285666492,
-			"maxLuminance": 1.8002013721466061,
+			"meanR": 0.7971115980796526,
+			"meanG": 0.8545962690307647,
+			"meanB": 0.8481606415529086,
+			"meanLuminance": 0.8419103756826596,
+			"maxLuminance": 1.800191552734375,
 			"nonFinite": 0,
 			"samples": 64
 		},
-		"rmseVsTruth": 0.005411693578674833
+		"rmseVsTruth": 0.005410665757353112
 	},
 	"furnace-diffuse": {
 		"truth": {
@@ -879,25 +879,25 @@
 	},
 	"furnace-displaced-glass": {
 		"truth": {
-			"meanR": 0.9999025020424597,
-			"meanG": 0.9999025020424597,
-			"meanB": 0.9999025020424597,
-			"meanLuminance": 0.9999025020424597,
-			"maxLuminance": 1.0414355993270874,
+			"meanR": 0.9999022820393293,
+			"meanG": 0.9999022820393293,
+			"meanB": 0.9999022820393293,
+			"meanLuminance": 0.9999022820393293,
+			"maxLuminance": 1,
 			"nonFinite": 0,
 			"samples": 512
 		},
 		"golden": {
-			"meanR": 0.9998983959858379,
-			"meanG": 0.9998983959858379,
-			"meanB": 0.9998983959858379,
-			"meanLuminance": 0.9998983959858379,
+			"meanR": 0.9999083796737978,
+			"meanG": 0.9999083796737978,
+			"meanB": 0.9999083796737978,
+			"meanLuminance": 0.9999083796737978,
 			"maxLuminance": 1,
 			"nonFinite": 0,
 			"samples": 128
 		},
-		"rmseVsTruth": 0.00038448822588984713,
-		"furnaceRatio": 0.9998983959858379
+		"rmseVsTruth": 0.00033179890822858344,
+		"furnaceRatio": 0.9999083796737978
 	},
 	"rough-diffuse": {
 		"truth": {

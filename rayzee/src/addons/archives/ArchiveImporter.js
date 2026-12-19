@@ -29,6 +29,7 @@ import { ARCHIVE_FORMATS } from '../../loaders/ArchiveFormats.js';
 import { withHostWorker, getPlatform, nextTask, timeSlicer } from '../../Platform.js';
 import { platformImageFromBytes, platformImagePlaceholder, imageHeaderSize, IMAGE_HEADER_BYTES } from '../../loaders/PlatformImageLoader.js';
 import { setImageReader } from '../../materials/TextureCreator.js';
+import { straightBitmap } from '../../materials/UnpremultipliedPixels.js';
 import { updateLoading } from '../../EngineEvents.js';
 import { createLogger } from '../../Logger.js';
 import { frameRuns } from '../../loaders/FrameSequence.js';
@@ -1409,7 +1410,7 @@ export class ArchiveImporter {
 
 			// png / jpg / webp / gif / bmp: the host's decoder where it has one (Node), else the browser's.
 			if ( getPlatform().decodeImage ) tex = await platformImageFromBytes( bytes, fname );
-			else if ( typeof createImageBitmap === 'function' ) tex = new Texture( await createImageBitmap( new Blob( [ bytes ] ) ) );
+			else if ( typeof createImageBitmap === 'function' ) tex = new Texture( straightBitmap( await createImageBitmap( new Blob( [ bytes ] ), { premultiplyAlpha: 'none' } ) ) );
 			else throw new Error( 'no image decoder in this runtime: configurePlatform( nodePlatform( { decodeImage } ) ) — see "Running in Node"' );
 			return drawableTexture( tex );
 

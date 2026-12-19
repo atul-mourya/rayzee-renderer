@@ -1,4 +1,5 @@
 import { TEXTURE_CONSTANTS, alignBucketWidth } from './TextureBuckets.js';
+import { prepareExactReads, restoreUnderAlpha } from './UnpremultipliedPixels.js';
 
 let canvas, ctx;
 
@@ -29,26 +30,33 @@ function handleStream( msg ) {
 		const { width, height, depth } = msg;
 		const target = new OffscreenCanvas( width, height );
 		const context = target.getContext( '2d', { willReadFrequently: true, alpha: true, desynchronized: true } );
-		stream = { width, height, depth, context, data: new Uint8Array( width * height * depth * 4 ) };
+		stream = { width, height, depth, context, data: new Uint8Array( width * height * depth * 4 ), restoring: Promise.resolve() };
 		return;
 
 	}
 
-	const { width, height, depth, context, data } = stream;
+	const { width, height, depth, context, data, restoring } = stream;
+	// Replies below come after a restore; held so a test's stand-in `self` still gets them.
+	const host = self;
 
 	if ( msg.stream === 'layer' ) {
 
 		context.clearRect( 0, 0, width, height );
 		context.drawImage( msg.bitmap, 0, 0 );
-		msg.bitmap.close();
-		data.set( context.getImageData( 0, 0, width, height ).data, width * height * 4 * msg.index );
-		self.postMessage( { stream: 'ack', index: msg.index } );
+		const offset = width * height * 4 * msg.index;
+		data.set( context.getImageData( 0, 0, width, height ).data, offset );
+		stream.restoring = restoring.then( () => restoreUnderAlpha( data, offset, width, height, msg.bitmap ) ).catch( () => false ).finally( () => {
+
+			msg.bitmap.close();
+			host.postMessage( { stream: 'ack', index: msg.index } );
+
+		} );
 		return;
 
 	}
 
 	stream = null;
-	self.postMessage( { data: data.buffer, width, height, depth }, [ data.buffer ] );
+	restoring.then( () => host.postMessage( { data: data.buffer, width, height, depth }, [ data.buffer ] ) );
 
 }
 
@@ -85,6 +93,8 @@ async function processIntoShared( { shared, width, height, layers } ) {
 }
 
 self.onmessage = async function ( e ) {
+
+	prepareExactReads( e.data.exactReads );
 
 	if ( e.data.shared ) {
 
@@ -358,12 +368,12 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 			const { thumbnail } = textureData;
 			if ( thumbnail ) {
 
-				await createImageBitmap( textureData.bitmap, { resizeWidth: thumbnail.width, resizeHeight: thumbnail.height, resizeQuality: 'medium' } )
+				await createImageBitmap( textureData.bitmap, { resizeWidth: thumbnail.width, resizeHeight: thumbnail.height, resizeQuality: 'medium', premultiplyAlpha: 'none' } )
 					.then( ( bitmap ) => thumbnails.push( { id: thumbnail.id, bitmap } ), () => {} );
 
 			}
 
-			imageBitmap = await createImageBitmap( textureData.bitmap, { imageOrientation: 'none' } );
+			imageBitmap = await createImageBitmap( textureData.bitmap, { imageOrientation: 'none', premultiplyAlpha: 'none' } );
 			textureData.bitmap.close();
 
 		}
@@ -380,7 +390,8 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 		imageBitmap = await createImageBitmap( imageData, {
 			resizeWidth: maxWidth,
 			resizeHeight: maxHeight,
-			resizeQuality: 'high'
+			resizeQuality: 'high',
+			premultiplyAlpha: 'none',
 		} );
 
 	} else if ( textureData.isBlob ) {
@@ -390,7 +401,8 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 		imageBitmap = await createImageBitmap( blob, {
 			resizeWidth: maxWidth,
 			resizeHeight: maxHeight,
-			resizeQuality: 'high'
+			resizeQuality: 'high',
+			premultiplyAlpha: 'none',
 		} );
 
 	} else {
@@ -408,6 +420,7 @@ async function processSingleTextureOptimized( textureData, outputData, offset, m
 
 	// Copy directly to the specified offset in output buffer
 	outputData.set( imageData.data, offset );
+	await restoreUnderAlpha( outputData, offset, maxWidth, maxHeight, imageBitmap );
 
 	// Every bitmap here is this worker's own copy.
 	imageBitmap.close();

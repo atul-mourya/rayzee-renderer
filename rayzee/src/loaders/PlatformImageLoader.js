@@ -1,6 +1,7 @@
 import { DataTexture, LoaderUtils, RGBAFormat, Texture, UnsignedByteType } from 'three';
 import { getPlatform } from '../Platform.js';
 import { setImageReader } from '../materials/TextureCreator.js';
+import { straightBitmap } from '../materials/UnpremultipliedPixels.js';
 
 // Enough of a file for the size of nearly any PNG or JPEG; JPEG metadata before the frame header can run long.
 export const IMAGE_HEADER_BYTES = 256 * 1024;
@@ -312,7 +313,9 @@ export function browserImagesPlugin( parser, onFailure = null ) {
 
 			const read = async ( size ) => {
 
-				const texture = new Texture( size ? { ...size, data: null } : await createImageBitmap( blob, { ...loader.options, colorSpaceConversion: 'none' } ) );
+				const options = { ...loader.options, colorSpaceConversion: 'none' };
+				const bitmap = size ? null : await createImageBitmap( blob, options );
+				const texture = new Texture( bitmap ? ( options.premultiplyAlpha === 'none' ? straightBitmap( bitmap ) : bitmap ) : { ...size, data: null } );
 				texture.needsUpdate = true;
 				return texture;
 

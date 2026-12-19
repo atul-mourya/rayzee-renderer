@@ -37,6 +37,7 @@ vi.mock( '@/core/lights/LightBVHBuilder.js', () => ( {
 import { EmissiveTriangleBuilder, emissionMapPyramid, emissionMapMean } from '@/core/lights/EmissiveTriangleBuilder.js';
 import { TRI_EMIT_SIDE_SHIFT } from '@/core/scene/BufferLayout.js';
 import { Texture, SRGBColorSpace, NoColorSpace, RepeatWrapping, MirroredRepeatWrapping, ClampToEdgeWrapping } from 'three';
+import { straightBitmap } from '@/core/materials/UnpremultipliedPixels.js';
 
 // TRIANGLE_DATA_LAYOUT: 20 uint lanes per tri; material flags at 18, meshIndex at 19
 const FLOATS_PER_TRI = 20;
@@ -973,6 +974,98 @@ describe( 'emission maps', () => {
 		await builder.prepareEmissionMaps( materials, [ halfMap() ] );
 		builder.extractEmissiveTriangles( data, materials, 1 );
 		expect( builder.emissiveTriangles[ 0 ].power ).toBeCloseTo( 0.5 );
+
+	} );
+
+	it( 'weighs a let-go map by its thumbnail\'s colour under clear alpha, as the arrays pack it', async () => {
+
+		// A canvas keeps a thumbnail premultiplied (black under alpha 0); WebGL2 reads a straight one as stored.
+		class Bitmap {
+
+			constructor( straight ) {
+
+				Object.assign( this, { width: 8, height: 8, straight } );
+
+			}
+
+		}
+		const gl = {
+			TEXTURE_2D: 1, FRAMEBUFFER: 2, FRAMEBUFFER_COMPLETE: 3, NO_ERROR: 0,
+			isContextLost: () => false, getParameter: () => 4096, createTexture: () => ( {} ), createFramebuffer: () => ( {} ),
+			bindTexture() {}, bindFramebuffer() {}, framebufferTexture2D() {}, pixelStorei() {}, deleteTexture() {}, deleteFramebuffer() {},
+			texImage2D( ...args ) {
+
+				this.source = args.at( - 1 );
+
+			},
+			checkFramebufferStatus() {
+
+				return 3;
+
+			},
+			readPixels( ...args ) {
+
+				args.at( - 1 ).set( this.source.straight );
+
+			},
+			getError() {
+
+				return 0;
+
+			},
+		};
+		vi.stubGlobal( 'ImageBitmap', Bitmap );
+		// The exact-read check's probe decodes as stored.
+		vi.stubGlobal( 'createImageBitmap', async () => Object.assign( new Bitmap( new Uint8Array( [ 255, 128, 64, 0 ] ) ), { width: 1, height: 1, close() {} } ) );
+		vi.stubGlobal( 'OffscreenCanvas', class {
+
+			getContext( kind ) {
+
+				if ( kind === 'webgl2' ) return gl;
+				return {
+					drawImage( image ) {
+
+						this.image = image;
+
+					},
+					getImageData() {
+
+						return { data: Uint8ClampedArray.from( this.image.straight, ( v, i ) => ( this.image.straight[ i - ( i % 4 ) + 3 ] === 0 ? 0 : v ) ) };
+
+					},
+				};
+
+			}
+
+		} );
+
+		try {
+
+			// White under alpha 0 everywhere: packed, it glows white.
+			const straight = new Uint8Array( 8 * 8 * 4 );
+			for ( let i = 0; i < 64; i ++ ) straight.set( [ 255, 255, 255, 0 ], i * 4 );
+			const power = async ( thumbnail ) => {
+
+				const map = new Texture();
+				map.image = { width: 8, height: 8, data: null, thumbnail };
+				map.colorSpace = NoColorSpace;
+				const materials = [ { emissive: { r: 1, g: 1, b: 1 }, emissiveIntensity: 1, emissiveMap: 0 } ];
+				const builder = new EmissiveTriangleBuilder();
+				await builder.prepareEmissionMaps( materials, [ map ] );
+				builder.extractEmissiveTriangles( makeTriangleData( [ { ...UNIT_TRI, materialIndex: 0 } ] ), materials, 1 );
+				return builder.emissiveTriangles[ 0 ].power;
+
+			};
+
+			expect( await power( straightBitmap( new Bitmap( straight ) ) ) ).toBeCloseTo( 0.5 );
+			// Made premultiplied, a thumbnail's colour there is gone: the floor.
+			expect( await power( new Bitmap( straight ) ) ).toBeLessThan( 0.01 );
+
+		} finally {
+
+			vi.unstubAllGlobals();
+
+		}
 
 	} );
 

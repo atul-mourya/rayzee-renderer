@@ -401,6 +401,12 @@ data: null, thumbnail }`, `thumbnail` a 128-pixel `ImageBitmap` in a browser, an
 PNG, JPEG or WebP is not decoded before the arrays are packed. To draw or read a map's pixels yourself, use `thumbnail` or keep
 your own copy of the image; textures you create are left as they are.
 
+A map keeps its colour, or its data, where its alpha is low, as three.js uploads it: a leaf's colour past its cut-out
+edge, a packed mask's channels under a clear alpha. The browser's 2D canvas stores pixels premultiplied, so the engine
+reads such a map again through WebGL2 (or WebGPU) when packing it. An `ImageBitmap` you hand it keeps that only if it
+was made with `premultiplyAlpha: 'none'` (three.js's `ImageBitmapLoader` default); one made premultiplied lost it when
+it was made. Safari decodes every image premultiplied, so there the colour is rounded as the canvas keeps it.
+
 A property a three.js material lacks falls back to `MATERIAL_DEFAULTS` (exported) — MeshPhysicalMaterial's own values, so a glTF metallic material gets IOR 1.5, not a guess derived from its metalness. Weights and roughnesses (metalness, roughness, transmission, opacity, clearcoat, sheen, iridescence, …) are clamped to [0, 1] on upload and on `setMaterialProperty`.
 
 `setMaterialProperty` writes what a load of a material with that value would write, with two exceptions to know.

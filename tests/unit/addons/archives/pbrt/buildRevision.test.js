@@ -15,10 +15,11 @@ import { SCENE_GRAPH_FORMAT } from '@/core/addons/archives/SceneGraphCodec.js';
 import { USD_BUILD_REVISION } from '@/core/addons/archives/usd/index.js';
 
 // Updated together: the two numbers in the stored graph's key, and the code that builds and stores it.
-const RECORDED = { revision: 54, usd: 5, format: 3, code: '0d549c33129a3adf' };
+const RECORDED = { revision: 55, usd: 5, format: 3, code: '23e3cfd2812713c2' };
 
 const ARCHIVES = resolve( dirname( fileURLToPath( import.meta.url ) ), '../../../../../rayzee/src/addons/archives' );
-const SOURCES = [ 'pbrt', 'usd', 'SceneGraphCodec.js' ];
+// The reader pbrt's bakes take pixels through decides what they bake.
+const SOURCES = [ 'pbrt', 'usd', 'SceneGraphCodec.js', '../../materials/UnpremultipliedPixels.js' ];
 
 // The code without comment lines, blank lines or a change of spacing.
 function codeOf( text ) {
@@ -85,7 +86,8 @@ describe( 'PBRT_BUILD_REVISION and USD_BUILD_REVISION', () => {
 		expect( files ).toContain( 'SceneGraphCodec.js' );
 		expect( files ).toContain( 'pbrt/PBRTSceneBuilder.js' );
 		expect( files ).toContain( 'usd/USDScene.js' );
-		expect( files.every( ( file ) => file === 'SceneGraphCodec.js' || file.startsWith( 'pbrt/' ) || file.startsWith( 'usd/' ) ) ).toBe( true );
+		expect( files ).toContain( '../../materials/UnpremultipliedPixels.js' );
+		expect( files.every( ( file ) => [ 'SceneGraphCodec.js', '../../materials/UnpremultipliedPixels.js' ].includes( file ) || file.startsWith( 'pbrt/' ) || file.startsWith( 'usd/' ) ) ).toBe( true );
 
 	} );
 

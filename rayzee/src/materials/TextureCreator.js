@@ -5,6 +5,7 @@ import { packMaterial } from './MaterialPacking.js';
 import TexturesWorker from './TexturesWorker.js?worker&inline';
 import PackWorker from './PackWorker.js?worker&inline';
 import { resampleRGBA8 } from './ResampleRGBA8.js';
+import { drawablePixelsExact, exactReadsKnown, prepareExactReads, readsExactly, readsStraight, restoreUnderAlpha, straightBitmap } from './UnpremultipliedPixels.js';
 import { ISSUE_CODES, EngineIssueError } from '../EngineIssues.js';
 import { linearToSRGB } from '../output/ToneMapCPU.js';
 import { getActiveColorManagement } from '../color/ActiveColor.js';
@@ -858,6 +859,7 @@ export class TextureCreator {
 		const cached = this.textureCache.get( cacheKey );
 		if ( cached ) return cached;
 
+		if ( typeof createImageBitmap === 'function' ) prepareExactReads();
 		const kept = textures.filter( t => t?.image );
 		const dims = this.calculateOptimalDimensions( kept );
 		if ( this.layerSink && dims.maxWidth * dims.maxHeight * kept.length * 4 > this.groupBytes ) return this._packInGroups( kept, srgbPool, dims );
@@ -1154,7 +1156,8 @@ export class TextureCreator {
 					textures: texturesData,
 					maxTextureSize: this.maxTextureSize,
 					method: 'direct-transfer',
-					dims
+					dims,
+					exactReads: exactReadsKnown()
 				}, transferables );
 
 			} );
@@ -1227,7 +1230,7 @@ export class TextureCreator {
 				};
 
 				worker.onerror = ( event ) => reject( new Error( event.message || 'texture worker failed' ) );
-				worker.postMessage( { shared, width, height, layers: part.layers, maxTextureSize: this.maxTextureSize }, part.transfer );
+				worker.postMessage( { shared, width, height, layers: part.layers, maxTextureSize: this.maxTextureSize, exactReads: exactReadsKnown() }, part.transfer );
 
 			} ) ) );
 
@@ -1286,7 +1289,7 @@ export class TextureCreator {
 
 			};
 
-			worker.postMessage( { stream: 'begin', width: maxWidth, height: maxHeight, depth } );
+			worker.postMessage( { stream: 'begin', width: maxWidth, height: maxHeight, depth, exactReads: exactReadsKnown() } );
 			let lastYield = performance.now();
 
 			for ( let i = 0; i < depth; i ++ ) {
@@ -1304,6 +1307,7 @@ export class TextureCreator {
 					resizeHeight: maxHeight,
 					resizeQuality: 'high',
 					imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
+					premultiplyAlpha: 'none',
 				} );
 				worker.postMessage( { stream: 'layer', index: i, bitmap }, [ bitmap ] );
 
@@ -1372,6 +1376,7 @@ export class TextureCreator {
 					const taken = ! flipY && takeImage( texture );
 					const bitmap = taken?.image ?? await createImageBitmap( texture.image, {
 						imageOrientation: flipY ? 'flipY' : 'none',
+						premultiplyAlpha: 'none',
 					} );
 					const data = {
 						bitmap: bitmap,
@@ -1394,22 +1399,12 @@ export class TextureCreator {
 					const h = texture.image.height;
 					const bitmap = await createImageBitmap( texture.image, {
 						imageOrientation: flipY ? 'flipY' : 'none',
+						premultiplyAlpha: 'none',
 					} );
-					const pair = this.canvasPool.getCanvasWithContext( w, h );
-
-					pair.context.drawImage( bitmap, 0, 0 );
+					const pixels = await drawablePixelsExact( straightBitmap( bitmap ), w, h );
 					bitmap.close();
-					const imageData = pair.context.getImageData( 0, 0, w, h );
-
-					// Transfer the underlying ArrayBuffer directly
-					texturesData.push( {
-						data: imageData.data.buffer, // Direct buffer transfer
-						width: w,
-						height: h,
-						isImageData: true
-					} );
-
-					this.canvasPool.releaseCanvasWithContext( pair );
+					if ( ! pixels ) throw new Error( 'its pixels could not be read' );
+					texturesData.push( { data: pixels.buffer, width: w, height: h, isImageData: true } );
 
 				}
 
@@ -1539,6 +1534,7 @@ export class TextureCreator {
 					resizeHeight: maxHeight,
 					resizeQuality: 'high',
 					imageOrientation: flipY ? 'flipY' : 'none',
+					premultiplyAlpha: 'none',
 				} );
 
 				batchPromises.push(
@@ -1561,6 +1557,7 @@ export class TextureCreator {
 				const imageData = pair.context.getImageData( 0, 0, maxWidth, maxHeight );
 				const offset = maxWidth * maxHeight * 4 * index;
 				data.set( imageData.data, offset );
+				await restoreUnderAlpha( data, offset, maxWidth, maxHeight, bitmap );
 
 				bitmap.close();
 
@@ -1595,15 +1592,17 @@ export class TextureCreator {
 				resizeHeight: maxHeight,
 				resizeQuality: 'high',
 				imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
+				premultiplyAlpha: 'none',
 			} );
 
 			pair.context.clearRect( 0, 0, maxWidth, maxHeight );
 			pair.context.drawImage( bitmap, 0, 0 );
-			bitmap.close();
 
 			const imageData = pair.context.getImageData( 0, 0, maxWidth, maxHeight );
 			const offset = maxWidth * maxHeight * 4 * i;
 			data.set( imageData.data, offset );
+			await restoreUnderAlpha( data, offset, maxWidth, maxHeight, bitmap );
+			bitmap.close();
 
 			// Allow GC between frames
 			if ( i % MEMORY_CONSTANTS.STREAM_BATCH_SIZE === 0 ) {
@@ -1640,15 +1639,17 @@ export class TextureCreator {
 				resizeHeight: maxHeight,
 				resizeQuality: 'high',
 				imageOrientation: texture.flipY !== false ? 'flipY' : 'none',
+				premultiplyAlpha: 'none',
 			} );
 
 			pair.context.clearRect( 0, 0, maxWidth, maxHeight );
 			pair.context.drawImage( bitmap, 0, 0 );
-			bitmap.close();
 
 			const imageData = pair.context.getImageData( 0, 0, maxWidth, maxHeight );
 			const offset = maxWidth * maxHeight * 4 * i;
 			data.set( imageData.data, offset );
+			await restoreUnderAlpha( data, offset, maxWidth, maxHeight, bitmap );
+			bitmap.close();
 
 		}
 
@@ -2088,7 +2089,7 @@ async function _rawPixelsToBitmap( data, width, height ) {
 	// ImageData refuses shared memory (Ptex pages are written into it by workers): those pixels are copied.
 	const shared = typeof SharedArrayBuffer !== 'undefined' && data.buffer instanceof SharedArrayBuffer;
 	const clamped = shared ? new Uint8ClampedArray( data ) : new Uint8ClampedArray( data.buffer, data.byteOffset, data.byteLength );
-	return createImageBitmap( new ImageData( clamped, width, height ) );
+	return createImageBitmap( new ImageData( clamped, width, height ), { premultiplyAlpha: 'none' } );
 
 }
 
@@ -2221,7 +2222,7 @@ function adoptThumbnails( texturesData, thumbnails ) {
 	for ( const { id, bitmap } of thumbnails ?? [] ) {
 
 		const stub = stubs?.[ id ];
-		if ( stub && ! stub.thumbnail ) stub.thumbnail = bitmap;
+		if ( stub && ! stub.thumbnail ) stub.thumbnail = straightBitmap( bitmap );
 		else bitmap.close();
 
 	}
@@ -2295,7 +2296,7 @@ function thumbnailSize( image ) {
 function thumbnailOf( image ) {
 
 	const { width, height } = thumbnailSize( image );
-	return createImageBitmap( image, { resizeWidth: width, resizeHeight: height, resizeQuality: 'medium' } );
+	return createImageBitmap( image, { resizeWidth: width, resizeHeight: height, resizeQuality: 'medium', premultiplyAlpha: 'none' } ).then( straightBitmap );
 
 }
 
@@ -2359,7 +2360,7 @@ async function readWithAlpha( map, source, channel, width, height ) {
 	try {
 
 		if ( failure ) throw failure;
-		const color = map && rgba8Of( map ), alpha = rgba8Of( source );
+		const color = map && await rgba8Of( map ), alpha = await rgba8Of( source );
 		if ( ! alpha || ( map && ! color ) ) throw new Error( `"${map?.name || source.name}": its pixels could not be read` );
 
 		const out = new Uint8Array( width * height * 4 );
@@ -2386,18 +2387,26 @@ async function readWithAlpha( map, source, channel, width, height ) {
 
 }
 
-// A map's pixels as RGBA8, rows as stored: data as it is, a drawable through a 2D canvas.
-function rgba8Of( texture ) {
+// A map's pixels as RGBA8, rows as stored: data as it is, a drawable unpremultiplied where its bitmap allows.
+async function rgba8Of( texture ) {
 
 	const [ width, height ] = pixelSize( texture );
 	const data = texture.isCompressedTexture ? texture.mipmaps[ 0 ].data : rgba8Pixels( texture );
 	if ( data ) return { data, width, height, flipY: false };
 
-	const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas( width, height ) : globalThis.document?.createElement( 'canvas' );
-	const context = canvas && Object.assign( canvas, { width, height } ).getContext( '2d', { willReadFrequently: true } );
-	if ( ! context ) return null;
-	context.drawImage( texture.image, 0, 0 );
-	return { data: new Uint8Array( context.getImageData( 0, 0, width, height ).data.buffer ), width, height, flipY: false };
+	const image = typeof createImageBitmap === 'function' && ! readsStraight( texture.image ) && await readsExactly()
+		? straightBitmap( await createImageBitmap( texture.image, { premultiplyAlpha: 'none' } ) )
+		: texture.image;
+	try {
+
+		const read = await drawablePixelsExact( image, width, height );
+		return read && { data: new Uint8Array( read.buffer, read.byteOffset, read.byteLength ), width, height, flipY: false };
+
+	} finally {
+
+		if ( image !== texture.image ) image.close();
+
+	}
 
 }
 

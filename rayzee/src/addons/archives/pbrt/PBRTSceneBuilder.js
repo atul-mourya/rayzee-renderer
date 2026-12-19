@@ -40,6 +40,7 @@ import { createWorker, hardwareThreads, hasWorkers } from '../../../Platform.js'
 import * as M from './PBRTMath.js';
 import { packUnitAttribute, computeInstanceBoundingBoxes } from '../../../scene/GeometryExtractor.js';
 import { holdImages, releaseImages, setImageReader } from '../../../materials/TextureCreator.js';
+import { drawablePixels, exactReadsReady } from '../../../materials/UnpremultipliedPixels.js';
 
 // A bake of this many texels or more, its combine named as data, is split across workers by rows.
 const BAKE_WORKER_TEXELS = 1 << 20;
@@ -191,7 +192,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 54;
+export const PBRT_BUILD_REVISION = 55;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -458,28 +459,8 @@ export function texturePixels( texture ) {
 
 	const { width, height } = image;
 	if ( ! width || ! height ) return null;
-	let canvas = null;
-	if ( typeof OffscreenCanvas !== 'undefined' ) canvas = new OffscreenCanvas( width, height );
-	else if ( typeof document !== 'undefined' ) {
-
-		canvas = document.createElement( 'canvas' );
-		canvas.width = width;
-		canvas.height = height;
-
-	} else return null;
-
-	try {
-
-		const ctx = canvas.getContext( '2d', { willReadFrequently: true } );
-		if ( ! ctx ) return null;
-		ctx.drawImage( image, 0, 0 );
-		return { data: ctx.getImageData( 0, 0, width, height ).data, width, height, channels: 4, topDown: true, float: false };
-
-	} catch {
-
-		return null;
-
-	}
+	const data = drawablePixels( image, width, height );
+	return data ? { data, width, height, channels: 4, topDown: true, float: false } : null;
 
 }
 
@@ -4475,6 +4456,7 @@ export class PBRTSceneBuilder {
 		if ( ! texture ) return null;
 		if ( ! this._heldImages.has( texture.source ) ) this._heldImages.set( texture.source, holdImages( [ texture ], () => this._failedImages.add( texture.source ) ) );
 		await this._heldImages.get( texture.source );
+		await exactReadsReady();
 		return this._failedImages.has( texture.source ) ? null : texturePixels( texture );
 
 	}

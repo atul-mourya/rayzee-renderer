@@ -12,6 +12,7 @@ import { LightBVHBuilder } from './LightBVHBuilder.js';
 import { createLogger, fmt } from '../Logger.js';
 import { convertLinearTriple, getWorkingMatrix } from '../color/WorkingMatrix.js';
 import { holdImages, releaseImages, rgba8Pixels } from '../materials/TextureCreator.js';
+import { drawablePixels, exactReadsReady } from '../materials/UnpremultipliedPixels.js';
 
 const NO_EMISSION = Object.freeze( { r: 0, g: 0, b: 0 } );
 
@@ -42,7 +43,7 @@ function mapLevel( texture ) {
 
 	const image = texture?.image;
 	if ( ! ( image?.width > 0 && image?.height > 0 ) ) return null;
-	let source = null, sourceWidth = image.width, sourceHeight = image.height;
+	let source, sourceWidth = image.width, sourceHeight = image.height;
 	if ( ArrayBuffer.isView( image.data ) ) source = rgba8Pixels( texture );
 	else {
 
@@ -55,9 +56,15 @@ function mapLevel( texture ) {
 		sourceHeight = Math.max( 1, Math.round( drawable.height * scale ) );
 		try {
 
-			const context = new OffscreenCanvas( sourceWidth, sourceHeight ).getContext( '2d', { willReadFrequently: true } );
-			context.drawImage( drawable, 0, 0, sourceWidth, sourceHeight );
-			source = context.getImageData( 0, 0, sourceWidth, sourceHeight ).data;
+			// At its own size (a thumbnail), read as packed: colour under clear alpha kept.
+			if ( scale === 1 ) source = drawablePixels( drawable );
+			else {
+
+				const context = new OffscreenCanvas( sourceWidth, sourceHeight ).getContext( '2d', { willReadFrequently: true } );
+				context.drawImage( drawable, 0, 0, sourceWidth, sourceHeight );
+				source = context.getImageData( 0, 0, sourceWidth, sourceHeight ).data;
+
+			}
 
 		} catch {
 
@@ -240,6 +247,9 @@ export class EmissiveTriangleBuilder {
 	 * @param {Array<import('three').Texture>} emissiveMaps
 	 */
 	async prepareEmissionMaps( materials, emissiveMaps = [] ) {
+
+		// Maps are read below and while building: whether WebGL reads them exactly is settled first.
+		await exactReadsReady();
 
 		for ( const material of materials ) {
 

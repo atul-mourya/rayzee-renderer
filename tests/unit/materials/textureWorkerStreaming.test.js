@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TextureCreator, MEMORY_CONSTANTS } from '@/core/materials/TextureCreator.js';
 import { configurePlatform } from '@/core/Platform.js';
+import { readsExactly } from '@/core/materials/UnpremultipliedPixels.js';
 
 // A bitmap carries the pixels createImageBitmap would have produced for its source and options.
 class FakeBitmap {
@@ -321,6 +322,114 @@ describe( 'TextureCreator — one bucket across several workers', () => {
 		vi.stubGlobal( 'crossOriginIsolated', false );
 		creator.activeWorkers = 1;
 		expect( creator._sharedPackSlots( big ) ).toBe( 0 );
+
+	} );
+
+} );
+
+describe( 'TextureCreator — worker packs keep colour under alpha', () => {
+
+	// 64 wide (a bucket's width), so nothing is resized. `pixels` is what a canvas keeps (premultiplied: colour gone under
+	// alpha 0), `straight` what WebGL2 reads from a bitmap made with premultiplyAlpha 'none'.
+	const leafStraight = Array.from( { length: 64 }, ( _, i ) => [ 40, 160, 30, i % 2 ? 0 : 200 ] ).flat();
+	const wallStraight = Array.from( { length: 64 }, () => [ 90, 80, 70, 255 ] ).flat();
+	const lossy = ( straight ) => straight.map( ( v, i ) => ( i % 4 !== 3 && straight[ i - ( i % 4 ) + 3 ] === 0 ? 0 : v ) );
+	class StraightBitmap {
+
+		constructor( source ) {
+
+			Object.assign( this, { width: source.width, height: source.height, straight: source.straight, pixels: source.pixels } );
+
+		}
+
+		close() {}
+
+	}
+
+	// A decoded map, as the glTF loader hands it over.
+	const image = ( straight ) => new StraightBitmap( { width: 64, height: 1, straight: new Uint8Array( straight ), pixels: new Uint8ClampedArray( lossy( straight ) ) } );
+
+	const gl = {
+		TEXTURE_2D: 1, FRAMEBUFFER: 2, FRAMEBUFFER_COMPLETE: 3, NO_ERROR: 0,
+		isContextLost: () => false, getParameter: () => 4096, createTexture: () => ( {} ), createFramebuffer: () => ( {} ),
+		bindTexture() {}, bindFramebuffer() {}, framebufferTexture2D() {}, pixelStorei() {}, deleteTexture() {}, deleteFramebuffer() {},
+		texImage2D( ...args ) {
+
+			this.source = args.at( - 1 );
+
+		},
+		checkFramebufferStatus() {
+
+			return this.FRAMEBUFFER_COMPLETE;
+
+		},
+		readPixels( ...args ) {
+
+			args.at( - 1 ).set( this.source.straight );
+
+		},
+		getError() {
+
+			return this.NO_ERROR;
+
+		},
+	};
+
+	class Canvas extends FakeCanvas {
+
+		getContext( kind ) {
+
+			return kind === 'webgl2' ? gl : super.getContext( kind );
+
+		}
+
+	}
+
+	beforeEach( () => {
+
+		vi.stubGlobal( 'OffscreenCanvas', Canvas );
+		vi.stubGlobal( 'document', { createElement: () => new Canvas() } );
+		// The probe PNG of the exact-read check decodes as stored.
+		vi.stubGlobal( 'createImageBitmap', vi.fn( async ( source ) => new StraightBitmap( source instanceof Blob ? { width: 1, height: 1, straight: new Uint8Array( [ 255, 128, 64, 0 ] ) } : source ) ) );
+		vi.stubGlobal( 'ImageBitmap', StraightBitmap );
+		vi.stubGlobal( 'Worker', InProcessTexturesWorker );
+		configurePlatform( { Worker: InProcessTexturesWorker } );
+
+	} );
+
+	afterEach( () => {
+
+		configurePlatform( { Worker: null } );
+		vi.unstubAllGlobals();
+
+	} );
+
+	for ( const [ name, pack ] of [
+		[ 'streamed', ( creator, list ) => creator.processInWorkerStreaming( list ) ],
+		[ 'direct', ( creator, list ) => creator.processWithWorkerDirect( list ) ],
+	] ) {
+
+		it( `${name}: translucent texels take their stored colour, opaque layers stay as the canvas drew them`, async () => {
+
+			const list = [ { image: image( leafStraight ), flipY: false }, { image: image( wallStraight ), flipY: false } ];
+			const packed = await pack( new TextureCreator(), list );
+
+			expect( Array.from( packed.image.data ) ).toEqual( [ ...leafStraight, ...wallStraight ] );
+			expect( createImageBitmap.mock.calls.every( ( [ , options ] ) => options?.premultiplyAlpha === 'none' ) ).toBe( true );
+
+		} );
+
+	}
+
+	it( 'tells each worker what the page\'s checks found, so a worker in Safari runs none', async () => {
+
+		expect( await readsExactly() ).toBe( true );
+		const posted = vi.spyOn( InProcessTexturesWorker.prototype, 'postMessage' );
+		const list = [ { image: image( leafStraight ), flipY: false } ];
+		await new TextureCreator().processInWorkerStreaming( list );
+		await new TextureCreator().processWithWorkerDirect( list );
+		const starts = posted.mock.calls.map( ( [ message ] ) => message ).filter( ( message ) => message.stream === 'begin' || message.textures );
+		expect( starts.map( ( message ) => message.exactReads ) ).toEqual( [ true, true ] );
 
 	} );
 
