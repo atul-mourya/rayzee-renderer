@@ -221,6 +221,8 @@ engine.cameraManager.getNames()              // List available cameras
 engine.cameraManager.focusOn(center)         // Focus orbit camera on a world-space point
 engine.cameraManager.frameBounds(box)        // Frame a Box3 from the camera's own direction (orthographic: its size)
 engine.fitToView()                           // Zoom to Fit: what the selection, else every model, shows (locked or a panorama: nothing)
+engine.cameraManager.getOrbitAngles()        // { azimuth, elevation, distance }: degrees round the target (level camera: 0 in front, on +z) and above the horizon
+engine.cameraManager.setOrbitAngles({ azimuth, elevation, distance }) // Put the camera there, looking at the target; one left out keeps its value; distance within the controls' limits
 engine.cameraManager.setAutoFocusMode(mode)  // 'auto' | 'manual'
 engine.cameraManager.setAFScreenPoint(x, y)  // Set normalized AF screen point (0-1)
 engine.cameraManager.setNavigationMode(mode) // 'orbit' | 'walk'

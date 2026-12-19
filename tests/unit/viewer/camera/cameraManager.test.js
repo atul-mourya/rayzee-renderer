@@ -69,6 +69,7 @@ vi.mock( 'three', () => {
 		Matrix4: class {},
 		Sphere: class {},
 		Quaternion: class {},
+		Spherical: class {},
 		Vector3: class {
 
 			constructor( x = 0, y = 0, z = 0 ) {

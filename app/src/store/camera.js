@@ -312,6 +312,13 @@ export const useCameraStore = create( ( set, get ) => ( {
 
 	},
 
+	// Exact angles round the orbit target (degrees); one left out keeps its value.
+	handleOrbitAngles: angles => {
+
+		getApp()?.cameraManager?.setOrbitAngles( angles );
+
+	},
+
 	handleCameraMove: point => {
 
 		const app = getApp();

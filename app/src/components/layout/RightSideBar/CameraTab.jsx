@@ -10,7 +10,7 @@ import AspectRatioControl from './AspectRatioControl';
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CAMERA_RANGES, CAMERA_PRESETS, isOrthographic, isPanorama, orthoHeightRange, walkSpeedRange } from '@/Constants';
 import { modelSizeMetres, useCameraStore, usePathTracerStore } from '@/store';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { getApp } from '@/lib/appProxy';
 import { useActiveApp } from '@/hooks/useActiveApp';
 import { FieldOfView } from "@/assets/icons";
@@ -33,6 +33,54 @@ const RangeRows = ( { label, tip, limit, value, onChange } ) => [ 0, 1 ].map( i 
 
 const AXIS_NAMES = [ 'width', 'height', 'depth' ];
 const threeDigits = v => Number( v.toPrecision( 3 ) );
+
+// The orbit camera's turn round the model and tilt above it, typed or dragged; they follow the camera as it moves.
+const OrbitAngles = () => {
+
+	const app = useActiveApp();
+	const handleOrbitAngles = useCameraStore( state => state.handleOrbitAngles );
+	const [ angles, setAngles ] = useState( null );
+
+	useEffect( () => {
+
+		const cameraManager = app?.cameraManager;
+		const controls = cameraManager?.controls;
+		if ( ! controls ) return;
+		let frame = 0;
+		const read = () => {
+
+			frame = 0;
+			setAngles( cameraManager.getOrbitAngles() );
+
+		};
+
+		const changed = () => frame || ( frame = requestAnimationFrame( read ) );
+		read();
+		controls.addEventListener( 'change', changed );
+		return () => {
+
+			controls.removeEventListener( 'change', changed );
+			cancelAnimationFrame( frame );
+
+		};
+
+	}, [ app ] );
+
+	if ( ! angles ) return null;
+	return (
+		<>
+			<Row>
+				<span className="control-label" title="How far round the model the camera stands: 0 in front, 90 from the right">Turn (°)</span>
+				<NumberInput step={1} precision={1} aria-label="Turn, degrees" value={angles.azimuth} onValueChange={( azimuth ) => handleOrbitAngles( { azimuth } )} />
+			</Row>
+			<Row>
+				<span className="control-label" title="How high above the model the camera looks from: 0 level, 90 straight down">Tilt (°)</span>
+				<NumberInput min={- 90} max={90} step={1} precision={1} aria-label="Tilt, degrees" value={angles.elevation} onValueChange={( elevation ) => handleOrbitAngles( { elevation } )} />
+			</Row>
+		</>
+	);
+
+};
 
 const CameraTab = () => {
 
@@ -493,15 +541,18 @@ const CameraTab = () => {
 				<Separator />
 
 				{selectedCameraIndex == 0 && ! walking && (
-					<div className="flex items-center">
-						<Trackpad
-							label={"Camera Position"}
-							tip="Drag the dot to swing the camera around. The marks are front, side, top and bottom views."
-							points={cameraPoints}
-							onMove={handleCameraMove}
-							className="w-[110px] h-[110px]"
-						/>
-					</div>
+					<>
+						<div className="flex items-center">
+							<Trackpad
+								label={"Camera Position"}
+								tip="Drag the dot to swing the camera around. The marks are front, side, top and bottom views."
+								points={cameraPoints}
+								onMove={handleCameraMove}
+								className="w-[110px] h-[110px]"
+							/>
+						</div>
+						<OrbitAngles />
+					</>
 				)}
 			</div>
 		</>

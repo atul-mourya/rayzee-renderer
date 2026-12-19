@@ -123,12 +123,8 @@ const NumberInput = forwardRef( ( {
 
 		const newValue = parseFloat( inputValue );
 
-		// Allow empty input or valid numbers
-		if ( inputValue === '' ) {
-
-			handleValueChange( 0 );
-
-		} else if ( ! isNaN( newValue ) ) {
+		// An emptied field waits for a number: jumping to 0 on the way to typing one moved what it drives there.
+		if ( inputValue !== '' && ! isNaN( newValue ) ) {
 
 			handleValueChange( newValue );
 

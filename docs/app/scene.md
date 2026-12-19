@@ -29,6 +29,7 @@ A selected object gets a move, turn and scale handle in the view. More in [Keybo
 | **Zoom to Cursor** | (Orbit) Scrolling zooms toward the point under the mouse instead of the middle of the view. |
 | **Walk Speed** | (Walk) How fast the keys move the camera. |
 | **Camera Position** | (Default Camera, Orbit) Drag the dot to swing the camera around. The marks are front, side, top and bottom views. |
+| **Turn**, **Tilt** | (Default Camera, Orbit) The camera's exact angle around what it looks at, in degrees: **Turn** 0 is the front and 90 the right side; **Tilt** 0 is level and 90 looks straight down. Type a value or drag. |
 
 For a panorama: **Level Horizon** keeps the horizon straight however the camera tilts, and **Longitude Min/Max** and
 **Latitude Min/Max** crop how far it reaches, in degrees. Longitude goes to ±360, so a pbrt scene's panorama, which runs

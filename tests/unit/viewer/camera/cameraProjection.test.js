@@ -244,6 +244,96 @@ describe( 'CameraManager poses', () => {
 
 } );
 
+describe( 'CameraManager orbit angles', () => {
+
+	it( 'reads the view as azimuth round up (0 in front on +z, 90 on +x), elevation and distance', () => {
+
+		const { cm } = manager();
+		cm.camera.position.set( 0, 0, 5 );
+		cm.controls.update();
+		expect( cm.getOrbitAngles() ).toEqual( { azimuth: 0, elevation: 0, distance: 5 } );
+		cm.camera.position.set( 4, 4, 0 );
+		cm.controls.update();
+		const { azimuth, elevation, distance } = cm.getOrbitAngles();
+		expect( azimuth ).toBeCloseTo( 90, 9 );
+		expect( elevation ).toBeCloseTo( 45, 9 );
+		expect( distance ).toBeCloseTo( Math.SQRT2 * 4, 9 );
+
+	} );
+
+	it( 'puts the camera at the angles it is given, looking at the target, and reads them back', () => {
+
+		const { cm } = manager();
+		const moved = vi.fn();
+		cm.controls.addEventListener( 'change', moved );
+		cm._onReset.mockClear();
+		cm.controls.target.set( 1, 2, 3 );
+		for ( const [ azimuth, elevation, distance ] of [[ 45, 30, 10 ], [ - 120, - 20, 2.5 ], [ 179, 89, 7 ]] ) {
+
+			cm.setOrbitAngles( { azimuth, elevation, distance } );
+			const back = cm.getOrbitAngles();
+			expect( back.azimuth ).toBeCloseTo( azimuth, 6 );
+			expect( back.elevation ).toBeCloseTo( elevation, 6 );
+			expect( back.distance ).toBeCloseTo( distance, 6 );
+			const toTarget = cm.controls.target.clone().sub( cm.camera.position ).normalize();
+			expect( cm.camera.getWorldDirection( new Vector3() ).angleTo( toTarget ) ).toBeLessThan( 1e-6 );
+
+		}
+
+		// The move restarts the render as an orbit does (softly, keeping the denoiser's history), never a hard reset.
+		expect( moved ).toHaveBeenCalledTimes( 3 );
+		expect( cm._onReset ).not.toHaveBeenCalled();
+
+	} );
+
+	it( 'reads and turns about the line of sight of a camera a host aimed without moving the target', () => {
+
+		const { cm } = manager();
+		cm.camera.position.set( 0, 0, 5 );
+		cm.controls.update();
+		cm.camera.lookAt( 5, 0, 5 );
+		expect( cm.getOrbitAngles().azimuth ).toBeCloseTo( - 90, 6 );
+		cm.setOrbitAngles( { elevation: 30 } );
+		expect( cm.controls.target.toArray().map( ( v ) => + v.toFixed( 9 ) ) ).toEqual( [ 5, 0, 5 ] );
+
+	} );
+
+	it( 'takes 0 as an angle, not as one left out', () => {
+
+		const { cm } = manager();
+		cm.setOrbitAngles( { azimuth: 30, elevation: 20 } );
+		cm.setOrbitAngles( { azimuth: 0, elevation: 0 } );
+		const { azimuth, elevation } = cm.getOrbitAngles();
+		expect( azimuth ).toBeCloseTo( 0, 9 );
+		expect( elevation ).toBeCloseTo( 0, 9 );
+
+	} );
+
+	it( 'keeps what is left out, and the elevation short of straight up or down', () => {
+
+		const { cm } = manager();
+		cm.setOrbitAngles( { azimuth: 30, elevation: 10, distance: 6 } );
+		cm.setOrbitAngles( { elevation: 120 } );
+		const { azimuth, elevation, distance } = cm.getOrbitAngles();
+		expect( azimuth ).toBeCloseTo( 30, 6 );
+		expect( elevation ).toBeCloseTo( 89.99, 6 );
+		expect( distance ).toBeCloseTo( 6, 6 );
+
+	} );
+
+	it( 'measures round a rolled camera\'s own up, as the controls orbit', () => {
+
+		const { cm } = manager();
+		cm._setUp( new Vector3( 1, 0, 0 ) );
+		cm.setOrbitAngles( { azimuth: 0, elevation: 90 - 1e-3, distance: 4 } );
+		// Elevation is measured from the plane across up: nearly straight along +x.
+		expect( cm.camera.position.clone().sub( cm.controls.target ).normalize().x ).toBeGreaterThan( 0.9999 );
+		expect( cm.getOrbitAngles().elevation ).toBeCloseTo( 89.99, 2 );
+
+	} );
+
+} );
+
 describe( 'CameraManager reset view', () => {
 
 	it( 'puts the default camera back at the framing saved for it', () => {

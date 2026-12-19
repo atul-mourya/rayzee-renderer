@@ -1,4 +1,4 @@
-import { EventDispatcher, Frustum, MathUtils, Matrix4, OrthographicCamera, PerspectiveCamera, Quaternion, Sphere, Vector3 } from 'three';
+import { EventDispatcher, Frustum, MathUtils, Matrix4, OrthographicCamera, PerspectiveCamera, Quaternion, Sphere, Spherical, Vector3 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EngineEvents, } from '../../EngineEvents.js';
 import { CAMERA_PROJECTION_IDS, isPanoramaProjection } from '../../EngineDefaults.js';
@@ -15,6 +15,7 @@ const _sphere = /*@__PURE__*/ new Sphere(), _frustum = /*@__PURE__*/ new Frustum
 const _yAxis = /*@__PURE__*/ new Vector3( 0, 1, 0 );
 const _restPosition = /*@__PURE__*/ new Vector3();
 const _restQuaternion = /*@__PURE__*/ new Quaternion();
+const _spherical = /*@__PURE__*/ new Spherical();
 
 // The horizontal turn follows a mirrored camera's picture (pan reads the camera's matrix already).
 // `_rotateLeft`, `_quat`, `_quatInverse`, `_lastTargetPosition`, `_sphericalDelta`, `_scale` and `_panOffset` are three's own:
@@ -85,6 +86,23 @@ class ViewOrbitControls extends OrbitControls {
 		}
 
 		return changed;
+
+	}
+
+	/** The camera's angles about the target in degrees, round `up` as the controls orbit: see `CameraManager.getOrbitAngles`. */
+	getAngles() {
+
+		_spherical.setFromVector3( _offset.subVectors( this.object.position, this.target ).applyQuaternion( this._quat ) );
+		return { azimuth: MathUtils.radToDeg( _spherical.theta ), elevation: 90 - MathUtils.radToDeg( _spherical.phi ), distance: _spherical.radius };
+
+	}
+
+	/** Places the camera at these angles about the target (degrees), looking at it. */
+	setAngles( azimuth, elevation, distance ) {
+
+		_spherical.set( distance, MathUtils.degToRad( 90 - elevation ), MathUtils.degToRad( azimuth ) ).makeSafe();
+		this.object.position.copy( this.target ).add( _offset.setFromSpherical( _spherical ).applyQuaternion( this._quatInverse ) );
+		this.update();
 
 	}
 
@@ -754,6 +772,31 @@ export class CameraManager extends EventDispatcher {
 		if ( height === this._reportedOrthoHeight ) return;
 		this._reportedOrthoHeight = height;
 		this.dispatchEvent( { type: EngineEvents.ORTHO_HEIGHT_UPDATED, height } );
+
+	}
+
+	/**
+	 * The orbit camera's place about its target: `azimuth` round its up axis in degrees (for a level camera, up +y: 0 in
+	 * front, on +z; 90 on +x), `elevation` above the horizon in degrees (90 looks straight down), and `distance`.
+	 * @returns {{ azimuth: number, elevation: number, distance: number }}
+	 */
+	getOrbitAngles() {
+
+		this._alignTarget();
+		return this.controls.getAngles();
+
+	}
+
+	/**
+	 * Puts the orbit camera at these angles about its target, looking at it; one left out keeps its value. Elevation stays
+	 * within ±89.99°, where the view still knows which way is up, and distance within the controls' min and max (in
+	 * orthographic it moves the camera, not the picture's size). The controls' 'change' restarts the render, as an orbit.
+	 * @param {{ azimuth?: number, elevation?: number, distance?: number }} angles - degrees, and scene units
+	 */
+	setOrbitAngles( { azimuth, elevation, distance } = {} ) {
+
+		const now = this.getOrbitAngles();
+		this.controls.setAngles( azimuth ?? now.azimuth, MathUtils.clamp( elevation ?? now.elevation, - 89.99, 89.99 ), distance ?? now.distance );
 
 	}
 
