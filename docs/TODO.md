@@ -120,7 +120,7 @@
 ### Regression bench (`bench/`)
 
 - [ ] PR CI workflow — there is no PR gate at all today, and CI never runs ESLint despite CONTRIBUTING requiring it
-- [ ] CPU-side vitest guards: shader-recompile contract, feature-combo compile smoke
+- [ ] CPU-side vitest guard: feature-combo compile smoke
 
 
 ### General

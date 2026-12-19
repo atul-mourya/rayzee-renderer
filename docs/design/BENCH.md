@@ -875,7 +875,7 @@ verdict (`inconclusive`); a round that dips inside the band does not.
 inherit exactly the between-session variance that made the old A/B unreliable. They are fine for the
 purpose they have — spotting slow drift across many runs — but a single entry is not evidence.
 
-Not yet built: a PR CI workflow (there is currently no PR gate at all; lint runs only in the release workflow on `main`), and CPU-side guards for the shader-recompile contract and BVH structural invariants.
+Not yet built: a PR CI workflow (there is currently no PR gate at all; lint runs only in the release workflow on `main`), and CPU-side guards for BVH structural invariants. The shader-recompile contract is held by `tests/gpu/recompileContract.test.js` (Dawn, so not on CI): every setting is set alone from its default, and the ones that rebuild the path tracer's kernels must be exactly its recorded list.
 
 Worth building next, in rough order of catch-per-line — all four are gaps the ASVGF investigation
 (a denoiser since removed) had to work around by hand:
