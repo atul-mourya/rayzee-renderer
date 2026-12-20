@@ -43,7 +43,7 @@ export const videoBitrate = ( width, height, fps, quality = 'high' ) => Math.rou
 
 // `longEdge`: a saved render's picture scaled down to this long side, in pixels; 0 keeps its size.
 export const DEFAULT_PICTURE = Object.freeze( { format: 'png', bitDepth: 8, quality: 0.92, hdr: true, precision: 'half', asShown: true, passes: [], upscaled: true, longEdge: 0 } );
-export const DEFAULT_VIDEO = Object.freeze( { format: 'mp4', quality: 'high', fps: 30, bitDepth: 8, precision: 'half', asShown: true, passes: [] } );
+export const DEFAULT_VIDEO = Object.freeze( { format: 'mp4', quality: 'high', fps: 30, bitDepth: 8, precision: 'half', asShown: true, passes: [], steady: true } );
 export const PICTURE_SETTINGS_KEY = 'rayzee-export-picture';
 export const VIDEO_SETTINGS_KEY = 'rayzee-export-video';
 

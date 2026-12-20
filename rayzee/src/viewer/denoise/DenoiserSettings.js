@@ -4,6 +4,13 @@
 export const GBUFFER_MISS_DEPTH = 65504.0;
 export const GBUFFER_MISS_THRESHOLD = 6e4;
 
+// pathtracer:instanceLeaf's top bit: the hit reflects or transmits (metal, clear coat, glass), so its light moves over it.
+export const LEAF_REFLECTIVE = 0x80000000;
+
+// What OIDN gets from a history or frame window: a pixel brighter than `level` / exposure and `ratio` times its brightest
+// neighbour is scaled down to that, so one outlier sample cannot spread into a blob.
+export const FIREFLY_GUARD = Object.freeze( { level: 8, ratio: 16 } );
+
 // The live view's denoisers, for setDenoiserStrategy.
 export const DENOISER_STRATEGIES = Object.freeze( [ 'none', 'nrd', 'oidn' ] );
 

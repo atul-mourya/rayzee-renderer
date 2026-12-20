@@ -41,14 +41,14 @@ describe( 'denoiser GPU memory', () => {
 
 	} );
 
-	it( 'counts both history sets and the pick buffers', () => {
+	it( 'counts both history sets, their geometry and the pick buffers', () => {
 
 		// Allocated for the render; a moving camera's smaller frame uses a corner of it.
 		const history = Object.assign( Object.create( OIDNTemporalHistory.prototype ), {
-			_sets: [ {}, {} ], width: 2, height: 1, _capacity: { width: 4, height: 2 }, _picked: { size: 32 }, _copies: { size: 32 },
+			_sets: [ {}, {} ], width: 2, height: 1, _capacity: { width: 4, height: 2 }, _picked: { size: 32 }, _copies: { size: 32 }, _motion: { size: 32 },
 		} );
 
-		expect( history.gpuBytes() ).toBe( 2 * 3 * 4 * 2 * 16 + 64 );
+		expect( history.gpuBytes() ).toBe( 2 * ( 3 * 16 + 8 ) * 4 * 2 + 96 );
 		expect( Object.assign( Object.create( OIDNTemporalHistory.prototype ), { _sets: null } ).gpuBytes() ).toBe( 0 );
 
 	} );

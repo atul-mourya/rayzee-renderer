@@ -316,6 +316,7 @@ function VideoOptions( { settings, update, info, duration, animates } ) {
 					{! settings.asShown && <Layers value={settings.passes} onChange={passes => update( { passes } )} />}
 				</>
 			)}
+			<Switch checked={settings.steady} label="Steady denoising" tip="Denoises each frame together with the frames before it, so the video does not shimmer. Uses more GPU memory." onCheckedChange={steady => update( { steady } )} />
 			<Choice text="Frame rate" value={fps} options={FRAME_RATES} onChange={v => update( { fps: Number( v ) } )} />
 			{info && summary( info.width, info.height, `${duration.toFixed( 1 )} s, ${count} frames` )}
 			{frames && <p className="control-hint">{canPickFolder() ? 'Each frame is saved into a folder you choose.' : 'The frames are saved together as one zip file.'}</p>}

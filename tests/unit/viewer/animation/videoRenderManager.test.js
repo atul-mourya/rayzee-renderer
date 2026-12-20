@@ -236,6 +236,32 @@ describe( 'VideoRenderManager', () => {
 
 		} );
 
+		it( 'denoises each frame with the ones before it, and lets the window go after', async () => {
+
+			const dm = app.denoisingManager;
+			dm.finalDenoise = true;
+			dm.beginFrameWindow = vi.fn( () => true );
+			dm.stepFrameWindow = vi.fn();
+			dm.endFrameWindow = vi.fn();
+			let onEnd = null;
+			app.addEventListener = vi.fn( ( type, fn ) => {
+
+				if ( type === 'engine:denoisingEnd' ) onEnd = fn;
+
+			} );
+			dm.onRenderComplete = vi.fn( () => onEnd?.() );
+
+			await manager.renderAnimation( { fps: 30, totalFrames: 2 } );
+			expect( dm.beginFrameWindow ).toHaveBeenCalledTimes( 1 );
+			expect( dm.stepFrameWindow ).toHaveBeenCalledTimes( 2 );
+			expect( dm.endFrameWindow ).toHaveBeenCalledTimes( 1 );
+
+			await manager.renderAnimation( { fps: 30, totalFrames: 1, temporalDenoise: false } );
+			expect( dm.beginFrameWindow ).toHaveBeenCalledTimes( 1 );
+			expect( dm.stepFrameWindow ).toHaveBeenCalledTimes( 2 );
+
+		} );
+
 		it( 'reports progress via onProgress', async () => {
 
 			const onProgress = vi.fn();

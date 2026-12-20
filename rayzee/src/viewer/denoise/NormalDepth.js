@@ -3,7 +3,7 @@ import { Fn, vec2, vec4, float, int, uint, uvec2, uvec4, uniform, min, max, sele
 import { RenderTarget, StorageTexture } from 'three/webgpu';
 import { HalfFloatType, RGBAFormat, RedIntegerFormat, UnsignedIntType, NearestFilter, Matrix4 } from 'three';
 import { RenderStage, StageExecutionMode } from '../../pipeline/RenderStage.js';
-import { GBUFFER_MISS_DEPTH } from './DenoiserSettings.js';
+import { GBUFFER_MISS_DEPTH, LEAF_REFLECTIVE } from './DenoiserSettings.js';
 import { Ray, HitInfo, RayTracingMaterial, UVCache } from '../../shaders/Struct.js';
 import { traverseBVH, triangleSide, emitterSide, sideAccepts } from '../../shaders/BVHTraversal.js';
 import { cameraRayOf, cameraRayUniforms, cameraClipDistance } from '../../shaders/CameraRay.js';
@@ -38,7 +38,7 @@ const PUBLISHED = [ 'pathtracer:normalDepth', 'pathtracer:prevNormalDepth', 'pat
  *
  * Publishes: pathtracer:normalDepth, pathtracer:prevNormalDepth,
  *            pathtracer:shadingNormal (rgb = shading normal·0.5+0.5, a = roughness, negative on an emitter),
- *            pathtracer:instanceLeaf (r32uint: the hit's transformed TLAS leaf + 1, 0 = none)
+ *            pathtracer:instanceLeaf (r32uint: the hit's transformed TLAS leaf + 1, 0 = none; top bit LEAF_REFLECTIVE)
  */
 export class NormalDepth extends RenderStage {
 
@@ -259,20 +259,11 @@ export class NormalDepth extends RenderStage {
 					result
 				).toWriteOnly();
 
-				if ( leafTex ) {
-
-					textureStore(
-						leafTex,
-						uvec2( uint( gx ), uint( gy ) ),
-						uvec4( uint( hit.instanceLeaf.add( 1 ) ), 0, 0, 0 )
-					).toWriteOnly();
-
-				}
-
 				// Shading normal: perturb the geometric normal by the normal/bump map
 				// from the SAME hit (deterministic UV → jitter-free). Miss → geo default.
 				const shadingNormal = hit.normal.toVar();
 				const roughness = float( 1.0 ).toVar();
+				const reflective = uint( 0 ).toVar();
 				If( hit.didHit, () => {
 
 					const material = RayTracingMaterial.wrap(
@@ -301,7 +292,13 @@ export class NormalDepth extends RenderStage {
 					const mapped = processNormal( hit.normal, material, uvCache, uvTangent ).toVar();
 					shadingNormal.assign( processBump( mapped, material, uvCache, bumpAxes ) );
 					// Same floor the Shade kernel applies before shading.
-					roughness.assign( processMetalnessRoughness( material, uvCache ).y.clamp( 0.05, 1.0 ) );
+					const metalRough = processMetalnessRoughness( material, uvCache ).toVar();
+					roughness.assign( metalRough.y.clamp( 0.05, 1.0 ) );
+					If( metalRough.x.greaterThan( 0.1 ).or( material.clearcoat.greaterThan( 0.1 ) ).or( material.transmission.greaterThan( 0.0 ) ), () => {
+
+						reflective.assign( uint( LEAF_REFLECTIVE ) );
+
+					} );
 					const emits = max( material.emissive.x, max( material.emissive.y, material.emissive.z ) ).mul( material.emissiveIntensity ).greaterThan( 0.0 ).toVar();
 					// The back of a one-sided light that is a surface on both faces (pbrt's) is dark, as Shade shades it.
 					If( emits, () => {
@@ -329,6 +326,16 @@ export class NormalDepth extends RenderStage {
 					uvec2( uint( gx ), uint( gy ) ),
 					shadingResult
 				).toWriteOnly();
+
+				if ( leafTex ) {
+
+					textureStore(
+						leafTex,
+						uvec2( uint( gx ), uint( gy ) ),
+						uvec4( uint( hit.instanceLeaf.add( 1 ) ).bitOr( reflective ), 0, 0, 0 )
+					).toWriteOnly();
+
+				}
 
 			} );
 

@@ -41,6 +41,19 @@ vi.mock( '@/core/viewer/denoise/OIDNTemporalHistory.js', () => ( {
 		}
 
 	},
+	OIDNFrameWindow: class {
+
+		constructor() {
+
+			this.step = vi.fn( () => 'averaged' );
+			this.track = vi.fn();
+			this.cut = vi.fn();
+			this.dispose = vi.fn();
+			this.gpuBytes = () => 0;
+
+		}
+
+	},
 } ) );
 
 const { Matrix4 } = await import( 'three' );
@@ -183,7 +196,7 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		trace();
 
 		expect( manager._history.accumulate ).toHaveBeenCalledTimes( 2 );
-		expect( manager._historyTextures() ).toEqual( { color: 'history' } );
+		expect( manager._historyTextures() ).toEqual( { color: 'history', guard: [ 8, 16 ] } );
 
 		pt.isComplete = true;
 		expect( manager._historyTextures() ).toBeNull();
@@ -232,7 +245,7 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		trace();
 
 		expect( manager._history.accumulate ).toHaveBeenCalledTimes( 1 );
-		expect( manager._historyTextures() ).toEqual( { color: 'merged' } );
+		expect( manager._historyTextures() ).toMatchObject( { color: 'merged' } );
 		expect( manager._history.merge ).toHaveBeenLastCalledWith(
 			expect.anything(), 3, expect.anything(), { historyScale: 1 - 3 / 16 }
 		);
@@ -283,7 +296,7 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 
 	} );
 
-	it( 'falls back to the accumulation when the traced frame no longer matches the history', () => {
+	it( 'merges a history of another size into the frame rather than handing it over as it is', () => {
 
 		const { manager, pt, reset, trace } = makeManager();
 
@@ -291,7 +304,8 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		trace();
 		pt.width = 16;
 
-		expect( manager._historyTextures() ).toBeNull();
+		expect( manager._historyTextures() ).toMatchObject( { color: 'merged' } );
+		expect( manager._history.merge ).toHaveBeenLastCalledWith( expect.anything(), 1, expect.anything(), { historyScale: 1 - 1 / 16 } );
 
 	} );
 
@@ -307,22 +321,53 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		trace();
 
 		expect( manager._history.reserve ).toHaveBeenLastCalledWith( 16, 16 );
-		expect( manager._historyTextures() ).toEqual( { color: 'history' } );
+		expect( manager._historyTextures() ).toMatchObject( { color: 'history' } );
 
 	} );
 
-	it( 'starts the history afresh when the frame size changes', () => {
+	it( 'keeps the history across the moving camera\'s change of frame size', () => {
 
 		const { manager, pt, reset, trace } = makeManager();
 
 		pt.viewIsChanging = true;
 		reset( true );
 		trace();
+		const invalidated = manager._history.invalidate.mock.calls.length;
+		// The resize restarts the accumulation on its own, after the manager hears of the new size.
 		manager.setFrameSize( 4, 4 );
-
-		expect( manager._historyTextures() ).toBeNull();
+		pt.resetCount ++;
+		pt.frameCount = 0;
+		reset( true );
 		trace();
-		expect( manager._history.invalidate ).toHaveBeenCalled();
+
+		expect( manager._history.invalidate ).toHaveBeenCalledTimes( invalidated );
+		expect( manager._history.accumulate ).toHaveBeenCalledTimes( 2 );
+
+	} );
+
+	it( 'starts afresh when the frame grows: one history pixel would cover several', () => {
+
+		const { manager, pt, reset, trace } = makeManager();
+
+		pt.viewIsChanging = true;
+		reset( true );
+		trace();
+		const invalidated = manager._history.invalidate.mock.calls.length;
+		manager.setFrameSize( 16, 16 );
+		pt.resetCount ++;
+		pt.frameCount = 0;
+		reset( true );
+		trace();
+
+		expect( manager._history.invalidate ).toHaveBeenCalledTimes( invalidated + 1 );
+
+	} );
+
+	it( 'guards OIDN against outliers in the frame\'s own units: brighter than 8 white, 16 times its neighbours', () => {
+
+		const { manager } = makeManager();
+		manager._getExposure = () => 4;
+		expect( manager._fireflyGuard() ).toEqual( [ 2, 16 ] );
 
 	} );
 
@@ -383,6 +428,35 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		reset( true );
 		trace();
 		expect( manager._history.accumulate.mock.calls.at( - 1 )[ 2 ].count ).toBe( 0 );
+
+	} );
+
+	it( 'hands a video export\'s final denoise the frame averaged with the ones before it', () => {
+
+		const { manager } = makeManager();
+		const nd = manager._stages.normalDepth;
+		manager.setTemporalHistory( false );
+		expect( nd.enabled ).toBe( false );
+
+		expect( manager.beginFrameWindow() ).toBe( true );
+		expect( nd.enabled ).toBe( true );
+		expect( nd.setInstanceLeafOutput ).toHaveBeenLastCalledWith( true );
+
+		manager.stepFrameWindow();
+		const window = manager._frameWindow;
+		expect( window.step ).toHaveBeenCalledTimes( 1 );
+		expect( manager._frameWindowInputs ).toMatchObject( { color: 'averaged', albedo: 'rawAlbedo', normal: 'rawNormal', guard: [ 8, 16 ] } );
+
+		const matrix = () => new Float32Array( 16 );
+		manager.notePlacementMoving( 3, matrix );
+		expect( window.track ).toHaveBeenCalledWith( 3, matrix );
+		manager.noteLightingChanged();
+		expect( window.cut ).toHaveBeenCalled();
+
+		manager.endFrameWindow();
+		expect( window.dispose ).toHaveBeenCalled();
+		expect( manager._frameWindowInputs ).toBeNull();
+		expect( nd.enabled ).toBe( false );
 
 	} );
 

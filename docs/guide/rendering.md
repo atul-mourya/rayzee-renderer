@@ -512,17 +512,28 @@ into the current view, and the live refreshes denoise that. Measured on a 1.7M-t
 512² against 128-sample references: blotchy flicker 2.12 → 0.90 while orbiting and 1.72 → 0.78 moving
 forward, each frame 16 % closer to the clean render, refresh rate unchanged.
 
-- Reflections and a moving object's lighting do not travel with the surface, so shiny pixels and
-  pixels of moved objects keep only about 2 frames of history.
-- When the view stops, the history is blended into the fresh accumulation and fades out over the
-  first 16 samples; the final denoise always reads the plain accumulation.
+- A pixel keeps up to 8 frames while its surface moves slowly across the screen and 5 once it moves
+  faster than about ¾ of a pixel a frame: past that, a longer history only drags. On the same
+  interior orbiting at 12°/s (1024² render, 512² while moving): 2.76 → 2.29 levels from the
+  reference, blotchy error 1.28 → 0.95, flicker unchanged or lower.
+- Reflections and a moving object's lighting do not travel with the surface, so reflective pixels
+  (metal, clear coat, glass) keep about 2 frames when smooth, more as they roughen, and pixels of
+  moved objects keep 2. Matte surfaces keep the full history whatever their roughness.
+- A pixel standing far above its neighbours (brighter than 8× white and 16× its brightest
+  neighbour) is scaled down before OIDN sees it, so one outlier sample cannot spread into a blob.
+- A move that starts from a still image starts from that image, at the smaller moving size too (its
+  first picture 15 % closer to the reference). When the view stops, the history fades into the fresh
+  accumulation over the first 16 samples if the size did not change; after the moving size it is
+  dropped, since a history pixel stretched over four full-size ones is grain to OIDN. The final
+  denoise always reads the plain accumulation.
 - A reset that changes what the scene looks like (a light, a material, a setting) drops the history.
   Moves go through `reset(true)` (the camera) or `reset(false, { motion: true })`, which the engine's
   own `updateMeshTransforms`, `refitBVH`, `refitBLASes` and animation playback already use.
 - Moved placements are followed through their matrices when they move through
   `updateMeshTransforms` or rigid animation; deformed geometry is rejected by its changed depth.
-- Cost, only while OIDN owns the live view: +154 MB of VRAM at 512², +232 MB at 1024², and ~5 % GPU
-  per frame while moving, mostly the `NormalDepth` stage it switches on. At a size the refresh
+- Cost, only while OIDN owns the live view: the history keeps 124 bytes a render pixel (its own
+  geometry included, so it can follow a change of frame size), +130 MB at 1024², plus the
+  `NormalDepth` stage it switches on; ~5 % GPU per frame while moving, mostly that stage. At a size the refresh
   cadence has proven too slow to denoise while moving (the raw render owns the view there), both are
   released until the size changes.
 

@@ -389,7 +389,7 @@ Exposure is not applied here: the renderer's output pass applies `renderer.toneM
 
 | Stage (`name`) | On while | Reads | Publishes |
 |----------------|----------|-------|-----------|
-| NormalDepth | NRD or the OIDN motion history needs it | `pathtracer:color` (size only) | `pathtracer:normalDepth` (replaces the path tracer's), `pathtracer:prevNormalDepth`, `pathtracer:shadingNormal`, `pathtracer:instanceLeaf` (opt-in) |
+| NormalDepth | NRD, the OIDN motion history or a video export's frame window needs it | `pathtracer:color` (size only) | `pathtracer:normalDepth` (replaces the path tracer's), `pathtracer:prevNormalDepth`, `pathtracer:shadingNormal`, `pathtracer:instanceLeaf` (opt-in) |
 | MotionVector | NRD is on | `pathtracer:normalDepth` | `motionVector:screenSpace` |
 | NRD | strategy `'nrd'` | `pathtracer:color`, `:albedo`, `:normalDepth`, `:shadingNormal`, `motionVector:screenSpace` | `nrd:output` |
 | AutoExposure | `DenoisingManager.setAutoExposureEnabled( true )` | `pathtracer:color` | state `autoexposure:value` / `autoexposure:avgLuminance`; sets `renderer.toneMappingExposure` |
@@ -494,9 +494,9 @@ Built from every `context.setTexture()` / `getTexture()` in `rayzee/src`.
 | `pathtracer:color` | PathTracer | Compositor (fallback), NRD, AutoExposure, LocalExposure, NormalDepth (size only) | Accumulated colour |
 | `pathtracer:normalDepth` | PathTracer; replaced by NormalDepth while it runs | NRD, MotionVector, OIDN motion history | Normals + depth. NormalDepth's: geometric normal, jitter-free linear ray distance |
 | `pathtracer:albedo` | PathTracer | NRD | Albedo (denoiser guide). `.w` holds the hit distance only while a stage has called `requestOutput( 'hitDistance', { encode } )` — the viewer's NRD |
-| `pathtracer:prevNormalDepth` | NormalDepth | OIDN motion history | The previous traced frame's normals + depth |
+| `pathtracer:prevNormalDepth` | NormalDepth | — (the OIDN motion history keeps its own geometry) | The previous traced frame's normals + depth |
 | `pathtracer:shadingNormal` | NormalDepth | NRD, OIDN motion history | Normal-mapped normal; `.w` = material roughness |
-| `pathtracer:instanceLeaf` | NormalDepth (opt-in, `setInstanceLeafOutput( true )`) | OIDN motion history | r32uint: the hit's transformed TLAS leaf + 1, 0 = none |
+| `pathtracer:instanceLeaf` | NormalDepth (opt-in, `setInstanceLeafOutput( true )`) | OIDN motion history, export frame window | r32uint: the hit's transformed TLAS leaf + 1, 0 = none; top bit `LEAF_REFLECTIVE` (metal, clear coat, glass) |
 | `motionVector:screenSpace` | MotionVector | NRD | xy = motion (current − previous uv), z = depth, w = validity |
 | `nrd:output` | NRD | Compositor | ReBLUR-denoised colour (see `docs/design/NRD_DENOISER.md`) |
 | `oidn:output` | DenoisingManager (OIDN) | Compositor | OIDN's latest denoised picture, held until the next one lands |

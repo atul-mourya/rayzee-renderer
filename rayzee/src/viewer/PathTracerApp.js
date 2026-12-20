@@ -196,6 +196,7 @@ export class PathTracerApp extends RayzeeRenderer {
 		super._initPipeline();
 
 		this.pipeline.eventBus.on( 'pathtracer:interactionStart', () => this._requestRenderScale( this._interactionRenderScale() ) );
+		this.pipeline.eventBus.on( 'pipeline:lightingChanged', () => this.denoisingManager?.noteLightingChanged() );
 		// Never fires inside a frame (a timer, or interaction mode being switched off), so it applies at once —
 		// renderFrames() and the video renderer drive pipeline.render() without passing through animate().
 		this.pipeline.eventBus.on( 'pathtracer:interactionEnd', () => this._applyRenderScale( 1 ) );
@@ -913,8 +914,12 @@ export class PathTracerApp extends RayzeeRenderer {
 
 		if ( cameras.length > 0 && this._followAnimatedCamera( cameras ) ) changed = true;
 
-		if ( lit ) this.reset();
-		else if ( changed ) this.reset( false, { motion: true } );
+		if ( lit ) {
+
+			this.denoisingManager?.noteLightingChanged();
+			this.reset();
+
+		} else if ( changed ) this.reset( false, { motion: true } );
 
 	}
 
@@ -923,7 +928,7 @@ export class PathTracerApp extends RayzeeRenderer {
 
 		const dm = this.denoisingManager;
 		const table = this._sdf?.instanceTable;
-		if ( ! dm?.historyActive || ! table ) return;
+		if ( ! ( dm?.historyActive || dm?.frameWindowActive ) || ! table ) return;
 
 		for ( const meshIndex of meshIndices ) {
 

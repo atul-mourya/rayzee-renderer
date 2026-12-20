@@ -116,6 +116,32 @@ describeGPU( 'OIDN input copy', () => {
 
 	} );
 
+	it( 'scales a lone outlier down to its neighbours, in the colour only and only when asked', async () => {
+
+		const width = 12, height = 8;
+		const names = [ 'color', 'albedo', 'normal' ];
+		const pixels = names.map( () => new Float32Array( width * height * 4 ).fill( 1 ) );
+		for ( const k of [ 0, 1 ] ) pixels[ k ].set( [ 400, 200, 100, 1 ], ( 3 * width + 4 ) * 4 );
+		// A bright pair: each one's neighbour vouches for it.
+		pixels[ 0 ].set( [ 300, 300, 300, 1 ], ( 6 * width + 8 ) * 4 );
+		pixels[ 0 ].set( [ 300, 300, 300, 1 ], ( 6 * width + 9 ) * 4 );
+		const textures = Object.fromEntries( names.map( ( name, k ) => [ name, texture( pixels[ k ], width, height ) ] ) );
+		const W = align( width );
+		const at = ( data, x, y ) => Array.from( data.subarray( ( ( y + BORDER ) * W + x + BORDER ) * 4, ( ( y + BORDER ) * W + x + BORDER ) * 4 + 4 ) );
+
+		const p = pass( width, height );
+		p._copyInputs( device, { ...textures, guard: [ 8, 16 ] }, width, height );
+		const color = new Float32Array( await read( p._gpuInputBuffers.color ) );
+		// Down to 16 × its brightest neighbour (1), hue kept.
+		expect( at( color, 4, 3 ) ).toEqual( [ 16, 8, 4, 1 ] );
+		expect( at( color, 8, 6 ) ).toEqual( [ 300, 300, 300, 1 ] );
+		expect( at( new Float32Array( await read( p._gpuInputBuffers.albedo ) ), 4, 3 ) ).toEqual( [ 400, 200, 100, 1 ] );
+
+		p._copyInputs( device, textures, width, height );
+		expect( at( new Float32Array( await read( p._gpuInputBuffers.color ) ), 4, 3 ) ).toEqual( [ 400, 200, 100, 1 ] );
+
+	} );
+
 	it( 'meters exposure on the frame, not its border', async () => {
 
 		const width = 21, height = 9;

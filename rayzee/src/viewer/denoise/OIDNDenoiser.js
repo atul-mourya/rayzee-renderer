@@ -259,10 +259,14 @@ fn main( @builtin(global_invocation_id) gid: vec3<u32> ) {
 `;
 
 const PACK_WG_SIZE = 8;
+// One input's params, at a uniform offset each binding may start at.
+const PACK_PARAMS_STRIDE = 256;
 const PACK_WGSL = /* wgsl */`
+struct Pack { size: vec4<u32>, guard: vec2<f32> } // buffer w, h; frame w, h; firefly level, ratio (0 = off)
+
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> dst: array<vec4<f32>>;
-@group(0) @binding(2) var<uniform> size: vec4<u32>; // buffer w, h; frame w, h
+@group(0) @binding(2) var<uniform> P: Pack;
 @group(0) @binding(3) var<storage, read_write> broken: atomic<u32>;
 
 fn mirror( i: i32, n: i32 ) -> i32 {
@@ -270,16 +274,41 @@ fn mirror( i: i32, n: i32 ) -> i32 {
 	return clamp( select( m, 2 * n - 2 - m, m >= n ), 0, n - 1 );
 }
 
+// NaN and infinity from the bits: a compiler may assume floats are finite.
+fn nonFinite( v: vec4<f32> ) -> vec4<bool> {
+	return ( bitcast<vec4<u32>>( v ) & vec4<u32>( 0x7fffffffu ) ) >= vec4<u32>( 0x7f800000u );
+}
+
+fn peak( v: vec4<f32> ) -> f32 {
+	return select( max( v.x, max( v.y, v.z ) ), 0.0, any( nonFinite( v ).xyz ) );
+}
+
 @compute @workgroup_size(${PACK_WG_SIZE}, ${PACK_WG_SIZE})
 fn main( @builtin(global_invocation_id) gid: vec3<u32> ) {
 
+	let size = P.size;
 	if ( gid.x >= size.x || gid.y >= size.y ) { return; }
 	let p = vec2<i32>( gid.xy ) - ${OIDN_BORDER};
 	let s = vec2<i32>( mirror( p.x, i32( size.z ) ), mirror( p.y, i32( size.w ) ) );
-	let v = textureLoad( src, s, 0 );
+	var v = textureLoad( src, s, 0 );
+	let bad = nonFinite( v );
 
-	// NaN and infinity from the bits: a compiler may assume floats are finite.
-	let bad = ( bitcast<vec4<u32>>( v ) & vec4<u32>( 0x7fffffffu ) ) >= vec4<u32>( 0x7f800000u );
+	let high = peak( v );
+	if ( P.guard.x > 0.0 && high > P.guard.x ) {
+
+		var near = 0.0;
+		for ( var dy = -1; dy <= 1; dy++ ) {
+			for ( var dx = -1; dx <= 1; dx++ ) {
+				if ( dx == 0 && dy == 0 ) { continue; }
+				let t = vec2<i32>( mirror( s.x + dx, i32( size.z ) ), mirror( s.y + dy, i32( size.w ) ) );
+				near = max( near, peak( textureLoad( src, t, 0 ) ) );
+			}
+		}
+		let limit = max( P.guard.x, P.guard.y * near );
+		if ( high > limit ) { v = vec4<f32>( v.xyz * ( limit / high ), v.w ); }
+
+	}
+
 	dst[ gid.y * size.x + gid.x ] = select( v, vec4<f32>( 0.0 ), bad );
 	if ( any( bad ) && all( p >= vec2<i32>( 0 ) ) && all( p < vec2<i32>( size.zw ) ) ) { atomicAdd( &broken, 1u ); }
 }
@@ -848,7 +877,7 @@ export class OIDNDenoiser extends EventDispatcher {
 		const encoder = device.createCommandEncoder( { label: 'oidn-tex-to-buf' } );
 		const stride = this._ensureBrokenCounts( device );
 		encoder.clearBuffer( this._broken );
-		const pass = this._beginPack( device, encoder, input, width, height );
+		const pass = this._beginPack( device, encoder, input, width, height, textures.guard );
 
 		// The normal stays [0,1]-encoded. This contradicts OIDN's API ("must be in the [-1,1]
 		// range") but is right for this port: OIDN's own getNormal (cpu_input_process.isph) does
@@ -861,7 +890,7 @@ export class OIDNDenoiser extends EventDispatcher {
 				entries: [
 					{ binding: 0, resource: textures[ name ].createView() },
 					{ binding: 1, resource: { buffer: this._gpuInputBuffers[ name ] } },
-					{ binding: 2, resource: { buffer: this._packParams } },
+					{ binding: 2, resource: { buffer: this._packParams, offset: k * PACK_PARAMS_STRIDE, size: 32 } },
 					{ binding: 3, resource: { buffer: this._broken, offset: k * stride, size: 4 } },
 				],
 			} ) );
@@ -939,8 +968,12 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	}
 
-	/** Opens the compute pass that packs a frame into its bordered buffer; one dispatch per texture follows. @private */
-	_beginPack( device, encoder, input, width, height ) {
+	/**
+	 * Opens the compute pass that packs a frame into its bordered buffer; one dispatch per texture follows.
+	 * @param {?number[]} [guard] - the colour's firefly [ level, ratio ], or none
+	 * @private
+	 */
+	_beginPack( device, encoder, input, width, height, guard = null ) {
 
 		if ( ! this._packPipeline ) {
 
@@ -962,8 +995,16 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
-		this._packParams ??= device.createBuffer( { label: 'oidn-pack-size', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
-		device.queue.writeBuffer( this._packParams, 0, new Uint32Array( [ input.width, input.height, width, height ] ) );
+		this._packParams ??= device.createBuffer( { label: 'oidn-pack-params', size: PACK_PARAMS_STRIDE * INPUT_NAMES.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
+		const params = new ArrayBuffer( PACK_PARAMS_STRIDE * INPUT_NAMES.length );
+		for ( let k = 0; k < INPUT_NAMES.length; k ++ ) {
+
+			new Uint32Array( params, k * PACK_PARAMS_STRIDE, 4 ).set( [ input.width, input.height, width, height ] );
+			if ( k === 0 && guard ) new Float32Array( params, k * PACK_PARAMS_STRIDE + 16, 2 ).set( guard );
+
+		}
+
+		device.queue.writeBuffer( this._packParams, 0, params );
 
 		const pass = encoder.beginComputePass( { label: 'oidn-pack' } );
 		pass.setPipeline( this._packPipeline );

@@ -242,8 +242,10 @@ video export, the timeline and camera track, and each data flow (animation, tran
 - **pbrt animation** (`addons/archives/pbrt/PBRTAnimation.js`): a `frameN.pbrt` sequence loads as one clip at 30 fps.
 - **`TransformManager.js`**: the translate/rotate/scale gizmo; drag end calls `app.updateMeshTransforms( indices )`. No
   shortcuts: the letter keys belong to walk mode.
-- **`VideoRenderManager.js`**: offline export, frame by frame (seek → refit → accumulate → OIDN → capture); saves and
-  restores engine state.
+- **`VideoRenderManager.js`**: offline export, frame by frame (seek → refit → accumulate → frame window → OIDN →
+  capture); saves and restores engine state. ⚠️ The frame window (`OIDNFrameWindow`, `temporalDenoise`) uses past
+  frames only, so it weighs each by how far the view of the point turned (`viewTurn`): unweighted, view-dependent
+  shading lagged (ANIMATION.md, "Video render data flow").
 - **`TimelineManager.js`** + **`CameraTrack.js`** (`app.timeline`): authored tracks, each owning its keys and how it
   applies them; playback on three's `Timer`. ⚠️ three's `ZeroSlopeEnding` flattens only the start (the end tangent is
   half the last slope), so each end gets a mirrored key instead and time is clamped to the keys. Timeline keys are not
@@ -825,13 +827,15 @@ environment's exact table (`environment/EnvironmentExactTable.js`) serves both i
   OIDN owns the live view, each restarted frame is blended into a reprojected per-pixel history and
   live refreshes denoise that instead of one fresh sample (independent 1-spp inputs are what boils).
   It needs the NormalDepth stage (jitter-free depth, roughness, and `pathtracer:instanceLeaf`, which
-  NormalDepth writes only when `setInstanceLeafOutput( true )`). It is dropped, with NormalDepth, at a
-  size the cadence has proven too slow to denoise while moving (`_movingHopeless`), through a final render and in a panorama. Shiny
-  pixels and pixels of moved objects keep ~2 frames: reflections and a moving object's lighting do
+  NormalDepth writes only when `setInstanceLeafOutput( true )`; its top bit `LEAF_REFLECTIVE` marks metal, clear
+  coat and glass). It is dropped, with NormalDepth, at a
+  size the cadence has proven too slow to denoise while moving (`_movingHopeless`), through a final render and in a panorama. A
+  pixel keeps 8 frames, 5 past ~¾ px a frame; reflective pixels and pixels of moved objects keep ~2: reflections and a moving object's lighting do
   not follow the surface, and following a rotating object with a long history measured worse. Still
   frames merge the history in, fading out over 16 samples; the final denoise always reads the plain
-  accumulation. ⚠️ Each pixel takes ONE history pixel and shared picks split their length: bilinear
-  history, or copies, is correlated noise and OIDN keeps it as grain. ⚠️ Clamping history to the
+  accumulation. The history keeps its own geometry and carries into a smaller frame, never a larger one. ⚠️ Each
+  pixel takes ONE history pixel and shared picks split their length: bilinear history, or copies (a half-size history
+  over the full frame), is correlated noise and OIDN keeps it as grain. ⚠️ Clamping history to the
   noisy frame's neighbourhood darkens the image — don't. `reset( true )` and
   `reset( false, { motion: true } )` keep the history; any other reset, including the path tracer
   resetting itself unannounced, drops it. Code that moves a placement calls

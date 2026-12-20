@@ -296,6 +296,11 @@ picture: in 0.5.0 one NaN pixel smeared over 60–110 pixels, and 1 % of pixels 
 - [ ] Skip for now: `kernel: 'subgroup-matrix'` needs Chrome's unsafe-WebGPU flag and was no faster than the default on
   the M5 Pro (f16: same speed, 5× the pixel difference). Recheck once Chrome ships it without the flag.
 
+- [ ] Stop publishing `pathtracer:prevNormalDepth` from NormalDepth: nothing reads it now that OIDN's motion history
+  keeps its own geometry.
+- [ ] Try Steady denoising (video export's frame window) on a real clip with moving objects.
+- [ ] Try a centred frame window for video export (frames after as well as before): it would follow changing light, at
+  the cost of holding each frame back.
 ### Node (headless)
 - [ ] **Subgroup matrix on the farm GPU (NVIDIA L4, Vulkan)**: run `npm run bench:oidn` there — the default against the
   subgroup-matrix kernel, speed and pixel difference. M5 Pro: no gain (f32 accumulation 11–15 % slower, f16 0–6 %). If it

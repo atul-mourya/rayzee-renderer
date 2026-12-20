@@ -1,6 +1,6 @@
 import { EventDispatcher, Matrix4 } from 'three';
 import { OIDNDenoiser } from './OIDNDenoiser.js';
-import { OIDNTemporalHistory } from './OIDNTemporalHistory.js';
+import { OIDNTemporalHistory, OIDNFrameWindow } from './OIDNTemporalHistory.js';
 import { AIUpscaler } from '../picture/AIUpscaler.js';
 import { EngineEvents } from '../../EngineEvents.js';
 import { ISSUE_CODES } from '../../EngineIssues.js';
@@ -11,7 +11,7 @@ import { createLogger } from '../../Logger.js';
 const neuralLog = createLogger( 'neural' );
 import { CAMERA_PROJECTION_IDS, isPanoramaProjection } from '../../EngineDefaults.js';
 import {
-	DENOISER_DEFAULTS, DENOISER_STRATEGIES, NRD_DEFAULTS, NRD_QUALITY_PRESETS, NRD_PRESET_KEYS,
+	DENOISER_DEFAULTS, DENOISER_STRATEGIES, FIREFLY_GUARD, NRD_DEFAULTS, NRD_QUALITY_PRESETS, NRD_PRESET_KEYS,
 } from './DenoiserSettings.js';
 
 // A refresh slower than this is a slideshow, not a live view, so the cadence swaps to a cheaper
@@ -181,6 +181,11 @@ export class DenoisingManager extends EventDispatcher {
 		// Stale after a scene-changing reset, or one the app did not announce (material/env edits).
 		this._historyDirty = true;
 		this._knownResetCount = 0;
+		// A frame-size switch restarts the accumulation on its own, before the next traced frame; that restart keeps the history.
+		this._frameResized = false;
+		// A video export's past frames, and what its next final denoise reads (stepFrameWindow).
+		this._frameWindow = null;
+		this._frameWindowInputs = null;
 		this._seenTracedFrames = 0;
 		this._viewProj = new Matrix4();
 		this._historyCamera = { world: null, projInv: null, viewProj: null, orthographic: false };
@@ -236,10 +241,10 @@ export class DenoisingManager extends EventDispatcher {
 
 	}
 
-	/** GPU bytes of OIDN's inputs, output and motion history. */
+	/** GPU bytes of OIDN's inputs, output, motion history and an export's frame window. */
 	gpuBytes() {
 
-		return ( this.denoiser?.gpuBytes?.() ?? 0 ) + ( this._history?.gpuBytes?.() ?? 0 );
+		return ( this.denoiser?.gpuBytes?.() ?? 0 ) + ( this._history?.gpuBytes?.() ?? 0 ) + ( this._frameWindow?.gpuBytes() ?? 0 );
 
 	}
 
@@ -301,7 +306,11 @@ export class DenoisingManager extends EventDispatcher {
 	 */
 	setFrameSize( width, height ) {
 
-		this._historyDirty = true;
+		// The history carries into a smaller frame. Into a larger one each history pixel would cover several, and OIDN
+		// keeps the repeated blocks as grain.
+		const history = this._history;
+		if ( history && ( width > history.width || height > history.height ) ) this._historyDirty = true;
+		this._frameResized = true;
 		this.denoiser?.setFrameSize( width, height );
 
 	}
@@ -349,7 +358,7 @@ export class DenoisingManager extends EventDispatcher {
 			getGPUTextures: ( { continuous = false } = {} ) => {
 
 				if ( ! pt?.storageTextures?.readTarget ) return null;
-				const history = continuous ? this._historyTextures() : null;
+				const history = continuous ? this._historyTextures() : this._frameWindowInputs;
 				if ( history ) return history;
 				const readTextures = pt.storageTextures.getReadTextures();
 				const { backend } = this.renderer;
@@ -586,7 +595,7 @@ export class DenoisingManager extends EventDispatcher {
 
 		const motionNeeded = this.requiresMotionVectors;
 		// pathtracer:normalDepth consumed by NRD and the OIDN history
-		const normalNeeded = motionNeeded || this.historyWanted;
+		const normalNeeded = motionNeeded || this.historyWanted || !! this._frameWindow;
 		if ( ! this.historyWanted ) this._releaseHistory();
 
 		if ( nd ) {
@@ -595,7 +604,7 @@ export class DenoisingManager extends EventDispatcher {
 			// (not the stale static fast-path) and seeds prev = current.
 			if ( normalNeeded && ! nd.enabled ) nd.reset();
 			nd.enabled = normalNeeded;
-			nd.setInstanceLeafOutput?.( this.historyWanted );
+			nd.setInstanceLeafOutput?.( this.historyWanted || !! this._frameWindow );
 
 		}
 
@@ -922,7 +931,7 @@ export class DenoisingManager extends EventDispatcher {
 		const pt = this._stages.pathTracer;
 		if ( ! pt || ! this.historyActive ) return;
 
-		const unannounced = pt.resetCount !== this._knownResetCount;
+		const unannounced = pt.resetCount !== this._knownResetCount && ! this._frameResized;
 		if ( ! keepHistory || ( unannounced && pt.frameCount < 2 ) ) {
 
 			this._historyDirty = true;
@@ -959,10 +968,12 @@ export class DenoisingManager extends EventDispatcher {
 
 		if ( pt.resetCount !== this._knownResetCount ) {
 
-			this._historyDirty = true;
+			if ( ! this._frameResized ) this._historyDirty = true;
 			this._knownResetCount = pt.resetCount;
 
 		}
+
+		this._frameResized = false;
 
 		// Accumulating: the history holds still and is merged in when a refresh starts.
 		if ( ! this.historyActive || pt.frame.value !== 0 ) {
@@ -996,6 +1007,7 @@ export class DenoisingManager extends EventDispatcher {
 	 */
 	notePlacementMoving( leaf, matrixOf ) {
 
+		this._frameWindow?.track( leaf, matrixOf );
 		if ( leaf < 0 || ! this.historyActive || this._movedPlacements.has( leaf ) ) return;
 		this._movedPlacements.set( leaf, { matrixOf, prev: matrixOf().slice() } );
 
@@ -1038,12 +1050,13 @@ export class DenoisingManager extends EventDispatcher {
 		const history = this._history;
 		if ( ! history?.valid || this._historyDirty || ! this.historyActive || pt.isComplete ) return null;
 		if ( pt.resetCount !== this._knownResetCount ) return null;
-		if ( history.width !== pt.width || history.height !== pt.height ) return null;
-		if ( pt.frameCount <= 1 ) return history.textures;
 		if ( pt.frameCount >= HISTORY_HANDOFF_SAMPLES ) return null;
+		const guard = this._fireflyGuard();
+		if ( pt.frameCount <= 1 && history.width === pt.width && history.height === pt.height ) return { ...history.textures, guard };
 
 		const src = this._historyInputs();
-		return src ? history.merge( src, pt.frameCount, this._historyCameraNow(), { historyScale: historyFade( pt.frameCount ) } ) : null;
+		const merged = src && history.merge( src, Math.max( pt.frameCount, 1 ), this._historyCameraNow(), { historyScale: historyFade( pt.frameCount ) } );
+		return merged ? { ...merged, guard } : null;
 
 	}
 
@@ -1061,13 +1074,73 @@ export class DenoisingManager extends EventDispatcher {
 			albedo: gpu( read.albedo ),
 			normal: gpu( read.normalDepth ),
 			geo: gpu( ctx.getTexture( 'pathtracer:normalDepth' ) ),
-			geoPrev: gpu( ctx.getTexture( 'pathtracer:prevNormalDepth' ) ),
 			shading: gpu( ctx.getTexture( 'pathtracer:shadingNormal' ) ),
 			leaf: gpu( ctx.getTexture( 'pathtracer:instanceLeaf' ) ),
 			width: pt.width,
 			height: pt.height,
 		};
-		return src.color && src.albedo && src.normal && src.geo && src.geoPrev && src.shading && src.leaf ? src : null;
+		return src.color && src.albedo && src.normal && src.geo && src.shading && src.leaf ? src : null;
+
+	}
+
+	// ── Frame window (video export) ──────────────────────────
+
+	/** Whether placement moves are being followed for a video export's past frames. */
+	get frameWindowActive() {
+
+		return !! this._frameWindow;
+
+	}
+
+	/**
+	 * Starts averaging each exported frame with the frames before it, so OIDN does not invent different structure in each.
+	 * @returns {boolean} whether the export's denoises will read the average
+	 */
+	beginFrameWindow() {
+
+		if ( ! this.denoiser?.enabled ) return false;
+		this._frameWindow = new OIDNFrameWindow( this.renderer.backend.device );
+		this._frameWindowInputs = null;
+		this._syncGBufferStages();
+		return true;
+
+	}
+
+	/** Averages the frame just accumulated with the past ones; the next final denoise reads the average. */
+	stepFrameWindow() {
+
+		const window = this._frameWindow;
+		const pt = this._stages.pathTracer;
+		const src = window && this._historyInputs();
+		const color = src && window.step( src, this._historyCameraNow() );
+		const variance = color && ! pt.activeIntegrator ? pt.getPixelVariance?.() : null;
+		this._frameWindowInputs = color ? {
+			color, albedo: src.albedo, normal: src.normal, guard: this._fireflyGuard(),
+			variance: variance && { ...variance, buffer: this.renderer.backend.get( variance.m2 ).buffer },
+		} : null;
+
+	}
+
+	endFrameWindow() {
+
+		this._frameWindow?.dispose();
+		this._frameWindow = null;
+		this._frameWindowInputs = null;
+		this._syncGBufferStages();
+
+	}
+
+	/** The light changed: past frames lit otherwise are no longer this frame's. */
+	noteLightingChanged() {
+
+		this._frameWindow?.cut();
+
+	}
+
+	// OIDN's [ level, ratio ] for a pixel standing far above its neighbours, in the frame's own units.
+	_fireflyGuard() {
+
+		return [ FIREFLY_GUARD.level / Math.max( this._getEffectiveExposure() || 1, 1e-6 ), FIREFLY_GUARD.ratio ];
 
 	}
 
@@ -1589,6 +1662,9 @@ export class DenoisingManager extends EventDispatcher {
 		// Before the denoiser destroys the picture the Compositor would otherwise still sample.
 		this._unpublishOutput();
 		this._releaseHistory();
+		this._frameWindow?.dispose();
+		this._frameWindow = null;
+		this._frameWindowInputs = null;
 
 		if ( this.denoiser ) {
 

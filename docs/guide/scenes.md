@@ -356,7 +356,8 @@ engine.timeline.stop()                         // or stop early
 // Keys changed ({ track: 'camera' }) or playback started or stopped ({ track: undefined })
 engine.addEventListener(EngineEvents.TIMELINE_CHANGED, ({ track }) => {})
 
-// A video of the move through a still scene; pass clipIndex too to move the camera during a clip
+// A video of the move through a still scene; pass clipIndex too to move the camera during a clip. Each frame is
+// denoised with the frames before it (temporalDenoise, default true), so the video does not shimmer.
 await new VideoRenderManager(engine).renderAnimation({ timeline: engine.timeline, fps: 30, onFrame });
 ```
 

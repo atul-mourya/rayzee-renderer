@@ -248,6 +248,7 @@ export const useAnimationStore = create( ( set, get ) => ( {
 			useTimeline: !! timeline,
 			samplesPerFrame: ENGINE_DEFAULTS.maxSamples,
 			enableOIDN: true,
+			temporalDenoise: settings.steady ?? true,
 		};
 
 		set( { isVideoRendering: true, videoRenderProgress: ( startFrame / totalFrames ) * 100, videoRenderFrame: startFrame, videoRenderTotalFrames: totalFrames } );
@@ -319,6 +320,7 @@ export const useAnimationStore = create( ( set, get ) => ( {
 			timeline,
 			samplesPerFrame: options.samplesPerFrame,
 			enableOIDN: options.enableOIDN,
+			temporalDenoise: options.temporalDenoise,
 			totalFrames,
 			startFrame,
 			captureFrame: ! frames,

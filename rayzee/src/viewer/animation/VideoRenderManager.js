@@ -41,6 +41,8 @@ export class VideoRenderManager {
 	 * @param {number} [options.fps=30]             - Output frame rate
 	 * @param {number} [options.samplesPerFrame]     - SPP per frame (defaults to PRODUCTION_RENDER_CONFIG.maxSamples)
 	 * @param {boolean} [options.enableOIDN=true]    - Run OIDN denoiser per frame
+	 * @param {boolean} [options.temporalDenoise=true] - Denoise each frame averaged with the frames before it, which
+	 *   does not shimmer as frames denoised alone do
 	 * @param {number} [options.speed=1]              - Playback speed multiplier (maps video time to animation time)
 	 * @param {number} [options.totalFrames]         - Override total frame count (for looped animations)
 	 * @param {number} [options.startFrame=0]        - First frame to render: a resumed export skips those it has
@@ -60,6 +62,7 @@ export class VideoRenderManager {
 			speed = 1,
 			samplesPerFrame = PRODUCTION_RENDER_CONFIG.maxSamples,
 			enableOIDN = true,
+			temporalDenoise = true,
 			timeline = null,
 			startFrame = 0,
 			captureFrame = true,
@@ -106,6 +109,9 @@ export class VideoRenderManager {
 		// Auto exposure adapts in video time, once a frame, not to each pass's wall clock.
 		const autoExposure = app.stages.autoExposure?.enabled ? app.stages.autoExposure : null;
 		if ( autoExposure ) autoExposure.instant = false;
+
+		const dm = app.denoisingManager;
+		const steady = temporalDenoise && enableOIDN && !! dm?.finalDenoise && dm.beginFrameWindow();
 
 		// Override samples per frame. 'frames': this loop never checks the deadline, so a 'timeOnly'
 		// ceiling of Infinity would never finish a frame.
@@ -174,6 +180,7 @@ export class VideoRenderManager {
 				}
 
 				// 4. Denoise if enabled
+				if ( steady ) dm.stepFrameWindow();
 				if ( enableOIDN && app.denoisingManager?.finalDenoise ) {
 
 					await this._waitForDenoise( app );
@@ -215,6 +222,7 @@ export class VideoRenderManager {
 
 		} finally {
 
+			if ( steady ) dm.endFrameWindow();
 			// Restore engine state
 			this._restoreState( savedState );
 			this._rendering = false;
