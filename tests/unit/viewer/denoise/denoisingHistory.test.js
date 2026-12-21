@@ -303,8 +303,13 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		trace();
 		pt.width = 16;
 
-		expect( manager._historyTextures() ).toMatchObject( { color: 'merged' } );
+		expect( manager._historyTextures() ).toMatchObject( { color: 'merged', guard: [ 8, 16 ] } );
 		expect( manager._history.merge ).toHaveBeenLastCalledWith( expect.anything(), 1, expect.anything(), { historyScale: 1 - 1 / 16 } );
+
+		// Nothing accumulated yet at the new size: still a merge of one sample, never an accumulation.
+		pt.frameCount = 0;
+		manager._historyTextures();
+		expect( manager._history.merge.mock.calls.at( - 1 )[ 1 ] ).toBe( 1 );
 
 	} );
 
@@ -358,6 +363,48 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		reset( true );
 		trace();
 
+		expect( manager._history.invalidate ).toHaveBeenCalledTimes( invalidated + 1 );
+
+	} );
+
+	it( 'drops the history only when the frame grows on either side', () => {
+
+		const { manager, reset, trace } = makeManager();
+
+		reset( true );
+		trace();
+		manager.setFrameSize( 8, 8 );
+		expect( manager._historyDirty ).toBe( false );
+		manager.setFrameSize( 4, 8 );
+		expect( manager._historyDirty ).toBe( false );
+		manager.setFrameSize( 16, 8 );
+		expect( manager._historyDirty ).toBe( true );
+
+		reset( true );
+		trace();
+		manager.setFrameSize( 8, 16 );
+		expect( manager._historyDirty ).toBe( true );
+
+	} );
+
+	it( 'forgives the size switch\'s own restart once, not the next unannounced one', () => {
+
+		const { manager, pt, reset, trace } = makeManager();
+
+		pt.viewIsChanging = true;
+		reset( true );
+		trace();
+		const invalidated = manager._history.invalidate.mock.calls.length;
+		// The path tracer restarts on its own, after setFrameSize and before the next traced frame.
+		manager.setFrameSize( 4, 4 );
+		pt.resetCount ++;
+		pt.frameCount = 0;
+		trace();
+		expect( manager._history.invalidate ).toHaveBeenCalledTimes( invalidated );
+
+		pt.resetCount ++;
+		pt.frameCount = 0;
+		trace();
 		expect( manager._history.invalidate ).toHaveBeenCalledTimes( invalidated + 1 );
 
 	} );
@@ -456,6 +503,30 @@ describe( 'DenoisingManager — OIDN motion history', () => {
 		expect( window.dispose ).toHaveBeenCalled();
 		expect( manager._frameWindowInputs ).toBeNull();
 		expect( nd.enabled ).toBe( false );
+
+	} );
+
+	it( 'hands the window\'s denoise the pixel variance, and starts no window without OIDN', () => {
+
+		const { manager, pt } = makeManager();
+		pt.getPixelVariance = () => ( { m2: 'm2', samples: 8 } );
+		manager.denoiser.gpuBytes = () => 100;
+
+		manager.beginFrameWindow();
+		manager._frameWindow.gpuBytes = () => 1000;
+		expect( manager.gpuBytes() ).toBe( 1100 );
+		manager.stepFrameWindow();
+		expect( manager._frameWindowInputs.variance ).toMatchObject( { m2: 'm2', samples: 8 } );
+
+		// Light paths of an integrator of its own read their noise far too low: no lean back there.
+		pt.activeIntegrator = {};
+		manager.stepFrameWindow();
+		expect( manager._frameWindowInputs.variance ).toBeNull();
+		manager.endFrameWindow();
+
+		manager.denoiser.enabled = false;
+		expect( manager.beginFrameWindow() ).toBe( false );
+		expect( manager.frameWindowActive ).toBe( false );
 
 	} );
 

@@ -177,6 +177,70 @@ describeGPU( 'OIDN motion history and frame window', () => {
 
 	} );
 
+	it( 'keeps fewer frames where the view moves fast', async () => {
+
+		// 0.15 units across the 32 px wall at 5 units is about a pixel a frame: past fastMotion.
+		const history = new OIDNTemporalHistory( device );
+		for ( let k = 0; k < 8; k ++ ) history.accumulate( frame( 32, 32, 1 ), camera( 32, 32, k * 0.15 ) );
+		const len = inner( await pixels( history.textures.albedo, 32, 32 ), 32, 32, 3 );
+		expect( len[ 15 * 30 + 15 ] ).toBe( history.settings.movingLength );
+		history.dispose();
+
+	} );
+
+	it( 'follows a moved reflective object through its matrix', async () => {
+
+		const run = async ( tracked ) => {
+
+			const history = new OIDNTemporalHistory( device );
+			history.accumulate( frame( 8, 8, 1, { leaf: 1, reflective: true } ), camera( 8, 8 ) );
+			// The object moved 1 back; a point now at z = −6 was at z = −5.
+			const toPrev = new Float32Array( new Matrix4().makeTranslation( 0, 0, 1 ).elements );
+			const moved = tracked ? { count: 1, leaves: new Uint32Array( [ 0 ] ), toPrev } : null;
+			history.accumulate( frame( 8, 8, 1, { leaf: 1, reflective: true, wall: WALL + 1 } ), camera( 8, 8 ), moved );
+			// A centre pixel: nearer the edges the farther object's pixels share history pixels.
+			const len = ( await pixels( history.textures.albedo, 8, 8 ) )[ ( 3 * 8 + 3 ) * 4 + 3 ];
+			history.dispose();
+			return len;
+
+		};
+
+		expect( await run( true ) ).toBe( 2 );
+		expect( await run( false ) ).toBe( 1 );
+
+	} );
+
+	it( 'averages a smooth surface over fewer past frames than a rough one', async () => {
+
+		const run = async ( roughness ) => {
+
+			const window = new OIDNFrameWindow( device );
+			let out;
+			for ( const v of [ 1, 2, 3 ] ) out = window.step( frame( 8, 8, v, { roughness } ), camera( 8, 8 ) );
+			const value = inner( await pixels( out, 8, 8 ), 8, 8 )[ 0 ];
+			window.dispose();
+			return value;
+
+		};
+
+		// smoothRadius 1: the frame before at weight 1/2. Rough: the tent of radius 4.
+		expect( await run( 0.05 ) ).toBeCloseTo( ( 3 + 2 * 0.5 ) / 1.5, 4 );
+		expect( await run( 1 ) ).toBeCloseTo( ( 3 + 2 * 0.8 + 1 * 0.6 ) / 2.4, 4 );
+
+	} );
+
+	it( 'keeps only as many past frames as its memory cap holds', async () => {
+
+		const window = new OIDNFrameWindow( device );
+		window.settings.maxBytes = 8 * 8 * 20 * 2;
+		let out;
+		for ( const v of [ 1, 2, 3, 4 ] ) out = window.step( frame( 8, 8, v ), camera( 8, 8 ) );
+		expect( window.radius ).toBe( 2 );
+		expect( inner( await pixels( out, 8, 8 ), 8, 8 )[ 0 ] ).toBeCloseTo( ( 4 + 3 * 0.8 + 2 * 0.6 ) / 2.4, 4 );
+		window.dispose();
+
+	} );
+
 	it( 'averages past frames of an export with a tent, and starts again after a cut', async () => {
 
 		const window = new OIDNFrameWindow( device );
