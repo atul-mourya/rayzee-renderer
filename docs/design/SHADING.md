@@ -67,7 +67,8 @@ the shadow terminator, shadow-ray picking, sized lights and fog. CLAUDE.md keeps
   transmission stays Lambert. `tests/gpu/diffuseRoughness.test.js` holds the paper's Listing 1 (1.3e-6), reciprocity
   and white furnaces 0.9995–1.0000, and the map's fold; `headlessEngine.test.js` a map of 0.2 under factor 1 rendering
   as factor 0.2; `furnace-rough-diffuse` 0.99983, `-layered` 0.99976, `rough-diffuse` its shape.
-  Every material of the 1.9M-triangle test interior at 0.5: frame +0–1 %, within noise.
+  Every material of the 1.9M-triangle test interior at 0.5: frame +0–1 %, within noise. Always compiled in (it was a
+  material layer): the first edit off 0 rebuilt the kernels, and the picture stood still 2.6 s on that interior.
 - **Normal map orientation**: the shader reads green along −dP/dv, as glTF's top-down images mean it (both
   GLTFLoader cases: negated `normalScale.y` without tangents, positive with them). A map stored bottom up (`flipY`,
   three's TextureLoader: FBX, OBJ, pbrt, USD) means green along +dP/dv as three.js reads it, unless its `normalScale.y`
@@ -85,8 +86,8 @@ the shadow terminator, shadow-ray picking, sized lights and fog. CLAUDE.md keeps
   `hasClearcoatNormals()`), never for the bidirectional integrators: their vertex records hold one normal, so there the
   coat follows N as before. pbrt's coated materials hand their normal map to the coat (pbrt shades both in one frame).
   `tests/gpu/clearcoatNormal.test.js`; Khronos' ClearCoatTest (BaseNorm / CoatNorm rows) shows both cases.
-- **Material layers** — clear coat, sheen, iridescence, anisotropy, subsurface, dispersion, diffuse transmission and
-  diffuse roughness (`MATERIAL_LAYERS`, `shaders/SceneResources.js`) are compiled into the kernels only while some material has the layer's
+- **Material layers** — clear coat, sheen, iridescence, anisotropy, subsurface, dispersion and diffuse transmission
+  (`MATERIAL_LAYERS`, `shaders/SceneResources.js`) are compiled into the kernels only while some material has the layer's
   factor above 0 (`MaterialDataManager.materialLayers()`). The set rides in each kernel's build context
   (`resources.materialLayers`); a function body reads it with `materialLayers( builder )` and leaves the layer's code
   out with a plain JS `if` — the weight, density, sampling link, extension maps and Shade's paths (the coat sampler,

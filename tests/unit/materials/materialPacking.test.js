@@ -812,6 +812,10 @@ describe( 'MaterialDataManager', () => {
 		manager.updateMaterialProperty( 1, 'transmission', 0.5 );
 		expect( changed ).toBe( 1 );
 		expect( manager.hasTransmission() ).toBe( true );
+		// Always compiled: no rebuild while its slider leaves 0.
+		manager.updateMaterialProperty( 1, 'diffuseRoughness', 0.5 );
+		expect( changed ).toBe( 1 );
+		expect( manager.materialLayers() ).not.toHaveProperty( 'diffuseRoughness' );
 
 	} );
 

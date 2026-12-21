@@ -1051,7 +1051,7 @@ export function buildShadeKernel( params ) {
 		}
 
 		// A layer no material has is 0 in every material; saying so lets the compiler fold what still reads it.
-		for ( const layer of [ 'clearcoat', 'sheen', 'iridescence', 'anisotropy', 'subsurface', 'dispersion', 'diffuseRoughness' ] ) {
+		for ( const layer of [ 'clearcoat', 'sheen', 'iridescence', 'anisotropy', 'subsurface', 'dispersion' ] ) {
 
 			if ( ! layers[ layer ] ) material[ layer ].assign( 0.0 );
 
@@ -1157,7 +1157,7 @@ export function buildShadeKernel( params ) {
 		material.specularColor.assign( extMaps.specularColor );
 		material.diffuseTransmission.assign( extMaps.diffuseTransmission );
 		material.diffuseTransmissionColor.assign( extMaps.diffuseTransmissionColor );
-		if ( layers.diffuseRoughness ) material.diffuseRoughness.assign( extMaps.diffuseRoughness );
+		material.diffuseRoughness.assign( extMaps.diffuseRoughness );
 
 		// The authored roughness too, so a mirror it roughens is no longer the delta lobe below.
 		if ( regularize ) If( flags.bitAnd( uint( RAY_FLAG.ROUGH_PATH ) ).notEqual( uint( 0 ) ), () => {

@@ -31,10 +31,9 @@ const isLambertian = ( material ) => material.roughness.greaterThan( 0.98 )
 	.and( material.iridescence.equal( 0.0 ) );
 
 // The diffuse lobe: `lambert` as the caller writes it, or EON for albedo `rho` × `scale` while the material has a
-// diffuse roughness. Compiled in only with that layer, and Lambert bit for bit at roughness 0.
-const diffuseLobe = ( layers, material, dots, lambert, rho, scale ) => {
+// diffuse roughness; Lambert bit for bit at roughness 0. Always compiled, so a first edit off 0 rebuilds nothing.
+const diffuseLobe = ( material, dots, lambert, rho, scale ) => {
 
-	if ( ! layers.diffuseRoughness ) return lambert;
 	const lobe = lambert.toVar();
 	If( material.diffuseRoughness.greaterThan( 0.0 ), () => {
 
@@ -64,7 +63,7 @@ const makeEvaluateMaterialResponse = ( deltaOnly ) => Fn( ( [ material, dots ], 
 	If( isLambertian( material ), () => {
 
 		const share = float( 1.0 ).sub( material.metalness ).mul( float( 1.0 ).sub( material.diffuseTransmission ) );
-		result.assign( diffuseLobe( layers, material, dots, material.color.rgb.mul( float( 1.0 ).sub( material.metalness ) )
+		result.assign( diffuseLobe( material, dots, material.color.rgb.mul( float( 1.0 ).sub( material.metalness ) )
 			.mul( float( 1.0 ).sub( material.diffuseTransmission ) ).mul( PI_INV ), material.color.rgb, share ) );
 
 	} ).Else( () => {
@@ -124,7 +123,7 @@ const makeEvaluateMaterialResponse = ( deltaOnly ) => Fn( ( [ material, dots ], 
 			.mul( float( 1.0 ).sub( material.metalness ) )
 			.mul( float( 1.0 ).sub( material.transmission ) )
 			.mul( float( 1.0 ).sub( material.diffuseTransmission ) );
-		const diffuse = deltaOnly ? vec3( 0.0 ) : diffuseLobe( layers, material, dots, kD.mul( material.color.rgb ).mul( PI_INV ), material.color.rgb, kD );
+		const diffuse = deltaOnly ? vec3( 0.0 ) : diffuseLobe( material, dots, kD.mul( material.color.rgb ).mul( PI_INV ), material.color.rgb, kD );
 
 		const baseLayer = diffuse.add( specular ).toVar();
 

@@ -220,26 +220,27 @@ describeGPU( 'diffuse roughness (EON)', () => {
 
 	} );
 
-	it( 'is Lambert once compiled out', async () => {
+	it( 'is compiled in whatever layers the scene has, so a first edit off 0 rebuilds nothing', async () => {
 
+		expect( MATERIAL_LAYERS ).not.toContain( 'diffuseRoughness' );
 		const none = Object.fromEntries( MATERIAL_LAYERS.map( ( layer ) => [ layer, false ] ) );
-		const off = await evaluatePairs( renderer, false, none );
-		const on = await evaluatePairs( renderer, false, ALL_MATERIAL_LAYERS );
+		const bare = await evaluatePairs( renderer, false, none );
+		const all = await evaluatePairs( renderer, false, ALL_MATERIAL_LAYERS );
 		let lambert = 0, differs = 0;
 		for ( let i = 0; i < 4096; i ++ ) {
 
 			const rho = pairs.l[ i * 4 + 3 ] / Math.PI;
-			if ( Math.abs( off[ i * 4 ] - rho ) / rho < 1e-5 ) lambert ++;
-			if ( off[ i * 4 ] !== on[ i * 4 ] ) differs ++;
+			if ( Math.abs( bare[ i * 4 ] - rho ) / rho < 1e-5 ) lambert ++;
+			if ( bare[ i * 4 ] !== all[ i * 4 ] ) differs ++;
 
 		}
 
-		expect( lambert ).toBe( 4096 );
-		expect( differs ).toBeGreaterThan( 4000 );
+		expect( differs ).toBe( 0 );
+		expect( lambert ).toBeLessThan( 100 );
 
 	} );
 
-	it( 'takes its map\'s red channel times the factor, and leaves the factor alone compiled out', async () => {
+	it( 'takes its map\'s red channel times the factor, whatever layers the scene has', async () => {
 
 		const data = new Uint8Array( 4 * 4 * 4 );
 		for ( let i = 0; i < 16; i ++ ) data.set( [ 64, 255, 255, 255 ], i * 4 );
@@ -256,8 +257,9 @@ describeGPU( 'diffuse roughness (EON)', () => {
 
 		}, { linearBuckets: buckets, srgbBuckets: buckets, materialLayers: layers } ) )[ 0 ];
 
+		const none = Object.fromEntries( MATERIAL_LAYERS.map( ( layer ) => [ layer, false ] ) );
 		expect( await fold( ALL_MATERIAL_LAYERS ) ).toBeCloseTo( 0.8 * 64 / 255, 6 );
-		expect( await fold( { ...ALL_MATERIAL_LAYERS, diffuseRoughness: false } ) ).toBeCloseTo( 0.8, 6 );
+		expect( await fold( none ) ).toBeCloseTo( 0.8 * 64 / 255, 6 );
 
 	} );
 

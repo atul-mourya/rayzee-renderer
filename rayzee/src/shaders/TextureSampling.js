@@ -779,7 +779,7 @@ export const applyExtensionMaps = Fn( ( [ material, uv ], builder ) => {
 
 	} );
 	// KHR_materials_diffuse_roughness: the factor × the map's red channel.
-	if ( layers.diffuseRoughness ) If( material.diffuseRoughnessMapIndex.greaterThanEqual( int( 0 ) ), () => {
+	If( material.diffuseRoughnessMapIndex.greaterThanEqual( int( 0 ) ), () => {
 
 		r.diffuseRoughness.assign( r.diffuseRoughness.mul( sampleBucket( linearBuckets, material.diffuseRoughnessMapIndex, uv, wrap ).r ) );
 

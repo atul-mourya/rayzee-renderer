@@ -63,7 +63,6 @@
 - [ ] Not read, not in the catalog: realistic cameras, an off-centre `screenwindow` or a `screenwindow` / `frameaspectratio` the film stretches (drawn centred at the film's aspect; an orthographic one off centre could be exact, a sideways move of the camera), shutter (motion blur), Film sensor response curves (approximated: its white balance is read) / `cropwindow`, CameraMedium and space-filling media, non-homogeneous media, scattering inside media (σs folds into absorption)
 
 ### UX issue
-- Because Diffuse Roughness is only built into the renderer when a material uses it, the first move of its slider off 0 makes the renderer rebuild, so the picture stalls for a few seconds.
 
 ### Deferred
 

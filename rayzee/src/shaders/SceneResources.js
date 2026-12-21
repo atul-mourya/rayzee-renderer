@@ -59,7 +59,7 @@ export const withSamplerSeed = ( node, seed ) => ( seed ? context( node, { [ SEE
 export const samplerSeed = ( builder ) => builder.context[ SEED_KEY ] ?? 0;
 
 /** The material layers a kernel compiles only while some material in its scene has them. */
-export const MATERIAL_LAYERS = Object.freeze( [ 'clearcoat', 'sheen', 'iridescence', 'anisotropy', 'subsurface', 'dispersion', 'diffuseTransmission', 'diffuseRoughness' ] );
+export const MATERIAL_LAYERS = Object.freeze( [ 'clearcoat', 'sheen', 'iridescence', 'anisotropy', 'subsurface', 'dispersion', 'diffuseTransmission' ] );
 
 /** Every layer compiled in. */
 export const ALL_MATERIAL_LAYERS = Object.freeze( Object.fromEntries( MATERIAL_LAYERS.map( ( layer ) => [ layer, true ] ) ) );
