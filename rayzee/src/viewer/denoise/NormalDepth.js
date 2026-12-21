@@ -13,7 +13,7 @@ import { computeUVCache, processNormal, processBump, processMetalnessRoughness, 
 import { withSceneResources } from '../../shaders/SceneResources.js';
 import { KernelManager } from '../../pathtracer/KernelManager.js';
 
-const PUBLISHED = [ 'pathtracer:normalDepth', 'pathtracer:prevNormalDepth', 'pathtracer:shadingNormal', 'pathtracer:instanceLeaf' ];
+const PUBLISHED = [ 'pathtracer:normalDepth', 'pathtracer:shadingNormal', 'pathtracer:instanceLeaf' ];
 
 /**
  * NormalDepth — primary-ray G-buffer for the denoisers' edge tests (NRD, the OIDN motion history).
@@ -25,18 +25,13 @@ const PUBLISHED = [ 'pathtracer:normalDepth', 'pathtracer:prevNormalDepth', 'pat
  * The path tracer's MRT already carries shading normals for OIDN; this stage
  * is a separate, cheap, jitter-free signal for the denoiser.
  *
- * Ping-pong RenderTargets hold current/prev. On a dispatch we swap so prev
- * is last frame's geometry. On a skipped dispatch (static camera) prev
- * aliases current — without that aliasing prev would point at older data
- * while this frame's motion vector reflects zero motion → false rejection.
- *
  * Also emits a SHADING normal (geometric normal perturbed by the normal/bump
  * map, recomputed from the SAME deterministic hit — no extra ray) so the
  * spatial denoiser's edge-stop can see normal-map detail the flat geometric
  * normal hides. Deterministic ⇒ jitter-free, so it's safe for the gates.
  * Its .w is the sampled material roughness (NRD's normal+roughness guide), negated on an emitter.
  *
- * Publishes: pathtracer:normalDepth, pathtracer:prevNormalDepth,
+ * Publishes: pathtracer:normalDepth,
  *            pathtracer:shadingNormal (rgb = shading normal·0.5+0.5, a = roughness, negative on an emitter),
  *            pathtracer:instanceLeaf (r32uint: the hit's transformed TLAS leaf + 1, 0 = none; top bit LEAF_REFLECTIVE)
  */
@@ -72,7 +67,6 @@ export class NormalDepth extends RenderStage {
 		this._outputStorageTex.magFilter = NearestFilter;
 
 		// Shading-normal output (geometric normal perturbed by normal/bump map).
-		// Single buffer — its readers (NRD, the OIDN history) use only the current frame.
 		this._shadingStorageTex = new StorageTexture( w, h );
 		this._shadingStorageTex.type = HalfFloatType;
 		this._shadingStorageTex.format = RGBAFormat;
@@ -91,19 +85,17 @@ export class NormalDepth extends RenderStage {
 		this._leafStorageTex = null;
 		this._leafRT = null;
 
-		// Ping-pong RTs share format with the StorageTexture so copyTextureToTexture works.
-		const rtOpts = {
+		// Same format as the StorageTexture, so copyTextureToTexture works.
+		this._outputRT = new RenderTarget( w, h, {
 			type: HalfFloatType,
 			format: RGBAFormat,
 			minFilter: NearestFilter,
 			magFilter: NearestFilter,
 			depthBuffer: false,
 			stencilBuffer: false
-		};
-		this._rtA = new RenderTarget( w, h, rtOpts );
-		this._rtB = new RenderTarget( w, h, rtOpts );
-		this._currentIdx = 0;
-		this._hasHistory = false;
+		} );
+		// The published textures hold this scene at this size.
+		this._hasOutput = false;
 
 		this._dispatchX = Math.ceil( w / 8 );
 		this._dispatchY = Math.ceil( h / 8 );
@@ -133,10 +125,6 @@ export class NormalDepth extends RenderStage {
 
 		this.on( 'pipeline:reset', () => {
 
-			// _hasHistory is deliberately NOT cleared, mirroring MotionVector.reset(): the
-			// prev-frame G-buffer tracks camera motion, not accumulation, and a camera move
-			// resets accumulation every frame of a drag. Clearing it made render() overwrite
-			// prevRT with the current frame, so the OIDN history could never see a disocclusion.
 			this._dirty = true;
 
 		} );
@@ -165,8 +153,7 @@ export class NormalDepth extends RenderStage {
 			this._bvhStorageNode = null;
 			this._matStorageNode = null;
 			this._dirty = true;
-			// New geometry — the previous frame describes a scene that is no longer there.
-			this._hasHistory = false;
+			this._hasOutput = false;
 
 		}
 
@@ -392,77 +379,50 @@ export class NormalDepth extends RenderStage {
 
 		}
 
-		// Static camera: republish current and alias prev to current. Without
-		// the alias, prev would still hold older geometry while motion vector
-		// reflects zero motion → false rejection at every pixel.
-		if ( ! this._dirty && this._hasHistory ) {
+		// Before the shortcut: a canvas resize reaches the path tracer up to 300 ms before setSize() reaches this stage.
+		const img = context.getTexture( 'pathtracer:color' )?.image;
+		if ( img?.width > 0 && img.height > 0 && ( img.width !== this._outputRT.width || img.height !== this._outputRT.height ) ) {
 
-			const currentRT = this._currentIdx === 0 ? this._rtA : this._rtB;
-			context.setTexture( 'pathtracer:normalDepth', currentRT.texture );
-			context.setTexture( 'pathtracer:prevNormalDepth', currentRT.texture );
+			this.setSize( img.width, img.height );
+
+		}
+
+		if ( ! this._dirty && this._hasOutput ) {
+
+			context.setTexture( 'pathtracer:normalDepth', this._outputRT.texture );
 			context.setTexture( 'pathtracer:shadingNormal', this._shadingRT.texture );
 			this._publishLeaf( context );
 			return;
 
 		}
 
-		const ptColor = context.getTexture( 'pathtracer:color' );
-		if ( ptColor && ptColor.image ) {
-
-			const img = ptColor.image;
-			if ( img.width > 0 && img.height > 0 &&
-				( img.width !== this._rtA.width || img.height !== this._rtA.height ) ) {
-
-				this.setSize( img.width, img.height );
-
-			}
-
-		}
-
-		// Swap roles: what was current becomes prev, write into the free slot.
-		if ( this._hasHistory ) this._currentIdx = 1 - this._currentIdx;
-		const writeRT = this._currentIdx === 0 ? this._rtA : this._rtB;
-		const prevRT = this._currentIdx === 0 ? this._rtB : this._rtA;
-
 		this.renderer.compute( this._computeNode );
 
-		this.renderer.copyTextureToTexture( this._outputStorageTex, writeRT.texture );
+		this.renderer.copyTextureToTexture( this._outputStorageTex, this._outputRT.texture );
 		this.renderer.copyTextureToTexture( this._shadingStorageTex, this._shadingRT.texture );
 		if ( this._leafRT ) this.renderer.copyTextureToTexture( this._leafStorageTex, this._leafRT.texture );
 
-		// First dispatch: seed prev from current so the history doesn't see false
-		// disocclusion on frame 1.
-		if ( ! this._hasHistory ) {
-
-			this.renderer.copyTextureToTexture( this._outputStorageTex, prevRT.texture );
-			this._hasHistory = true;
-
-		}
-
-		context.setTexture( 'pathtracer:normalDepth', writeRT.texture );
-		context.setTexture( 'pathtracer:prevNormalDepth', prevRT.texture );
+		context.setTexture( 'pathtracer:normalDepth', this._outputRT.texture );
 		context.setTexture( 'pathtracer:shadingNormal', this._shadingRT.texture );
 		this._publishLeaf( context );
 
+		this._hasOutput = true;
 		this._dirty = false;
 
 	}
 
-	// Free the StorageTextures when disabled (no consumer); three.js re-creates them on the next
-	// dispatch after re-enable, and reset() re-arms the dirty/history fast-path. See NRD.releaseGPUMemory.
+	// Free every texture while disabled (no consumer); three.js re-creates them on the next dispatch after re-enable.
 	releaseGPUMemory() {
 
-		this._outputStorageTex?.dispose();
-		this._shadingStorageTex?.dispose();
-		this._leafStorageTex?.dispose();
+		for ( const key of PUBLISHED ) if ( this.context?.getTexture( key ) ) this.context.removeTexture( key );
+		for ( const texture of [ this._outputStorageTex, this._shadingStorageTex, this._leafStorageTex ] ) texture?.dispose();
+		// A render target's own dispose: three frees nothing when only its texture is disposed.
+		for ( const target of [ this._outputRT, this._shadingRT, this._leafRT ] ) target?.dispose();
 		this.reset();
-		// The textures backing the ping-pong are gone, so the prev-frame G-buffer is too.
-		this._hasHistory = false;
+		this._hasOutput = false;
 
 	}
 
-	// Accumulation reset only — _hasHistory survives on purpose (see the pipeline:reset
-	// listener). It is invalidated by setSize(), a geometry swap, and releaseGPUMemory().
 	reset() {
 
 		this._dirty = true;
@@ -478,10 +438,8 @@ export class NormalDepth extends RenderStage {
 		// RenderTarget.setSize() updates width/height but does NOT bump
 		// texture.version, so copyTextureToTexture's GPU texture would stay at
 		// the old size — needsUpdate forces the resize to take effect.
-		this._rtA.setSize( width, height );
-		this._rtA.texture.needsUpdate = true;
-		this._rtB.setSize( width, height );
-		this._rtB.texture.needsUpdate = true;
+		this._outputRT.setSize( width, height );
+		this._outputRT.texture.needsUpdate = true;
 		this._shadingRT.setSize( width, height );
 		this._shadingRT.texture.needsUpdate = true;
 		if ( this._leafRT ) {
@@ -491,7 +449,7 @@ export class NormalDepth extends RenderStage {
 
 		}
 
-		this._hasHistory = false;
+		this._hasOutput = false;
 		this.resolutionWidth.value = width;
 		this.resolutionHeight.value = height;
 
@@ -524,7 +482,7 @@ export class NormalDepth extends RenderStage {
 		if ( enabled ) {
 
 			this._leafStorageTex = this._makeLeafStorage();
-			this._leafRT = new RenderTarget( this._rtA.width, this._rtA.height, {
+			this._leafRT = new RenderTarget( this._outputRT.width, this._outputRT.height, {
 				type: UnsignedIntType,
 				format: RedIntegerFormat,
 				minFilter: NearestFilter,
@@ -553,7 +511,7 @@ export class NormalDepth extends RenderStage {
 
 	_makeLeafStorage() {
 
-		const t = new StorageTexture( this._rtA.width, this._rtA.height );
+		const t = new StorageTexture( this._outputRT.width, this._outputRT.height );
 		t.type = UnsignedIntType;
 		t.format = RedIntegerFormat;
 		t.minFilter = NearestFilter;
@@ -570,8 +528,7 @@ export class NormalDepth extends RenderStage {
 		this._shadingRT?.dispose();
 		this._leafStorageTex?.dispose();
 		this._leafRT?.dispose();
-		this._rtA?.dispose();
-		this._rtB?.dispose();
+		this._outputRT?.dispose();
 
 	}
 

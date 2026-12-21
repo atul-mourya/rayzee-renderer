@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Matrix4 } from 'three';
 import { NormalDepth } from '@/core/viewer/denoise/NormalDepth.js';
 
-const KEYS = [ 'pathtracer:normalDepth', 'pathtracer:prevNormalDepth', 'pathtracer:shadingNormal' ];
+const KEYS = [ 'pathtracer:normalDepth', 'pathtracer:shadingNormal' ];
 
 function stage() {
 
@@ -84,6 +84,73 @@ describe( 'NormalDepth — its pass compiles', () => {
 		nd.render( context );
 		expect( renderer.compileComputeAsync ).not.toHaveBeenCalled();
 		expect( renderer.compute ).toHaveBeenCalledTimes( 1 );
+
+	} );
+
+} );
+
+describe( 'NormalDepth — what it publishes', () => {
+
+	it( 'one depth picture, republished while nothing moves; no previous frame', () => {
+
+		vi.stubGlobal( 'requestAnimationFrame', undefined );
+		const { nd, renderer, context, textures } = stage();
+
+		nd.render( context );
+		const depth = textures.get( 'pathtracer:normalDepth' );
+		expect( depth ).toBe( nd._outputRT.texture );
+		expect( renderer.copyTextureToTexture ).toHaveBeenCalledTimes( 2 );
+
+		nd.render( context );
+		expect( renderer.compute ).toHaveBeenCalledTimes( 1 );
+		expect( textures.get( 'pathtracer:normalDepth' ) ).toBe( depth );
+
+		nd.reset();
+		nd.render( context );
+		expect( renderer.compute ).toHaveBeenCalledTimes( 2 );
+		expect( textures.get( 'pathtracer:normalDepth' ) ).toBe( depth );
+		expect( textures.has( 'pathtracer:prevNormalDepth' ) ).toBe( false );
+
+	} );
+
+	it( 'lets every texture go while off, and publishes again once back on', () => {
+
+		vi.stubGlobal( 'requestAnimationFrame', undefined );
+		const { nd, renderer, context, textures } = stage();
+		nd.context = context;
+		nd.render( context );
+		const disposed = [];
+		for ( const t of [ nd._outputStorageTex, nd._shadingStorageTex, nd._outputRT, nd._shadingRT ] ) {
+
+			t.addEventListener( 'dispose', () => disposed.push( t ) );
+
+		}
+
+		nd.releaseGPUMemory();
+		expect( disposed.length ).toBe( 4 );
+		expect( KEYS.some( k => textures.has( k ) ) ).toBe( false );
+
+		nd.render( context );
+		expect( renderer.compute ).toHaveBeenCalledTimes( 2 );
+		expect( textures.get( 'pathtracer:normalDepth' ) ).toBe( nd._outputRT.texture );
+
+	} );
+
+	it( 'follows the path tracer to a new size before republishing, though nothing else changed', () => {
+
+		vi.stubGlobal( 'requestAnimationFrame', undefined );
+		const { nd, renderer, context, textures } = stage();
+		textures.set( 'pathtracer:color', { image: { width: 4, height: 4 } } );
+
+		nd.render( context );
+		nd.render( context );
+		expect( renderer.compute ).toHaveBeenCalledTimes( 1 );
+
+		// An exactly proportional canvas resize: the path tracer resizes itself, no camera move, no reset.
+		textures.set( 'pathtracer:color', { image: { width: 8, height: 8 } } );
+		nd.render( context );
+		expect( renderer.compute ).toHaveBeenCalledTimes( 2 );
+		expect( [ nd._outputRT.width, nd._outputRT.height ] ).toEqual( [ 8, 8 ] );
 
 	} );
 

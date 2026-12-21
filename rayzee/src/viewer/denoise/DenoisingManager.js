@@ -600,8 +600,7 @@ export class DenoisingManager extends EventDispatcher {
 
 		if ( nd ) {
 
-			// On disabled→enabled, re-arm dirty/history so the first frame recomputes
-			// (not the stale static fast-path) and seeds prev = current.
+			// On disabled→enabled the first frame recomputes, not the stale fast path.
 			if ( normalNeeded && ! nd.enabled ) nd.reset();
 			nd.enabled = normalNeeded;
 			nd.setInstanceLeafOutput?.( this.historyWanted || !! this._frameWindow );

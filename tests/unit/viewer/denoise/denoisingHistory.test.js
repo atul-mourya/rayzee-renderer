@@ -92,7 +92,6 @@ function makeManager() {
 	const pt = makePathTracer();
 	const context = new Map( [
 		[ 'pathtracer:normalDepth', 'geo' ],
-		[ 'pathtracer:prevNormalDepth', 'geoPrev' ],
 		[ 'pathtracer:shadingNormal', 'shading' ],
 		[ 'pathtracer:instanceLeaf', 'leaf' ],
 	] );
