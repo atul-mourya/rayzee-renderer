@@ -74,6 +74,10 @@ byte as one set by hand. A copy is shown only while its source and every parent 
    event as a promise (30 s timeout); the final denoise reads the average with the frame's own guides. Measured on
    24155522.glb (512², 8 spp, a 16° turn in 32 frames): pixel flicker −13 %, 8×8 flicker −22 %, error −1 %; a still
    camera −39 % / −53 % / −13 %. Export time unchanged; the ring holds 20 B a pixel a past frame (radius from a 512 MB
-   cap). Unweighted by the view's turn, a glossy door seen close lagged its Fresnel and read twice its error.
+   cap). Unweighted by the view's turn, a glossy door seen close lagged its Fresnel and read twice its error. On clips,
+   still camera, 24 frames against 256 spp: a plant group sliding 0.3 m and turning 45° in a second on 24155522.glb
+   (rigid, followed through its matrix) — error −12 %, flicker −27 %, 8×8 flicker −42 %, and on the moving pixels alone
+   −12 % / −26 % / −39 %; buster_drone.glb (deforming, a model camera) −12 % / −13 % / −20 % at 3 s, −7 % / −8 % / −12 %
+   at 18 s, −1 % / −1 % / −2 % at 12 s, where 84 % of the pixels change every frame. No smearing on moving parts.
 5. `getCanvas()` → `createImageBitmap()` → `onFrame(bitmap)` callback → `VideoEncoderPipeline.addFrame()`
 6. On complete: `encoder.finalize()` → `.webm` Blob → browser download. Engine state restored.
