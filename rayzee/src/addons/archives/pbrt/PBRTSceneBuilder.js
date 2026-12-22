@@ -192,7 +192,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 57;
+export const PBRT_BUILD_REVISION = 58;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -3731,6 +3731,7 @@ export class PBRTSceneBuilder {
 
 		return this._ctx ??= {
 			resolveNamedTexture: ( n ) => this._resolveNamedTexture( n ),
+			readFile: ( n ) => this.resolveFile( n ),
 			namedMaterials: this.ir.namedMaterials,
 			trackParams: ( params, label, consumed ) => this._usage?.open( params, label, consumed ),
 			warn: ( m ) => this.warn( m ),

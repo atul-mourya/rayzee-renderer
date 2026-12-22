@@ -245,7 +245,14 @@ subtree per element, and the whole thing rarely fits: Moana is 29 GB unpacked.
   and 0.25 0.88–0.99, 0.28–0.31; light hair too dark and red, eumelanin 0.3 0.68/0.75/0.73, 0.36, βm 0.7 0.66–0.84,
   0.52 (pbrt's light through the fibres, its TT and TRT lobes, is not there; half of the albedo as diffuse transmission
   read worse, eumelanin 0.3 0.62/0.70/0.67, FLIP 0.45). As a grey diffuse before, every one read
-  1.6–2.0× in red and green and 3.8–4.2× in blue, FLIP 0.45–0.55. `diffusetransmission` is the engine's diffuse transmission lobe,
+  1.6–2.0× in red and green and 3.8–4.2× in blue, FLIP 0.45–0.55. `measured` (an RGL tensor file, pbrt's MeasuredBxDF)
+  becomes one lobe (`measuredBSDF`, PBRTMaterials.js): its colour the head-on directional albedo — pbrt weighs a sample
+  spectra( u ) / pdf( u ), so that is the spectral table's mean over its unit square, by the trapezoid rule as its
+  bilinear interpolant integrates — and its roughness the GGX of least squared log error against the measured NDF up
+  to 70°. The bathroom's satin-white tub, a grey 0.5 diffuse before: (0.75, 0.77, 0.73), α 0.49; a sphere of it against
+  pbrt 0.86 → 0.98 (its cells 0.55–0.67 → 0.86–1.04), FLIP 0.164 → 0.047. Its NDF is two-scale (a glossy core within 10°
+  on a wide sheen): the fit keeps the sheen, so pbrt's highlight and brighter rim are missing (reported approximated).
+  `diffusetransmission` is the engine's diffuse transmission lobe,
   split at T's peak (brightest texel × tint × scale; `ctx.textureMaxRGB` scans the map's bytes, no bake layer). Each
   colour is its lobe's peak over its share × its map's brightest texel, so R and T are exact at every texel pbrt does
   not clamp while max R + max T ≤ 1; a mapped colour may pass 1, colour × map never does. A textured T is the

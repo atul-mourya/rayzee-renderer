@@ -271,6 +271,132 @@ function reflectanceRGB( s, bounded = true ) {
 
 }
 
+// A tensor file's element types (pbrt-v4's Tensor::Type): bytes each, and how to read one.
+const TENSOR_TYPES = {
+	1: [ 1, ( v, o ) => v.getUint8( o ) ], 2: [ 1, ( v, o ) => v.getInt8( o ) ], 3: [ 2, ( v, o ) => v.getUint16( o, true ) ],
+	4: [ 2, ( v, o ) => v.getInt16( o, true ) ], 5: [ 4, ( v, o ) => v.getUint32( o, true ) ], 6: [ 4, ( v, o ) => v.getInt32( o, true ) ],
+	10: [ 4, ( v, o ) => v.getFloat32( o, true ) ], 11: [ 8, ( v, o ) => v.getFloat64( o, true ) ],
+};
+
+/**
+ * The fields of a tensor file (RGL's measured BSDFs, as pbrt-v4's MeasuredBxDF reads them): name → `{ shape, data }`,
+ * every value a number; null when it is not one, or is cut short.
+ * @param {Uint8Array} bytes
+ */
+export function tensorFields( bytes ) {
+
+	if ( bytes.byteLength < 18 || new TextDecoder().decode( bytes.subarray( 0, 12 ) ) !== 'tensor_file\0' ) return null;
+	try {
+
+		return readTensorFields( bytes );
+
+	} catch ( error ) {
+
+		// A header that runs past the file.
+		if ( error instanceof RangeError ) return null;
+		throw error;
+
+	}
+
+}
+
+function readTensorFields( bytes ) {
+
+	const view = new DataView( bytes.buffer, bytes.byteOffset, bytes.byteLength );
+	const count = view.getUint32( 14, true );
+	const fields = {};
+	let at = 18;
+	for ( let f = 0; f < count; f ++ ) {
+
+		const length = view.getUint16( at, true );
+		const name = new TextDecoder().decode( bytes.subarray( at + 2, at + 2 + length ) );
+		at += 2 + length;
+		const ndim = view.getUint16( at, true ), type = bytes[ at + 2 ];
+		const offset = Number( view.getBigUint64( at + 3, true ) );
+		at += 11;
+		const shape = [];
+		for ( let d = 0; d < ndim; d ++ ) shape.push( Number( view.getBigUint64( at + 8 * d, true ) ) );
+		at += 8 * ndim;
+		const n = shape.reduce( ( a, b ) => a * b, 1 );
+		const [ size, read ] = TENSOR_TYPES[ type ] ?? [];
+		if ( ! size || offset + n * size > bytes.byteLength ) continue;
+		const data = new Float64Array( n );
+		for ( let i = 0; i < n; i ++ ) data[ i ] = read( view, offset + i * size );
+		fields[ name ] = { shape, data };
+
+	}
+
+	return fields;
+
+}
+
+/**
+ * A measured BSDF (pbrt-v4's `measured`, an RGL tensor file) as the engine's one lobe can hold it: `{ rgb, alpha }`, the
+ * reflectance seen head-on and a GGX α for its microfacets, or null when the file is not one. pbrt samples it by its
+ * luminance and visible normals and weighs a sample spectra( u ) / pdf( u ), so the directional albedo is the spectral
+ * table's mean over its unit square (bilinear: the trapezoid rule). α is the GGX of least squared log error against
+ * the measured NDF up to 70°, every row (an anisotropic file's directions), weighed by solid angle: a two-scale lobe
+ * (a glossy core on a wide sheen) keeps the wide one.
+ */
+export function measuredBSDF( bytes ) {
+
+	const fields = tensorFields( bytes );
+	const spectra = fields?.spectra, wavelengths = fields?.wavelengths?.data, ndf = fields?.ndf;
+	if ( ! spectra || ! wavelengths || spectra.shape.length !== 5 || spectra.shape[ 2 ] !== wavelengths.length ) return null;
+	// [ φ_i ][ θ_i ][ λ ][ y ][ x ]: the first φ and θ (head-on).
+	const [ , , nl, ny, nx ] = spectra.shape;
+	const weight = ( i, n ) => ( i === 0 || i === n - 1 ? 0.5 : 1 );
+	const samples = [];
+	for ( let l = 0; l < nl; l ++ ) {
+
+		let sum = 0;
+		const base = l * ny * nx;
+		for ( let y = 0; y < ny; y ++ ) for ( let x = 0; x < nx; x ++ ) sum += weight( y, ny ) * weight( x, nx ) * spectra.data[ base + y * nx + x ];
+		samples.push( wavelengths[ l ], sum / ( ( ny - 1 ) * ( nx - 1 ) ) );
+
+	}
+
+	const rgb = reflectanceRGB( sampledSpectrum( samples ) );
+	let alpha = null;
+	if ( ndf?.shape.length === 2 ) {
+
+		// u along θ, θ = u² π / 2 (pbrt's u2theta), a row a direction of φ; a solid angle 2π² u sin θ du.
+		const [ rows, n ] = ndf.shape;
+		const ggx = ( a, theta ) => {
+
+			const c = Math.cos( theta ), t = Math.tan( theta );
+			return a * a / ( Math.PI * c ** 4 * ( a * a + t * t ) ** 2 );
+
+		};
+
+		let best = Infinity;
+		for ( let k = 1; k <= 400; k ++ ) {
+
+			const a = k / 400;
+			let error = 0;
+			for ( let r = 0; r < rows; r ++ ) for ( let i = 1; i < n - 1; i ++ ) {
+
+				const u = i / ( n - 1 ), theta = u * u * Math.PI / 2, d = ndf.data[ r * n + i ];
+				if ( theta > 70 * Math.PI / 180 || ! ( d > 0 ) ) continue;
+				error += Math.log( d / ggx( a, theta ) ) ** 2 * u * Math.sin( theta );
+
+			}
+
+			if ( error < best ) {
+
+				best = error;
+				alpha = a;
+
+			}
+
+		}
+
+	}
+
+	return { rgb, alpha };
+
+}
+
 // Inline ( λ value ) samples as pbrt reads them: linear between, 0 outside (PiecewiseLinearSpectrum).
 const sampledSpectrum = ( v ) => ( lambda ) => ( lambda < v[ 0 ] || lambda > v[ v.length - ( v.length % 2 ) - 2 ] ? 0 : spectrumAt( v, lambda ) );
 
@@ -1083,10 +1209,22 @@ export async function buildMaterial( def, ctx ) {
 
 		case 'measured': {
 
-			ctx.warn( `material "${type}" not supported — using diffuse approximation` );
-			const refl = await resolveSpectrum( params, 'reflectance', ctx, [ 0.5, 0.5, 0.5 ] );
-			setColor( refl.rgb );
-			mat.roughness = 1;
+			// Its head-on reflectance and the wide scale of its microfacets: one lobe, so approximated.
+			const filename = pString( params, 'filename', null );
+			const bytes = filename && ctx.readFile ? await ctx.readFile( filename ) : null;
+			const measured = bytes && measuredBSDF( bytes );
+			approximated( params, 'filename' );
+			if ( ! measured ) {
+
+				ctx.warn( `measured BSDF "${filename}" could not be read — using a grey diffuse` );
+				setColor( [ 0.5, 0.5, 0.5 ] );
+				mat.roughness = 1;
+				break;
+
+			}
+
+			setColor( measured.rgb );
+			mat.roughness = measured.alpha === null ? 1 : Math.sqrt( measured.alpha );
 			break;
 
 		}

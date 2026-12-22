@@ -221,7 +221,8 @@
 - [ ] **Lights**: `goniometric` → IES; `projection` → gobos; infinite `portal`.
 - [ ] **Cameras**: `realistic` (lens files). (`spherical` opens as the engine's panorama: lat-long for `equirectangular`,
   the equal-area projection for pbrt's default `equalarea`, 2026-11-09.)
-- [ ] **Materials**: `measured` loads as diffuse; `hair` is its colour and shine (2026-11-20), light hair too dark and red
+- [ ] **Materials**: `measured` is one lobe (its head-on albedo, a GGX fit), so a two-scale lobe's glossy core is lost;
+  `hair` is its colour and shine (2026-11-20), light hair too dark and red
   against pbrt (0.68–0.84, its light through the fibres missing: docs/design/SCENE_IMPORT.md).
 - [ ] **Curve batches on the page**: runs of one-segment `curve` shapes are batched while parsing (2026-11-20; curly-hair
   loads, 26.3M triangles) but each batch is tessellated on the page, curve by curve; `tessellateCurvesAcross`'s

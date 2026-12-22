@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Texture } from 'three';
-import { buildMaterial } from '@/core/addons/archives/pbrt/PBRTMaterials.js';
+import { buildMaterial, measuredBSDF, tensorFields } from '@/core/addons/archives/pbrt/PBRTMaterials.js';
 import { albedoForReflectance, dipoleReflectance } from '@/core/materials/Scattering.js';
 
 const ctx = { resolveNamedTexture: async () => null, warn: () => {} };
@@ -335,6 +335,103 @@ describe( 'pbrt hair', () => {
 		// v = ( 0.726 βm + 0.812 βm² + 3.7 βm²⁰ )², GGX α ≈ √( 2v ), roughness = √α.
 		expect( smooth.roughness ).toBeCloseTo( ( 2 * ( 0.0726 + 0.00812 ) ** 2 ) ** 0.25, 6 );
 		expect( rough.roughness ).toBe( 1 );
+
+	} );
+
+} );
+
+// A tensor file as RGL writes one (pbrt-v4's MeasuredBxDF reads it): `fields` name → { shape, data } float32.
+function tensorFile( fields ) {
+
+	const enc = new TextEncoder();
+	const entries = Object.entries( fields );
+	const headerSize = 18 + entries.reduce( ( n, [ name, { shape } ] ) => n + 2 + enc.encode( name ).length + 11 + 8 * shape.length, 0 );
+	let offset = headerSize;
+	const placed = entries.map( ( [ name, field ] ) => {
+
+		const at = offset;
+		offset += field.data.length * ( field.type === 1 ? 1 : 4 );
+		return { name, ...field, at };
+
+	} );
+	const bytes = new Uint8Array( offset ), view = new DataView( bytes.buffer );
+	bytes.set( enc.encode( 'tensor_file\0' ) );
+	view.setUint8( 12, 1 );
+	view.setUint32( 14, entries.length, true );
+	let at = 18;
+	for ( const { name, shape, data, at: dataAt, type = 10 } of placed ) {
+
+		const n = enc.encode( name );
+		view.setUint16( at, n.length, true );
+		bytes.set( n, at + 2 );
+		at += 2 + n.length;
+		view.setUint16( at, shape.length, true );
+		view.setUint8( at + 2, type );
+		view.setBigUint64( at + 3, BigInt( dataAt ), true );
+		at += 11;
+		shape.forEach( ( s, d ) => view.setBigUint64( at + 8 * d, BigInt( s ), true ) );
+		at += 8 * shape.length;
+		data.forEach( ( v, i ) => ( type === 1 ? view.setUint8( dataAt + i, v ) : view.setFloat32( dataAt + 4 * i, v, true ) ) );
+
+	}
+
+	return bytes;
+
+}
+
+describe( 'pbrt measured BSDFs', () => {
+
+	// A flat 0.6 spectrum at head-on incidence (0.9 at the other θ, which must not count) over a 4 × 4 table, and the
+	// NDF of a GGX of α 0.3 along θ = u² π / 2.
+	const ggx = ( a, theta ) => a * a / ( Math.PI * Math.cos( theta ) ** 4 * ( a * a + Math.tan( theta ) ** 2 ) ** 2 );
+	const file = ( value = 0.6, alpha = 0.3 ) => tensorFile( {
+		wavelengths: { shape: [ 2 ], data: [ 360, 830 ] },
+		spectra: { shape: [ 1, 2, 2, 4, 4 ], data: [ ...Array( 32 ).fill( value ), ...Array( 32 ).fill( 0.9 ) ] },
+		ndf: { shape: [ 2, 64 ], data: [ 0, 1 ].flatMap( () => Array.from( { length: 64 }, ( _, i ) => ggx( alpha, ( i / 63 ) ** 2 * Math.PI / 2 ) ) ) },
+	} );
+
+	it( 'reads the head-on reflectance as the table\'s mean and the microfacets\' GGX α', () => {
+
+		const m = measuredBSDF( file() );
+		m.rgb.forEach( ( v ) => expect( v ).toBeCloseTo( 0.6, 2 ) );
+		expect( m.alpha ).toBeCloseTo( 0.3, 2 );
+		// The trapezoid rule: 0, 1/9, 4/9, 1 across the table means 0.352 as its bilinear interpolant does (a plain
+		// mean of the samples would be 0.389).
+		const ramp = tensorFile( {
+			wavelengths: { shape: [ 2 ], data: [ 360, 830 ] },
+			spectra: { shape: [ 1, 1, 2, 4, 4 ], data: [ 0, 1 ].flatMap( () => Array.from( { length: 16 }, ( _, i ) => ( ( i % 4 ) / 3 ) ** 2 ) ) },
+		} );
+		measuredBSDF( ramp ).rgb.forEach( ( v ) => expect( v ).toBeCloseTo( 0.352, 2 ) );
+		// No NDF: a colour and no α; spectra for wavelengths it does not list, or a header cut short: not one.
+		const flat = tensorFile( { wavelengths: { shape: [ 2 ], data: [ 360, 830 ] }, spectra: { shape: [ 1, 1, 2, 2, 2 ], data: Array( 8 ).fill( 0.4 ) } } );
+		expect( measuredBSDF( flat ).alpha ).toBeNull();
+		expect( measuredBSDF( tensorFile( { wavelengths: { shape: [ 3 ], data: [ 360, 600, 830 ] }, spectra: { shape: [ 1, 1, 2, 2, 2 ], data: Array( 8 ).fill( 0.4 ) } } ) ) ).toBeNull();
+		expect( measuredBSDF( file().subarray( 0, 40 ) ) ).toBeNull();
+		expect( measuredBSDF( new TextEncoder().encode( 'not a tensor file at all' ) ) ).toBeNull();
+		// An anisotropic file's rows (here α 0.2 one way, 0.4 the other) all count.
+		const rows = tensorFile( {
+			wavelengths: { shape: [ 2 ], data: [ 360, 830 ] }, spectra: { shape: [ 1, 1, 2, 2, 2 ], data: Array( 8 ).fill( 0.4 ) },
+			ndf: { shape: [ 2, 64 ], data: [ 0.2, 0.4 ].flatMap( ( a ) => Array.from( { length: 64 }, ( _, i ) => ggx( a, ( i / 63 ) ** 2 * Math.PI / 2 ) ) ) },
+		} );
+		expect( measuredBSDF( rows ).alpha ).toBeGreaterThan( 0.22 );
+		expect( measuredBSDF( rows ).alpha ).toBeLessThan( 0.38 );
+		// pbrt's types: 1 is uint8.
+		expect( Array.from( tensorFields( tensorFile( { valid: { shape: [ 2 ], data: [ 255, 1 ], type: 1 } } ) ).valid.data ) ).toEqual( [ 255, 1 ] );
+
+	} );
+
+	it( 'gives a measured material that colour and roughness, read through the scene\'s files', async () => {
+
+		const warnings = [];
+		const ctx = { warn: ( w ) => warnings.push( w ), trackParams: () => {}, resolveNamedTexture: async () => null, readFile: async ( name ) => ( name === 'tub.bsdf' ? file( 0.7, 0.2 ) : null ) };
+		const mat = await buildMaterial( { type: 'measured', params: { filename: { type: 'string', value: [ 'tub.bsdf' ] } } }, ctx );
+		[ mat.color.r, mat.color.g, mat.color.b ].forEach( ( v ) => expect( v ).toBeCloseTo( 0.7, 2 ) );
+		expect( mat.roughness ).toBeCloseTo( Math.sqrt( 0.2 ), 2 );
+		expect( warnings ).toEqual( [] );
+		// A file that cannot be read: the grey it had before, said once.
+		const lost = await buildMaterial( { type: 'measured', params: { filename: { type: 'string', value: [ 'gone.bsdf' ] } } }, ctx );
+		expect( [ lost.color.r, lost.roughness ] ).toEqual( [ 0.5, 1 ] );
+		expect( warnings.some( ( w ) => /measured BSDF "gone.bsdf" could not be read/.test( w ) ) ).toBe( true );
 
 	} );
 
