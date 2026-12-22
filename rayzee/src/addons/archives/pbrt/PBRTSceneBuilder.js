@@ -192,7 +192,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 58;
+export const PBRT_BUILD_REVISION = 59;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -662,7 +662,7 @@ const PBRT_PANORAMA = Object.freeze( { cameraProjection: 'equirectangular', pano
 // pbrt-v4's filter where a file names none (`PixelFilter "gaussian"`, radius 1.5, σ 0.5).
 const PBRT_DEFAULT_FILTER = Object.freeze( { type: 'gaussian', radius: 1.5 } );
 
-// What the scene asks the renderer for, where it says: the Integrator, its maxdepth and `regularize`, sppm's `radius` as
+// What the scene asks the renderer for, where it says: the Integrator, its maxdepth (as bounces and the glass budget) and `regularize`, sppm's `radius` as
 // vertex merging's (scene units), the Sampler's pixelsamples, the Film's resolution, as `exposure` pbrt's imaging
 // ratio, shutter time × ISO / 100, the film's `whiteBalance`, as `sampleClamp` the Film's maxcomponentvalue before that
 // ratio (pbrt caps the sensor's XYZ after it; its sppm writes the image itself and never caps), the PixelFilter (box,
@@ -679,7 +679,16 @@ function renderRequest( ir ) {
 		: { cameraProjection: 'equalArea' };
 	const integrator = PBRT_INTEGRATORS.get( ir.integrator?.type );
 	if ( integrator ) render.integrator = integrator;
-	if ( ir.integrator?.maxdepth > 0 ) render.maxBounces = Math.round( ir.integrator.maxdepth );
+	if ( ir.integrator?.maxdepth > 0 ) {
+
+		// Held to the most a path counts (RenderSettings).
+		render.maxBounces = Math.min( 254, Math.round( ir.integrator.maxdepth ) );
+		// pbrt's depth counts glass events too, where the engine's glass budget is apart: past it, glass shades opaque
+		// and nested glass goes dark.
+		render.transmissiveBounces = Math.min( 255, Math.round( ir.integrator.maxdepth ) );
+
+	}
+
 	if ( ir.integrator?.regularize ) render.pathRegularization = true;
 	if ( ir.integrator?.radius > 0 ) render.mergeRadius = ir.integrator.radius;
 	if ( ir.sampler?.pixelsamples > 0 ) render.samples = Math.round( ir.sampler.pixelsamples );

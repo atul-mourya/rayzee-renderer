@@ -19,7 +19,7 @@ Key settings:
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `maxBounces` | `number` | 3 | Max ray bounce depth |
+| `maxBounces` | `number` | 3 | Max ray bounce depth, 0–254 (a path counts its bounces in 8 bits; a value past them is held to them and recorded as `setting.ignored`) |
 | `maxSamples` | `number` | 60 | Max accumulated samples before stopping |
 | `renderLimitMode` | `string` | 'frames' | What else can stop the render: `'frames'` only `maxSamples`; `'time'` `maxSamples` or `renderTimeLimit`, whichever comes first; `'timeOnly'` only `renderTimeLimit` (`maxSamples` is ignored while the limit is above 0). Convergence (`useAdaptiveSampling`) can stop it in every mode |
 | `renderTimeLimit` | `number` | 30 | Seconds of rendering before the time limit stops it, in `'time'` and `'timeOnly'`; `0` turns the limit off. Raising it after it stopped a render continues that render, unless another limit has been reached |
@@ -49,8 +49,8 @@ Key settings:
 | `fogBounds` | `{min, max}` \| `null` | null | The box the fog fills, as `{ min: [x, y, z], max: [x, y, z] }`; `null` fills the loaded models' bounds (`getModelBounds()`) |
 | `fogHeightFalloff` | `number` | 0 | Per scene unit: above `fogFloor` the density falls as `e^(−falloff · height)`, so the fog lies low; `0` is even fog |
 | `fogFloor` | `number` \| `null` | null | The height the falloff starts from, full density below it; `null` is the loaded models' floor |
-| `transmissiveBounces` | `number` | 12 | Glass events a path may have (a crossing or a reflection off glass); past it the glass shades opaque, so nested glass goes dark below it (raised to 24 by `configureForMode('production')`) |
-| `maxSubsurfaceSteps` | `number` | 8 | Max random-walk steps for subsurface scattering (raised to 64 by `configureForMode('production')`) |
+| `transmissiveBounces` | `number` | 12 | Glass events a path may have (a crossing or a reflection off glass); past it the glass shades opaque, so nested glass goes dark below it (raised to 24 by `configureForMode('production')`). 0–255, held as `maxBounces` is |
+| `maxSubsurfaceSteps` | `number` | 8 | Max random-walk steps for subsurface scattering (raised to 64 by `configureForMode('production')`), 0–254 |
 | `enableAlphaShadows` | `boolean` | false | Alpha-tested shadow rays (enabled by `configureForMode('production')`) |
 | `enableDOF` | `boolean` | false | Enable depth of field |
 | `dofMode` | `string` | 'look' | `'look'`: the blur is set by `dofBlur`, the same at any scene scale; `'physical'`: a real lens set by `aperture`, `focalLength` and `unitsPerMetre`. |

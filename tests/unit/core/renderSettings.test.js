@@ -493,6 +493,31 @@ describe( 'RenderSettings, as the render sees it', () => {
 
 	} );
 
+	it( 'keeps the path counts within the bits a ray holds them in, and says so once a setting', () => {
+
+		const issues = { warn: vi.fn() };
+		const { settings, pathTracer } = bound( { issues } );
+		const changes = [];
+		settings.addEventListener( EngineEvents.SETTING_CHANGED, ( e ) => changes.push( [ e.key, e.value ] ) );
+		// pbrt's maxdepth 256 as a glass budget would have read 0 and spilt into the wavelength beside it.
+		settings.set( 'transmissiveBounces', 256 );
+		expect( settings.get( 'transmissiveBounces' ) ).toBe( 255 );
+		expect( settings.getEffective().transmissiveBounces.value ).toBe( 255 );
+		expect( pathTracer.setUniform ).toHaveBeenLastCalledWith( 'transmissiveBounces', 255 );
+		settings.set( 'transmissiveBounces', 64 );
+		expect( pathTracer.setUniform ).toHaveBeenLastCalledWith( 'transmissiveBounces', 64 );
+		settings.setMany( { transmissiveBounces: 1000, maxBounces: 300, maxSubsurfaceSteps: 999, maxTransparentBounces: 64 } );
+		expect( [ 'transmissiveBounces', 'maxBounces', 'maxSubsurfaceSteps', 'maxTransparentBounces' ].map( ( k ) => settings.get( k ) ) ).toEqual( [ 255, 254, 254, 62 ] );
+		settings.set( 'transmissiveBounces', - 1 );
+		expect( settings.get( 'transmissiveBounces' ) ).toBe( 0 );
+		// The event carries what is stored; one issue a setting however often it is clamped.
+		expect( changes ).toEqual( [[ 'transmissiveBounces', 255 ], [ 'transmissiveBounces', 64 ], [ 'transmissiveBounces', 255 ], [ 'maxBounces', 254 ],
+			[ 'maxSubsurfaceSteps', 254 ], [ 'maxTransparentBounces', 62 ], [ 'transmissiveBounces', 0 ]] );
+		expect( issues.warn.mock.calls.map( ( [ code, , detail ] ) => [ code, detail.setting ] ) ).toEqual( [[ ISSUE_CODES.SETTING_IGNORED, 'transmissiveBounces' ],
+			[ ISSUE_CODES.SETTING_IGNORED, 'maxBounces' ], [ ISSUE_CODES.SETTING_IGNORED, 'maxSubsurfaceSteps' ], [ ISSUE_CODES.SETTING_IGNORED, 'maxTransparentBounces' ]] );
+
+	} );
+
 	it( 'reports a key it does not know, once stored', () => {
 
 		const issues = { record: vi.fn() };

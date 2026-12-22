@@ -167,7 +167,7 @@ export function withSceneAspect( metadata, camera ) {
 
 // The settings a file's `render` may ask for, by the engine's own names (the importers write them so).
 const REQUESTED_SETTINGS = [
-	'integrator', 'maxBounces', 'exposure', 'whiteBalance', 'sampleClamp', 'pixelFilter', 'pixelFilterRadius', 'pathRegularization',
+	'integrator', 'maxBounces', 'transmissiveBounces', 'exposure', 'whiteBalance', 'sampleClamp', 'pixelFilter', 'pixelFilterRadius', 'pathRegularization',
 	'cameraProjection', 'panoramaLonRange', 'panoramaLatRange', 'panoramaLevelHorizon',
 ];
 

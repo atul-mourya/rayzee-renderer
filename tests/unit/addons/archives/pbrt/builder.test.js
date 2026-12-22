@@ -302,7 +302,10 @@ describe( 'PBRT scene builder', () => {
 
 		const scene = 'Integrator "volpath" "integer maxdepth" 15\nSampler "zsobol" "integer pixelsamples" 1024\n' + SCENE;
 		const { render, camera } = await loadPBRTScene( buildArgs( { vfs: { 'scene.pbrt': enc.encode( scene ) } } ) );
-		expect( render ).toEqual( { integrator: 'path', maxBounces: 15, samples: 1024, width: 800, height: 600, pixelFilter: 'gaussian', pixelFilterRadius: 1.5 } );
+		// maxdepth is the glass budget too; both at most what a path's bits hold.
+		expect( render ).toEqual( { integrator: 'path', maxBounces: 15, transmissiveBounces: 15, samples: 1024, width: 800, height: 600, pixelFilter: 'gaussian', pixelFilterRadius: 1.5 } );
+		const deep = await loadPBRTScene( buildArgs( { vfs: { 'scene.pbrt': enc.encode( 'Integrator "volpath" "integer maxdepth" 256\n' + SCENE ) } } ) );
+		expect( [ deep.render.maxBounces, deep.render.transmissiveBounces ] ).toEqual( [ 254, 255 ] );
 		expect( camera.userData.aspect ).toBe( 800 / 600 );
 		for ( const [ pbrt, engine ] of [[ 'bdpt', 'bidirectional' ], [ 'sppm', 'vcm' ], [ 'mlt', undefined ]] ) {
 

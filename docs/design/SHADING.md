@@ -127,7 +127,13 @@ the shadow terminator, shadow-ray picking, sized lights and fog. CLAUDE.md keeps
   `material.transmission` to 0 and the opaque base shades as itself. It used to keep T, so the diffuse lost (1 − T) a
   second time and a stand-in transmission lobe was drawn as well: T 0.5 read 0.46–0.80 in the white furnace, now
   1.00 for smooth to roughness 0.2. With its crossings spent (`transmissiveBounces`) the opaque path still stands in for
-  the whole material, transmission lobe included. Not found yet: rough, dense, part-transmissive glass in a closed
+  the whole material, transmission lobe included — and loses light: through ten glass slabs (20 crossings and their
+  reflections) a budget of 12 reads 0.46 of pbrt, 24 0.73, 64 and up 1.00 (`bench:pbrt` glass-stack). The budget rides in
+  8 bits of a path's medium stack (`writeMediumStack`, beside the dispersion wavelength), and its bounce and subsurface
+  counts in 8 bits, its transparent skips in 6 (`writeRayOriginMeta`, PackedRayBuffer.js): RenderSettings holds each setting
+  within them (`min` / `max` on its route; 255, 254, 254, 62) and records `setting.ignored` once. Before, a budget of 256
+  read 0 and spilt into the wavelength, and pbrt's maxdepth 256 as `maxBounces` wrapped the depth to 0 past the cap. A
+  pbrt file asks for its `maxdepth` as the budget too. Not found yet: rough, dense, part-transmissive glass in a closed
   furnace still reads 0.97–0.98 at roughness 0.7–1 (IOR 1.5; at IOR 1.01, 0.999); giving the straight shadow rays
   radiance's (n1/n2)² does not explain it (1.11 smooth, 1.01 at roughness 1).
   **Colour**: only the light that goes through takes the base colour, and each crossing takes its square root

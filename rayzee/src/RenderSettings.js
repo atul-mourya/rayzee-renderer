@@ -18,10 +18,13 @@ const SETTING_ROUTES = {
 
 	// ── Simple PathTracer uniforms ──────────────────────────
 
-	maxBounces: { uniform: 'maxBounces', reset: true },
-	transmissiveBounces: { uniform: 'transmissiveBounces', reset: true },
-	maxSubsurfaceSteps: { uniform: 'maxSubsurfaceSteps', reset: true },
-	maxTransparentBounces: { uniform: 'maxTransparentBounces', reset: true },
+	// A path keeps its counts in bits of its ray record (PackedRayBuffer.js): bounces and subsurface steps in 8 each, past
+	// the last one a segment more; transparent skips in 6; glass events left in 8 of the medium stack, beside the
+	// dispersion wavelength. Past them a count wraps to 0.
+	maxBounces: { uniform: 'maxBounces', reset: true, min: 0, max: 254 },
+	transmissiveBounces: { uniform: 'transmissiveBounces', reset: true, min: 0, max: 255 },
+	maxSubsurfaceSteps: { uniform: 'maxSubsurfaceSteps', reset: true, min: 0, max: 254 },
+	maxTransparentBounces: { uniform: 'maxTransparentBounces', reset: true, min: 0, max: 62 },
 	environmentIntensity: { uniform: 'environmentIntensity', reset: true },
 	backgroundIntensity: { uniform: 'backgroundIntensity', reset: true },
 	backgroundBlurriness: { uniform: 'backgroundBlurriness', reset: true },
@@ -145,6 +148,7 @@ export class RenderSettings extends EventDispatcher {
 
 		/** @type {Map<string, string>} - see getEffective() */
 		this._sources = new Map();
+		this._clampWarned = new Set();
 
 		/** @type {import('./pathtracer/PathTracer.js').PathTracer|null} */
 		this._pathTracer = null;
@@ -398,7 +402,7 @@ export class RenderSettings extends EventDispatcher {
 
 		if ( ! silent ) {
 
-			this.dispatchEvent( { type: EngineEvents.SETTING_CHANGED, key, value, prev: applied.prev } );
+			this.dispatchEvent( { type: EngineEvents.SETTING_CHANGED, key, value: applied.value, prev: applied.prev } );
 
 		}
 
@@ -425,7 +429,7 @@ export class RenderSettings extends EventDispatcher {
 
 			if ( ! silent ) {
 
-				this.dispatchEvent( { type: EngineEvents.SETTING_CHANGED, key, value, prev: applied.prev } );
+				this.dispatchEvent( { type: EngineEvents.SETTING_CHANGED, key, value: applied.value, prev: applied.prev } );
 
 			}
 
@@ -438,10 +442,20 @@ export class RenderSettings extends EventDispatcher {
 
 	/**
 	 * Stores one value, tags its provenance and pushes it to its stage.
-	 * @returns {?{route: ?Object, prev: *}} null when the value did not change
+	 * @returns {?{route: ?Object, prev: *, value: *}} null when the value did not change; `value` as stored
 	 * @private
 	 */
 	_applyOne( key, value, source ) {
+
+		const route = this._routes.get( key );
+		const held = route && ( value > route.max ? route.max : value < route.min ? route.min : value );
+		if ( route && held !== value ) {
+
+			if ( ! this._clampWarned.has( key ) ) this._issues?.warn( ISSUE_CODES.SETTING_IGNORED, `"${key}" ${value} is past what a path can count, ${route.min}–${route.max}: ${held} is used`, { setting: key, value, used: held } );
+			this._clampWarned.add( key );
+			value = held;
+
+		}
 
 		const prev = this._values.get( key );
 		if ( prev === value ) return null;
@@ -449,16 +463,15 @@ export class RenderSettings extends EventDispatcher {
 		this._values.set( key, value );
 		this._sources.set( key, source );
 
-		const route = this._routes.get( key );
 		if ( ! route ) {
 
 			this._reportUnknownKey( key );
-			return { route: null, prev };
+			return { route: null, prev, value };
 
 		}
 
 		this._applyRoute( route, value, prev );
-		return { route, prev };
+		return { route, prev, value };
 
 	}
 

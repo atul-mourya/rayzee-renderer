@@ -148,13 +148,13 @@ describe( 'requestedRender', () => {
 	it( 'takes a pbrt file\'s settings by the engine\'s names, its samples and its size', () => {
 
 		const render = {
-			integrator: 'bidirectional', maxBounces: 17, samples: 64, width: 800, height: 600, aspect: 4 / 3,
+			integrator: 'bidirectional', maxBounces: 17, transmissiveBounces: 17, samples: 64, width: 800, height: 600, aspect: 4 / 3,
 			exposure: 0.5, whiteBalance: 6500, sampleClamp: 10, pixelFilter: 'gaussian', pixelFilterRadius: 1.5,
 			pathRegularization: true, mergeRadius: 0.01,
 		};
 		expect( requestedRender( render, host ) ).toEqual( {
 			settings: {
-				integrator: 'bidirectional', maxBounces: 17, exposure: 0.5, whiteBalance: 6500, sampleClamp: 10,
+				integrator: 'bidirectional', maxBounces: 17, transmissiveBounces: 17, exposure: 0.5, whiteBalance: 6500, sampleClamp: 10,
 				pixelFilter: 'gaussian', pixelFilterRadius: 1.5, pathRegularization: true,
 			},
 			samples: 64, width: 800, height: 600,
