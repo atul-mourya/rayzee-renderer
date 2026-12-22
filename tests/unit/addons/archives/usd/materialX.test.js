@@ -267,6 +267,23 @@ describe( 'MaterialX translation', () => {
 
 	} );
 
+	it( 'names the conditionals\' forms by what they compare: integers I, booleans B', () => {
+
+		const usda = materialXToUSDA( surface( `
+<input name="base" type="float" nodename="gt" />
+<input name="specular" type="float" nodename="pick" />`, `
+<ifgreater name="gt" type="float"><input name="value1" type="integer" value="2" /><input name="in1" type="float" value="1" /></ifgreater>
+<ifequal name="same" type="boolean"><input name="value2" type="boolean" nodename="flag" /></ifequal>
+<ifequal name="plain" type="boolean"><input name="value2" type="float" value="0.5" /></ifequal>
+<convert name="flag" type="boolean"><input name="in" type="integer" value="3" /></convert>
+<ifequal name="pick" type="float"><input name="value1" type="boolean" nodename="same" /><input name="value2" type="boolean" nodename="plain" /></ifequal>` ) );
+		expect( usda ).toContain( '"ND_ifgreater_floatI"' );
+		expect( usda ).toContain( '"ND_ifequal_booleanB"' );
+		expect( usda ).toContain( '"ND_ifequal_boolean"' );
+		expect( usda ).toContain( '"ND_ifequal_floatB"' );
+
+	} );
+
 	it( 'reads a swizzle of a value, and of a whole vector, as its node', () => {
 
 		const usda = materialXToUSDA( surface( `

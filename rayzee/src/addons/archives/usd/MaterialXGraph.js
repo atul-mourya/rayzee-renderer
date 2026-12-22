@@ -548,6 +548,8 @@ const NODES = {
 		run: ( I, out ) => {
 
 			for ( let k = 0; k < out.length; k ++ ) out[ k ] = I.in.length === 1 ? I.in[ 0 ] : k < I.in.length ? I.in[ k ] : k === 3 ? 1 : 0;
+			// A boolean is true or false: ND_convert_integer_boolean's 3 is true.
+			if ( out.isBoolean ) out[ 0 ] = out[ 0 ] !== 0 ? 1 : 0;
 
 		},
 	},
@@ -566,7 +568,11 @@ const NODES = {
 	// Logic
 	ifgreater: { inputs: { value1: 1, value2: 0, in1: 0, in2: 0 }, run: ( I, out, node ) => choose( I, out, node, I.value1[ 0 ] > I.value2[ 0 ] ) },
 	ifgreatereq: { inputs: { value1: 1, value2: 0, in1: 0, in2: 0 }, run: ( I, out, node ) => choose( I, out, node, I.value1[ 0 ] >= I.value2[ 0 ] ) },
-	ifequal: { inputs: { value1: 0, value2: 0, in1: 0, in2: 0 }, run: ( I, out, node ) => choose( I, out, node, I.value1[ 0 ] === I.value2[ 0 ] ) },
+	// The boolean forms comparing numbers start unequal (1 and 0), the one comparing booleans equal.
+	ifequal: {
+		inputs: { value1: 0, value2: 0, in1: 0, in2: 0 }, typed: { boolean: { value1: 1 } }, ids: { ND_ifequal_booleanB: { value1: 0 } },
+		run: ( I, out, node ) => choose( I, out, node, I.value1[ 0 ] === I.value2[ 0 ] ),
+	},
 	switch: {
 		inputs: { in1: 0, in2: 0, in3: 0, in4: 0, in5: 0, in6: 0, in7: 0, in8: 0, in9: 0, in10: 0, which: 0 },
 		run: ( I, out ) => {
@@ -819,8 +825,11 @@ function rotate3( v, angle, axis, out ) {
 
 }
 
-/** The inputs a node of `type` reads and their defaults (MaterialX 1.39's nodedefs), for the categories run here. */
-export const nodeInputs = ( category, type ) => ( NODES[ category ] ? { ...NODES[ category ].inputs, ...NODES[ category ].typed?.[ type ] } : null );
+/**
+ * The inputs a node of `type` reads and their defaults (MaterialX 1.39's nodedefs), for the categories run here; `id`,
+ * its nodedef's name where a form's defaults are its own.
+ */
+export const nodeInputs = ( category, type, id = null ) => ( NODES[ category ] ? { ...NODES[ category ].inputs, ...NODES[ category ].typed?.[ type ], ...NODES[ category ].ids?.[ id ] } : null );
 
 const SEPARATE_OUTPUTS = { outx: 0, outy: 1, outz: 2, outw: 3, outr: 0, outg: 1, outb: 2, outa: 3 };
 
@@ -882,7 +891,7 @@ export function compileGraph( root, { image = () => null } = {} ) {
 		if ( def.uses ) uses.add( def.uses );
 		const I = {};
 		const strings = {};
-		for ( const [ name, dflt ] of Object.entries( nodeInputs( node.category, node.type ) ) ) {
+		for ( const [ name, dflt ] of Object.entries( nodeInputs( node.category, node.type, node.id ) ) ) {
 
 			const input = node.inputs?.[ name ];
 			if ( input?.node ) I[ name ] = source( input );
@@ -1068,7 +1077,8 @@ export function packGraph( root ) {
 		if ( index.has( node ) ) return index.get( node );
 		const at = nodes.length;
 		index.set( node, at );
-		const packed = { category: node.category, type: node.type, name: node.name, inputs: {} };
+		// The nodedef id too: a form's own defaults go by it (ifequal's boolean forms).
+		const packed = { category: node.category, type: node.type, name: node.name, id: node.id, inputs: {} };
 		nodes.push( packed );
 		for ( const [ name, input ] of Object.entries( node.inputs ) ) {
 
@@ -1138,7 +1148,7 @@ export function simplifyGraph( root ) {
 
 		const self = changed ? { ...node, inputs } : node;
 		if ( ! def || ! TYPE_SIZE[ node.type ] ) return { node: self };
-		const dflts = nodeInputs( node.category, node.type );
+		const dflts = nodeInputs( node.category, node.type, node.id );
 		const given = ( name ) => inputs[ name ] ?? ( typeof dflts[ name ] === 'string' ? null : { value: dflts[ name ] } );
 		const constant = ( name ) => {
 

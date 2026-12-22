@@ -464,7 +464,11 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   blends, `remap` / `range` / `smoothstep`, HSV and luminance, conditionals and `switch`, channels, `place2d` /
   rotations, ramps, splits, checkerboard, Perlin / fractal / cell / Worley noise as `mx_noise.glsl` computes them —
   `tests/gpu/materialxNoise.test.js` holds them to three's TSL port on the GPU — images bilinear with their address
-  modes, and the surface's position, normal, tangent and bitangent), and the input is baked (`mtlxRead` decides;
+  modes, and the surface's position, normal, tangent and bitangent). Checked 2026-12-22 against MaterialX 1.39's own
+  library as Blender ships it: each node it defines by a nodegraph (147 type forms) run both ways over random inputs
+  agrees within 1e-5, every input default matches its nodedef (a form's own defaults by its nodedef id, `ids`), and
+  the nodes it writes in GLSL are held to those lines by tests. Two were wrong: a conversion to boolean kept 3 for
+  true, and the boolean `ifequal` forms started equal. The input is baked (`mtlxRead` decides;
   `mtlxKind` is what the readers fold exactly, and a graph that is that as written stays theirs). First
   `simplifyGraph` takes out what constants switch off (a mix by 0 or 1, constant tests, × 1, + 0): AMD's library
   carries scratch and dust layers at 0, and what is left may be a branch the readers fold, read as they would.

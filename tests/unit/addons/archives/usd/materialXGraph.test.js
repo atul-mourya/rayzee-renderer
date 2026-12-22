@@ -9,7 +9,7 @@ vi.hoisted( () => {
 } );
 import { USDFiles, loadUSDScene, materialXSettings, setMaterialXSetting } from '@/core/addons/archives/usd/index.js';
 import {
-	compileGraph, nodeInputs, perlin2, perlin3, perlinVec2, perlinVec3, cellFloat, worley, packGraph, imageSampler, bakeGraphRows, bakeMeshRows, simplifyGraph,
+	compileGraph, nodeInputs, perlin2, perlin3, perlinVec2, perlinVec3, cellFloat, worley, packGraph, unpackGraph, imageSampler, bakeGraphRows, bakeMeshRows, simplifyGraph,
 } from '@/core/addons/archives/usd/MaterialXGraph.js';
 import { srgbByte } from '@/core/addons/archives/pbrt/PBRTTextureBake.js';
 import { PBRTSceneBuilder } from '@/core/addons/archives/pbrt/PBRTSceneBuilder.js';
@@ -71,6 +71,97 @@ describe( 'MaterialX graphs run point by point', () => {
 		close( run( node( 'ifequal', 'boolean', { value1: 1, value2: 1, in1: false, in2: true } ) ), [ 0 ] );
 		const both = node( 'and', 'boolean', { in1: node( 'ifgreatereq', 'boolean', { value1: 1, value2: 1 } ), in2: true } );
 		close( run( node( 'ifequal', 'float', { value1: both, value2: 1, in1: 5, in2: 7 } ) ), [ 5 ] );
+
+	} );
+
+	// Each expected value from MaterialX 1.39's own definitions (stdlib_genglsl_impl.mtlx's source lines, genglsl/*.glsl,
+	// stdlib_defs.mtlx), worked by hand.
+	it( 'blends as MaterialX\'s compositing nodes do, mix included', () => {
+
+		const f = 0.25, b = 0.75, m = 0.5;
+		close( run( node( 'contrast', 'float', { in: 0.75, amount: 2, pivot: 0.5 } ) ), [ 1 ] );
+		close( run( node( 'plus', 'float', { fg: f, bg: b, mix: m } ) ), [ m * ( b + f ) + ( 1 - m ) * b ] );
+		close( run( node( 'minus', 'float', { fg: f, bg: b, mix: m } ) ), [ m * ( b - f ) + ( 1 - m ) * b ] );
+		close( run( node( 'difference', 'float', { fg: b, bg: f, mix: m } ) ), [ m * Math.abs( f - b ) + ( 1 - m ) * f ] );
+		close( run( node( 'screen', 'float', { fg: f, bg: b, mix: m } ) ), [ m * ( 1 - ( 1 - f ) * ( 1 - b ) ) + ( 1 - m ) * b ] );
+		close( run( node( 'burn', 'float', { fg: f, bg: b, mix: m } ) ), [ m * ( 1 - ( 1 - b ) / f ) + ( 1 - m ) * b ] );
+		close( run( node( 'dodge', 'float', { fg: f, bg: b, mix: m } ) ), [ m * ( b / ( 1 - f ) ) + ( 1 - m ) * b ] );
+		// burn by 0 and dodge by 1 are 0 (mx_burn_float, mx_dodge_float).
+		close( run( node( 'burn', 'float', { fg: 0, bg: b } ) ), [ 0 ] );
+		close( run( node( 'dodge', 'float', { fg: 1, bg: b } ) ), [ 0 ] );
+		close( run( node( 'inside', 'color3', { in: [ 0.2, 0.4, 0.8 ], mask: 0.5 } ) ), [ 0.1, 0.2, 0.4 ] );
+		close( run( node( 'outside', 'color3', { in: [ 0.2, 0.4, 0.8 ], mask: 0.25 } ) ), [ 0.15, 0.3, 0.6 ] );
+
+	} );
+
+	it( 'composites colours with alpha as the Porter-Duff nodes do', () => {
+
+		const fg = [ 0.8, 0.4, 0.2, 0.5 ], bg = [ 0.1, 0.3, 0.9, 0.6 ], mix = 0.75;
+		const blend = ( r ) => r.map( ( v, k ) => v * mix + bg[ k ] * ( 1 - mix ) );
+		close( run( node( 'in', 'color4', { fg, bg, mix } ) ), blend( fg.map( ( v ) => v * bg[ 3 ] ) ) );
+		close( run( node( 'mask', 'color4', { fg, bg, mix } ) ), blend( bg.map( ( v ) => v * fg[ 3 ] ) ) );
+		close( run( node( 'out', 'color4', { fg, bg, mix } ) ), blend( fg.map( ( v ) => v * ( 1 - bg[ 3 ] ) ) ) );
+		close( run( node( 'over', 'color4', { fg, bg, mix } ) ), blend( fg.map( ( v, k ) => v + bg[ k ] * ( 1 - fg[ 3 ] ) ) ) );
+		close( run( node( 'matte', 'color4', { fg, bg, mix } ) ), blend( [ 0, 1, 2 ].map( ( k ) => fg[ k ] * fg[ 3 ] + bg[ k ] * ( 1 - fg[ 3 ] ) ).concat( fg[ 3 ] + bg[ 3 ] * ( 1 - fg[ 3 ] ) ) ) );
+		close( run( node( 'premult', 'color4', { in: fg } ) ), [ 0.4, 0.2, 0.1, 0.5 ] );
+		close( run( node( 'unpremult', 'color4', { in: [ 0.4, 0.2, 0.1, 0.5 ] } ) ), fg );
+
+	} );
+
+	it( 'turns, measures and crosses vectors as MaterialX does', () => {
+
+		// mx_rotate_vector3: the matrix's rows written as GLSL's columns, so +90° about z takes x to −y, about x z to +y.
+		close( run( node( 'rotate3d', 'vector3', { in: [ 1, 0, 0 ], amount: 90, axis: [ 0, 0, 1 ] } ) ), [ 0, - 1, 0 ] );
+		close( run( node( 'rotate3d', 'vector3', { in: [ 0, 0, 1 ], amount: 90, axis: [ 2, 0, 0 ] } ) ), [ 0, 1, 0 ] );
+		close( run( node( 'rotate3d', 'vector3', { in: [ 0, 1, 0 ], amount: 90, axis: [ 0, 0, 1 ] } ) ), [ 1, 0, 0 ] );
+		close( run( node( 'rotate3d', 'vector3', { in: [ 0, 1, 0 ], amount: 90, axis: [ 1, 0, 0 ] } ) ), [ 0, 0, - 1 ] );
+		close( run( node( 'rotate3d', 'vector3', { in: [ 1, 0, 0 ], amount: 90, axis: [ 0, 1, 0 ] } ) ), [ 0, 0, 1 ] );
+		close( run( node( 'rotate3d', 'vector3', { in: [ 0, 0, 1 ], amount: 90, axis: [ 0, 1, 0 ] } ) ), [ - 1, 0, 0 ] );
+		close( run( node( 'magnitude', 'float', { in: [ 3, 4, 12 ] } ) ), [ 13 ] );
+		close( run( node( 'crossproduct', 'vector3', { in1: [ 1, 0, 0 ], in2: [ 0, 1, 0 ] } ) ), [ 0, 0, 1 ] );
+		close( run( node( 'normalize', 'vector3', { in: [ 0, 3, 4 ] } ) ), [ 0, 0.6, 0.8 ] );
+		close( run( node( 'extract', 'float', { in: [ 0.1, 0.2, 0.3 ], index: 2 } ) ), [ 0.3 ] );
+		close( run( node( 'combine3', 'color3', { in1: 0.1, in2: 0.2, in3: 0.3 } ) ), [ 0.1, 0.2, 0.3 ] );
+		close( run( node( 'combine4', 'vector4', { in1: 1, in2: 2, in3: 3, in4: 4 } ) ), [ 1, 2, 3, 4 ] );
+		close( run( node( 'distance', 'float', { in1: [ 1, 2, 2 ], in2: [ 0, 0, 0 ] } ) ), [ 3 ] );
+		// GLSL's reflect and refract (ior as their eta): 30° from the normal at η ½ bends to √(1 − ¼ · ¼)…; at η 2, 60° is
+		// past the critical angle and gives 0.
+		close( run( node( 'reflect', 'vector3', { in: [ 1, - 1, 0 ], normal: [ 0, 1, 0 ] } ) ), [ 1, 1, 0 ] );
+		const s = 0.5, c = Math.sqrt( 3 ) / 2, k = 1 - 0.25 * ( 1 - c * c );
+		close( run( node( 'refract', 'vector3', { in: [ s, - c, 0 ], normal: [ 0, 1, 0 ], ior: 0.5 } ) ), [ 0.5 * s, - 0.5 * c - ( - 0.5 * c + Math.sqrt( k ) ), 0 ] );
+		close( run( node( 'refract', 'vector3', { in: [ c, - s, 0 ], normal: [ 0, 1, 0 ], ior: 2 } ) ), [ 0, 0, 0 ] );
+
+	} );
+
+	it( 'ramps and splits with valuet at v = 0, as mx_ramptb and mx_splittb have it', () => {
+
+		const uv = node( 'texcoord', 'vector2' );
+		close( run( node( 'ramplr', 'float', { valuel: 1, valuer: 3, texcoord: uv } ), { uv: [ 0.25, 0.9 ] } ), [ 1.5 ] );
+		close( run( node( 'ramplr', 'float', { valuel: 1, valuer: 3, texcoord: uv } ), { uv: [ 1.5, 0 ] } ), [ 3 ] );
+		close( run( node( 'ramptb', 'float', { valuet: 1, valueb: 3, texcoord: uv } ), { uv: [ 0.9, 0.25 ] } ), [ 1.5 ] );
+		close( run( node( 'splitlr', 'float', { valuel: 1, valuer: 3, center: 0.4, texcoord: uv } ), { uv: [ 0.39, 0 ] } ), [ 1 ] );
+		close( run( node( 'splitlr', 'float', { valuel: 1, valuer: 3, center: 0.4, texcoord: uv } ), { uv: [ 0.41, 0 ] } ), [ 3 ] );
+		close( run( node( 'splittb', 'float', { valuet: 1, valueb: 3, center: 0.4, texcoord: uv } ), { uv: [ 0, 0.41 ] } ), [ 3 ] );
+
+	} );
+
+	it( 'gives booleans as 0 or 1, and the boolean conditionals MaterialX\'s own defaults', () => {
+
+		close( run( node( 'convert', 'boolean', { in: 3 } ) ), [ 1 ] );
+		close( run( node( 'convert', 'boolean', { in: 0 } ) ), [ 0 ] );
+		close( run( node( 'or', 'boolean', { in1: false, in2: true } ) ), [ 1 ] );
+		close( run( node( 'xor', 'boolean', { in1: true, in2: true } ) ), [ 0 ] );
+		close( run( node( 'not', 'boolean', { in: false } ) ), [ 1 ] );
+		// ND_ifequal_boolean and _booleanI start at 1 and 0 (false); _booleanB at false and false (true).
+		close( run( { ...node( 'ifequal', 'boolean' ), id: 'ND_ifequal_boolean' } ), [ 0 ] );
+		close( run( { ...node( 'ifequal', 'boolean' ), id: 'ND_ifequal_booleanI' } ), [ 0 ] );
+		close( run( { ...node( 'ifequal', 'boolean' ), id: 'ND_ifequal_booleanB' } ), [ 1 ] );
+		// A bake on a worker reads its graph packed: the form's id goes with it.
+		const packed = unpackGraph( packGraph( { node: { ...node( 'ifequal', 'boolean', { value2: false } ), id: 'ND_ifequal_booleanB' }, output: 'out' } ) );
+		close( Array.from( compileGraph( packed ).run() ), [ 1 ] );
+		close( run( node( 'ifequal', 'float', { in1: 5, in2: 7 } ) ), [ 5 ] );
+		// A boolean read where a number goes: true is 1.
+		close( run( node( 'multiply', 'float', { in1: node( 'convert', 'boolean', { in: - 2 } ), in2: 4 } ) ), [ 4 ] );
 
 	} );
 

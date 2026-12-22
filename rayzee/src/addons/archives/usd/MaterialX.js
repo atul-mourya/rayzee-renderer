@@ -685,6 +685,14 @@ class Translator {
 		// artistic_ior and the like: their nodedef names no type.
 		if ( type === 'multioutput' ) return `ND_${category}`;
 		if ( category === 'mix' ) return VECTORS.has( type ) && inputType( 'mix' ) && inputType( 'mix' ) !== 'float' ? `ND_mix_${type}_${type}` : `ND_mix_${type}`;
+		// The conditionals' forms comparing integers end in I, booleans (ifequal) in B.
+		if ( /^if(greater|greatereq|equal)$/.test( category ) ) {
+
+			const compared = inputType( 'value1' ) ?? inputType( 'value2' );
+			return `ND_${category}_${type}${compared === 'integer' ? 'I' : compared === 'boolean' ? 'B' : ''}`;
+
+		}
+
 		const second = FA_INPUTS[ category ];
 		if ( second && VECTORS.has( type ) && inputType( second ) === 'float' ) return `ND_${category}_${type}FA`;
 		return `ND_${category}_${type}`;
