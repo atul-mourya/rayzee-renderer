@@ -93,6 +93,41 @@ describe( 'an OpenVDB run decoded in its worker', () => {
 
 	} );
 
+	it( 'answers with plain grids whose voxels it hands over, or with the reader\'s error', async () => {
+
+		const replies = [];
+		const posted = self.postMessage;
+		self.postMessage = ( message, transfer ) => replies.push( { message, transfer } );
+		try {
+
+			// The worker's own handler: an earlier test may have left a stand-in in `handler`.
+			const reply = self.onmessage;
+			reply( { data: { bytes: fixture( 'seq_0001.vdb' ), request: { density: 'density', emission: 'density' } } } );
+			reply( { data: { bytes: fixture( 'seq_0001.vdb' ), request: { density: 'density', emission: null } } } );
+			reply( { data: { bytes: new Uint8Array( 64 ), request: { density: 'density' } } } );
+
+		} finally {
+
+			self.postMessage = posted;
+
+		}
+
+		const [ both, seq, broken ] = replies;
+		const { grid, emission } = both.message.result;
+		expect( [ grid.name, emission.name, grid.transform.length, both.message.result.factor ] ).toEqual( [ 'density', 'density', 16, 1 ] );
+		expect( grid.width * grid.height * grid.depth ).toBe( grid.data.length );
+		// One grid read as both is two grids: two buffers, each handed over (compared by identity: toEqual finds any two
+		// ArrayBuffers equal).
+		const same = ( transfer, buffers ) => transfer.length === buffers.length && transfer.every( ( b, i ) => b === buffers[ i ] );
+		expect( same( both.transfer, [ grid.data.buffer, emission.data.buffer ] ) ).toBe( true );
+		expect( grid.data.buffer ).not.toBe( emission.data.buffer );
+		expect( seq.message.result.emission ).toBeNull();
+		expect( same( seq.transfer, [ seq.message.result.grid.data.buffer ] ) ).toBe( true );
+		expect( sumOf( seq.message.result.grid ) ).toBeCloseTo( JSON.parse( fixture( 'seq_0001-openvdb.json' ) )[ 0 ].sum, 3 );
+		expect( broken.message ).toEqual( { error: 'not an OpenVDB file' } );
+
+	} );
+
 	it( 'drops a worker that fails, and lets an idle one go after two seconds', async () => {
 
 		const volume = await open();

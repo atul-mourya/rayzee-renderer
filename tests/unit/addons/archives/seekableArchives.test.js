@@ -10,7 +10,10 @@ import { ArchiveImporter } from '@/core/addons/archives/ArchiveImporter.js';
 import { VirtualFS } from '@/core/addons/archives/pbrt/index.js';
 import { IssueLog, ISSUE_CODES, EngineIssueError } from '@/core/EngineIssues.js';
 import { configurePlatform } from '@/core/Platform.js';
+import { heldLockNames } from '@/core/addons/storage/Locks.js';
 import { holdImages, releaseImages } from '@/core/materials/TextureCreator.js';
+import { Group, Mesh, BufferGeometry, BufferAttribute, MeshPhysicalMaterial, Texture } from 'three';
+import { encodeSceneGraph, writeSceneGraph, ARCHIVE_PATH, ARCHIVE_LOADER } from '@/core/addons/archives/SceneGraphCodec.js';
 
 const LONG = `deep/${'x'.repeat( 120 )}/mesh.ply`;
 const PAX = `pax/${'y'.repeat( 130 )}.pbrt`;
@@ -498,6 +501,89 @@ describe( 'ArchiveCache', () => {
 
 	} );
 
+	const archiveLocks = async () => [ ...await heldLockNames() ].filter( ( name ) => name.includes( 'archives' ) );
+
+	it( 'fails a damaged .tar.gz as itself and keeps nothing of it', async () => {
+
+		await makeStorage();
+		const gz = new File( [ text( 'not gzip at all' ) ], 'broken.tar.gz' );
+		const gunzip = await new Response( gz.stream().pipeThrough( new DecompressionStream( 'gzip' ) ) ).arrayBuffer().catch( ( e ) => e );
+		await expect( unpackTarGz( gz, { storage } ) ).rejects.toThrow( gunzip.message );
+		expect( ( await storage.usage() ).areas.archives.entries ).toBe( 0 );
+		// Aborted: the half-made entry holds no lock.
+		expect( await archiveLocks() ).toEqual( [] );
+
+		// Any failure but a full disk is thrown, the write aborted.
+		const disk = { writeStream: async ( name, stream ) => {
+
+			await stream.cancel();
+			throw new Error( 'disk' );
+
+		}, abort: vi.fn( async () => {} ) };
+		const stub = { area: () => ( { open: async () => null, create: async () => disk } ) };
+		await expect( unpackTarGz( new File( [ gzipSync( makeTar( FILES ) ) ], 'scene.tar.gz' ), { storage: stub } ) ).rejects.toThrow( 'disk' );
+		expect( disk.abort ).toHaveBeenCalledOnce();
+
+	} );
+
+	// Storage that cannot take or give back the unpack: the caller reads the archive in memory instead.
+	it( 'answers null wherever storage cannot hold or give back the unpack or its index', async () => {
+
+		const gz = new File( [ gzipSync( makeTar( FILES ) ) ], 'scene.tar.gz' );
+		const index = { v: 1, listing: [] };
+		const file = new File( [ makeTar( FILES ) ], 'scene.tar' );
+		const release = vi.fn();
+		const stub = ( area ) => ( { area: () => area } );
+
+		expect( await unpackTarGz( gz, { storage: null } ) ).toBeNull();
+		expect( [ await loadTarIndex( file, null ), await saveTarIndex( file, null, index ), await saveTarIndex( file, stub( {} ), null ) ] ).toEqual( [ null, false, false ] );
+
+		// No room to start a write.
+		const refusing = stub( { open: async () => null, create: async () => null } );
+		expect( await unpackTarGz( gz, { storage: refusing } ) ).toBeNull();
+		expect( await saveTarIndex( file, refusing, index ) ).toBe( false );
+
+		// Written, then gone before it could be opened (waiting for its writer's lock).
+		const writer = { writeStream: async ( name, stream ) => ( await new Response( stream ).arrayBuffer() ).byteLength, writeJSON: async () => {}, commit: async () => {}, abort: vi.fn() };
+		const open = vi.fn( async () => null );
+		expect( await unpackTarGz( gz, { storage: stub( { open, create: async () => writer } ) } ) ).toBeNull();
+		expect( writer.abort ).not.toHaveBeenCalled();
+		expect( open ).toHaveBeenLastCalledWith( expect.any( String ), { wait: true } );
+
+		// Out of room: the write is aborted and reported.
+		const full = { writeStream: async ( name, stream ) => {
+
+			await stream.cancel();
+			throw new DOMException( 'full', 'QuotaExceededError' );
+
+		}, abort: vi.fn( async () => {} ) };
+		const quota = { ...stub( { open: async () => null, create: async () => full } ), _issue: vi.fn() };
+		expect( await unpackTarGz( gz, { storage: quota } ) ).toBeNull();
+		expect( full.abort ).toHaveBeenCalledOnce();
+		expect( quota._issue.mock.calls.map( ( c ) => c[ 0 ] ) ).toEqual( [ ISSUE_CODES.STORAGE_QUOTA_EXCEEDED ] );
+
+		// Stored by another version, or missing its tar: released, and null.
+		for ( const [ tar, stored ] of [[ new Blob( [ 'x' ] ), { v: 0, listing: [] } ], [ null, index ]] ) {
+
+			const entry = { file: async () => tar, json: async () => stored, release };
+			expect( await unpackTarGz( gz, { storage: stub( { open: async () => entry } ) } ) ).toBeNull();
+
+		}
+
+		expect( release ).toHaveBeenCalledTimes( 2 );
+
+	} );
+
+	it( 'ignores a tar index saved by another version', async () => {
+
+		await makeStorage();
+		const file = new File( [ makeTar( FILES ) ], 'scene.tar', { lastModified: 6 } );
+		expect( await saveTarIndex( file, storage, { v: 0, listing: [] } ) ).toBe( true );
+		expect( await loadTarIndex( file, storage ) ).toBeNull();
+		expect( await archiveLocks() ).toEqual( [] );
+
+	} );
+
 	it( 'saves and loads a plain tar index', async () => {
 
 		await makeStorage();
@@ -583,6 +669,64 @@ describe( 'ArchiveCache', () => {
 		expect( refused.area.remove ).not.toHaveBeenCalled();
 		expect( refused.issues.list ).toEqual( [] );
 		expect( refused.entry.release ).toHaveBeenCalledOnce();
+
+	} );
+
+	// A reopened stored scene reads its pictures from the archive again: an image as a slice it may read again later,
+	// the environment as bytes. One the archive no longer holds makes the stored scene unusable: dropped.
+	it( 'reads a stored scene\'s images back out of its archive', async () => {
+
+		await makeStorage();
+		const picture = ( path, loader ) => {
+
+			const t = new Texture();
+			t.userData[ ARCHIVE_PATH ] = path;
+			if ( loader ) t.userData[ ARCHIVE_LOADER ] = loader;
+			return t;
+
+		};
+
+		const geometry = new BufferGeometry();
+		geometry.setAttribute( 'position', new BufferAttribute( new Float32Array( 9 ), 3 ) );
+		const root = new Group();
+		root.add( new Mesh( geometry, new MeshPhysicalMaterial( { map: picture( 'tex/wood.png' ) } ) ) );
+		const encoded = encodeSceneGraph( root, { environment: picture( 'sky.exr', 'environment' ), stats: { environmentRotation: 1.5, triangleCount: 1 } } );
+		const writer = await storage.area( 'scenes' ).create( 'k' );
+		await writeSceneGraph( writer, encoded );
+		await writer.commit();
+
+		const bytes = { 'tex/wood.png': text( 'png' ), 'sky.exr': text( 'exr' ) };
+		const sourceOf = ( paths ) => ( {
+			listing: paths.map( ( path, i ) => ( { path, offset: i, size: 3 } ) ),
+			read: async ( path ) => bytes[ path ] ?? null,
+			slice: async ( path ) => new Blob( [ bytes[ path ] ] ),
+		} );
+		const images = [], skies = [];
+		const wood = new Texture();
+		const issues = new IssueLog();
+		const archives = new ArchiveImporter( { storage, _issues: issues } );
+		const open = ( paths ) => archives._loadStoredGraph( 'k', sourceOf( paths ), {
+			imageFromBytes: ( data, path, reread ) => ( images.push( { data, path, reread } ), wood ),
+			envFromBytes: ( data, path ) => ( skies.push( { data, path } ), new Texture() ),
+		} );
+		const stored = await open( Object.keys( bytes ) );
+
+		expect( [ stored.fromStorage, stored.environment.rotation, stored.environment.intensity, stored.triangleCount ] ).toEqual( [ true, 1.5, 1, 1 ] );
+		expect( images.map( ( i ) => i.path ) ).toEqual( [ 'tex/wood.png' ] );
+		expect( images[ 0 ].data ).toBeInstanceOf( Blob );
+		expect( await ( await images[ 0 ].reread() ).text() ).toBe( 'png' );
+		expect( skies.map( ( i ) => [ i.path, i.data ] ) ).toEqual( [[ 'sky.exr', bytes[ 'sky.exr' ] ]] );
+		let material = null;
+		stored.group.traverse( ( o ) => o.isMesh && ( material = o.material ) );
+		expect( material.map ).toBe( wood );
+		expect( issues.list ).toEqual( [] );
+
+		const warn = vi.spyOn( console, 'warn' ).mockImplementation( () => {} );
+		expect( await open( [ 'sky.exr' ] ).finally( () => warn.mockRestore() ) ).toBeNull();
+		expect( images ).toHaveLength( 1 );
+		expect( issues.list.map( ( i ) => i.code ) ).toEqual( [ ISSUE_CODES.STORAGE_ENTRY_CORRUPT ] );
+		await vi.waitFor( async () => expect( await storage.area( 'scenes' ).list() ).toEqual( [] ) );
+
 
 	} );
 

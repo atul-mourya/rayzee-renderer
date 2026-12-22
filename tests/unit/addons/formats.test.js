@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { decodersOnDemand } from '@/core/loaders/GLTFDecoders.js';
+import { getAssetConfig } from '@/core/AssetConfig.js';
 import { configurePlatform } from '@/core/Platform.js';
 import { XMLDOMParser } from '@/core/node/XMLDOMParser.js';
 import { zipSync, strToU8 } from 'three/addons/libs/fflate.module.js';
@@ -489,7 +490,7 @@ describe( 'glTF decoders on demand', () => {
 
 	};
 
-	const fakeLoader = () => {
+	const fakeLoader = ( renderer = null ) => {
 
 		const loader = {
 			dracoLoader: null, ktx2Loader: null, meshoptDecoder: null,
@@ -511,7 +512,7 @@ describe( 'glTF decoders on demand', () => {
 		};
 		loader.parse = vi.fn();
 		const parse = loader.parse;
-		return { loader: decodersOnDemand( loader, null ), parse };
+		return { loader: decodersOnDemand( loader, renderer ), parse };
 
 	};
 
@@ -577,6 +578,39 @@ describe( 'glTF decoders on demand', () => {
 			vi.unstubAllGlobals();
 
 		}
+
+	} );
+
+	it( 'points each decoder at the configured files and has KTX2 decode to plain RGBA', async () => {
+
+		// A renderer offering every compressed format still gets none: the material arrays are packed RGBA.
+		const renderer = { isWebGPURenderer: true, hasFeature: () => true };
+		const { loader, parse } = fakeLoader( renderer );
+		parse.mockImplementation( ( data, path, onLoad ) => onLoad( [ loader.dracoLoader, loader.ktx2Loader ] ) );
+		const [ draco, ktx2 ] = await parsed( loader, glb( { asset: { version: '2.0' }, extensionsUsed: [ 'KHR_draco_mesh_compression', 'KHR_texture_basisu' ] } ) );
+		draco.dispose();
+		ktx2.dispose();
+		const { dracoDecoderPath, ktx2TranscoderPath } = getAssetConfig();
+		expect( [ draco.decoderPaths.wasm, ktx2.transcoderPath ] ).toEqual( [ `${dracoDecoderPath}draco_decoder.wasm`, ktx2TranscoderPath ] );
+		expect( Object.values( ktx2.workerConfig ).filter( Boolean ) ).toEqual( [] );
+
+	} );
+
+	it( 'keeps a decoder the loader already has, and knows meshopt by either name', async () => {
+
+		const { loader, parse } = fakeLoader();
+		parse.mockImplementation( ( data, path, onLoad ) => onLoad() );
+		const own = { draco: {}, ktx2: {}, meshopt: {} };
+		Object.assign( loader, { dracoLoader: own.draco, ktx2Loader: own.ktx2, meshoptDecoder: own.meshopt } );
+		await parsed( loader, glb( {
+			asset: { version: '2.0' }, extensionsUsed: [ 'KHR_draco_mesh_compression', 'KHR_texture_basisu', 'EXT_meshopt_compression' ],
+		} ) );
+		expect( [ loader.setDRACOLoader, loader.setKTX2Loader, loader.setMeshoptDecoder ].map( ( f ) => f.mock.calls.length ) ).toEqual( [ 0, 0, 0 ] );
+
+		const khr = fakeLoader();
+		khr.parse.mockImplementation( ( data, path, onLoad ) => onLoad() );
+		await parsed( khr.loader, glb( { asset: { version: '2.0' }, extensionsUsed: [ 'KHR_meshopt_compression' ] } ) );
+		expect( khr.loader.meshoptDecoder?.supported ).toBeDefined();
 
 	} );
 
