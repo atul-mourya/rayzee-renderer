@@ -306,3 +306,89 @@ export function insidePolkaDot( s, t ) {
 	return ds * ds + dt * dt < radius * radius;
 
 }
+
+// ── pbrt-v4's solid textures (util/noise.cpp FBm, Turbulence; textures.h/.cpp) ────────────────
+
+const smoothStep = ( x, a, b ) => {
+
+	const t = clamp01( ( x - a ) / ( b - a ) );
+	return t * t * ( 3 - 2 * t );
+
+};
+
+// The octaves a footprint resolves: `len2` is the larger squared length of dp/dx and dp/dy (0 resolves all).
+const octavesFor = ( len2, maxOctaves ) => Math.min( maxOctaves, Math.max( 0, - 1 - Math.log2( len2 ) / 2 ) );
+
+/** pbrt's FBm: octaves of noise, each 1.99× the frequency and `omega`× the weight of the last, the last faded in. */
+export function fbm( x, y, z, len2, omega, maxOctaves ) {
+
+	const n = octavesFor( len2, maxOctaves ), whole = Math.floor( n );
+	let sum = 0, lambda = 1, o = 1;
+	for ( let i = 0; i < whole; i ++ ) {
+
+		sum += o * noise( lambda * x, lambda * y, lambda * z );
+		lambda *= F_199;
+		o *= omega;
+
+	}
+
+	return sum + o * smoothStep( n - whole, 0.3, 0.7 ) * noise( lambda * x, lambda * y, lambda * z );
+
+}
+
+/** pbrt's Turbulence (the `wrinkled` texture): FBm of |noise|, octaves past the footprint at their mean, 0.2. */
+export function turbulence( x, y, z, len2, omega, maxOctaves ) {
+
+	const n = octavesFor( len2, maxOctaves ), whole = Math.floor( n );
+	let sum = 0, lambda = 1, o = 1;
+	for ( let i = 0; i < whole; i ++ ) {
+
+		sum += o * Math.abs( noise( lambda * x, lambda * y, lambda * z ) );
+		lambda *= F_199;
+		o *= omega;
+
+	}
+
+	sum += o * lerp( smoothStep( n - whole, 0.3, 0.7 ), 0.2, Math.abs( noise( lambda * x, lambda * y, lambda * z ) ) );
+	for ( let i = whole; i < maxOctaves; i ++ ) {
+
+		sum += o * 0.2;
+		o *= omega;
+
+	}
+
+	return sum;
+
+}
+
+/** pbrt's `windy`: waves of six octaves, as high as three slow octaves of wind are strong there. */
+export function windy( x, y, z, len2 ) {
+
+	const F_01 = Math.fround( 0.1 );
+	return Math.abs( fbm( F_01 * x, F_01 * y, F_01 * z, F_01 * F_01 * len2, 0.5, 3 ) ) * fbm( x, y, z, len2, 0.5, 6 );
+
+}
+
+// pbrt's marble spline: 9 control points, 6 cubic segments.
+const MARBLE = [[ .58, .58, .6 ], [ .58, .58, .6 ], [ .58, .58, .6 ], [ .5, .5, .5 ], [ .6, .59, .58 ], [ .58, .58, .6 ], [ .58, .58, .6 ], [ .2, .2, .33 ], [ .58, .58, .6 ]]
+	.map( ( c ) => c.map( Math.fround ) );
+
+/** pbrt's `marble` colour (linear rgb, into `out`): bands along y, turned by FBm, through its spline at 1.5×. */
+export function marble( x, y, z, len2, { octaves = 8, omega = 0.5, scale = 1, variation = 0.2 } = {}, out = [ 0, 0, 0 ] ) {
+
+	x *= scale; y *= scale; z *= scale;
+	const m = y + variation * fbm( x, y, z, scale * scale * len2, omega, octaves );
+	let t = 0.5 + 0.5 * Math.sin( m );
+	const first = Math.min( Math.floor( t * 6 ), 5 );
+	t = t * 6 - first;
+	for ( let c = 0; c < 3; c ++ ) {
+
+		const [ p0, p1, p2, p3 ] = [ 0, 1, 2, 3 ].map( ( k ) => MARBLE[ first + k ][ c ] );
+		const a = lerp( t, p0, p1 ), b = lerp( t, p1, p2 ), d = lerp( t, p2, p3 );
+		out[ c ] = 1.5 * lerp( t, lerp( t, a, b ), lerp( t, b, d ) );
+
+	}
+
+	return out;
+
+}

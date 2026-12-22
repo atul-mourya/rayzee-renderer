@@ -25,18 +25,18 @@ import {
 } from 'three';
 import { blackbodyRGB, buildMaterial, illuminantRGB, pBool, pFloat, pString, peakBlackbodyRGB, resolveSpectrum, sampledEmissionRGB } from './PBRTMaterials.js';
 import { Volume, VolumeGrid, unifyGrids } from '../../../scene/Volumes.js';
-import { makeLayer, sampleLayer, layerMean, planBake, bakeRows, bakeResult, combineOf, namedScalars, productOf, mixOf, srgbToLinear, linearToSRGB, hasAlpha, generateUV, uvKey } from './PBRTTextureBake.js';
+import { makeLayer, sampleLayer, layerMean, planBake, bakeRows, bakeResult, combineOf, namedScalars, productOf, mixOf, srgbToLinear, linearToSRGB, hasAlpha, generateUV, uvKey, dilate, srgbByte } from './PBRTTextureBake.js';
 import BakeWorker from './BakeWorker.js?worker&inline';
 import MaterialXBakeWorker from '../usd/MaterialXBakeWorker.js?worker&inline';
 import { loopSubdivide, refineMesh, displaceRefined } from './LoopSubdivision.js';
-import { approximated, param } from './PBRTParser.js';
+import { approximated, param, SOLID_TEXTURES } from './PBRTParser.js';
 import { octahedralToEquirect, SRGB_TO_LINEAR } from './EqualAreaOctahedral.js';
 import { tessellateCurve, tessellateCurves, tessellateCurvesAcross } from './PBRTCurves.js';
 import CurveWorker from './CurveWorker.js?worker&inline';
 import RefineWorker from './RefineWorker.js?worker&inline';
 import PtexWorker from './PtexWorker.js?worker&inline';
 import { readPtexInfo, readPtexBlocks, planPtexPages, writePtexFile, ptexUV, ptexPower, ptexLinear } from './Ptex.js';
-import { createWorker, hardwareThreads, hasWorkers } from '../../../Platform.js';
+import { createWorker, hardwareThreads, hasWorkers, timeSlicer } from '../../../Platform.js';
 import * as M from './PBRTMath.js';
 import { packUnitAttribute, computeInstanceBoundingBoxes } from '../../../scene/GeometryExtractor.js';
 import { holdImages, releaseImages, setImageReader } from '../../../materials/TextureCreator.js';
@@ -192,7 +192,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 56;
+export const PBRT_BUILD_REVISION = 57;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -847,6 +847,18 @@ const BILERP_TEXELS = 64;
 // A baked dots texture's texels along one of its cells, and at most along a side: its pattern repeats only every 256 cells.
 const DOT_TEXELS = 32;
 const DOTS_MAX_TEXELS = 2048;
+// A solid texture baked onto a shape: texels along a side at most and at least, rings filled past its uv charts' edges, and
+// shapes a texture at most (later ones take its mean).
+const SOLID_TEXELS = 1024;
+const SOLID_MIN_TEXELS = 64;
+const SOLID_PAD = 4;
+const SOLID_SHAPES = 32;
+// Rows drawn between two looks at the time slice.
+const SOLID_ROWS = 16;
+// A bake over the shape's own uvs.
+const SOLID_MAPPING = { su: 1, sv: 1, du: 0, dv: 0, uv: null };
+// Texture classes that read a texture input as its mean.
+const MEAN_INPUTS = new Set( [ 'checkerboard', 'bilerp', 'dots' ] );
 
 // `colorAt( s, t )` (linear RGB) over a w × h grid as sRGB bytes, bottom row first, clamped as pbrt clamps an albedo.
 function rasterize( width, height, colorAt ) {
@@ -862,6 +874,75 @@ function rasterize( width, height, colorAt ) {
 	}
 
 	return data;
+
+}
+
+/**
+ * Rows r0 → r1 of a mesh's size × size bake over its uvs (bottom row first), drawing the triangles `tris` (index offsets):
+ * each texel a triangle covers `f` at the point there, `toTexture` × the mesh's own position, with the footprint of one
+ * texel along u and v as pbrt's FBm takes it (`len2`, its larger squared length), so a bake keeps the octaves it can hold.
+ * `covered` marks a texel 1 drawn on a triangle's edge, 2 inside one.
+ * @returns {number} texels drawn again where one of the triangles has them inside: uvs over each other
+ */
+function bakeSolidRows( f, { P, I, UV }, tris, toTexture, size, channels, r0, r1, values, covered ) {
+
+	const m = toTexture, out = [ 0, 0, 0 ];
+	const corner = ( i, k ) => m[ k ] * P[ 3 * i ] + m[ 4 + k ] * P[ 3 * i + 1 ] + m[ 8 + k ] * P[ 3 * i + 2 ] + m[ 12 + k ];
+	const pa = [ 0, 0, 0 ], pb = [ 0, 0, 0 ], pc = [ 0, 0, 0 ];
+	let overlaps = 0;
+	for ( const t of tris ) {
+
+		const a = I[ t ], b = I[ t + 1 ], c = I[ t + 2 ];
+		const ua = UV[ 2 * a ], va = UV[ 2 * a + 1 ], ub = UV[ 2 * b ], vb = UV[ 2 * b + 1 ], uc = UV[ 2 * c ], vc = UV[ 2 * c + 1 ];
+		const area = ( ub - ua ) * ( vc - va ) - ( uc - ua ) * ( vb - va );
+		if ( ! ( Math.abs( area ) > 1e-12 ) ) continue;
+		const x0 = Math.max( 0, Math.floor( Math.min( ua, ub, uc ) * size - 0.5 ) ), x1 = Math.min( size - 1, Math.ceil( Math.max( ua, ub, uc ) * size - 0.5 ) );
+		const y0 = Math.max( r0, Math.floor( Math.min( va, vb, vc ) * size - 0.5 ) ), y1 = Math.min( r1 - 1, Math.ceil( Math.max( va, vb, vc ) * size - 0.5 ) );
+		if ( y0 > y1 ) continue;
+		for ( let k = 0; k < 3; k ++ ) {
+
+			pa[ k ] = corner( a, k );
+			pb[ k ] = corner( b, k );
+			pc[ k ] = corner( c, k );
+
+		}
+
+		// dp/du and dp/dv in the texture's space, a texel's worth.
+		const du1 = ub - ua, dv1 = vb - va, du2 = uc - ua, dv2 = vc - va;
+		let lu = 0, lv = 0;
+		for ( let k = 0; k < 3; k ++ ) {
+
+			const e1 = pb[ k ] - pa[ k ], e2 = pc[ k ] - pa[ k ];
+			lu += ( ( e1 * dv2 - e2 * dv1 ) / area ) ** 2;
+			lv += ( ( e2 * du1 - e1 * du2 ) / area ) ** 2;
+
+		}
+
+		const len2 = Math.max( lu, lv ) / ( size * size );
+		for ( let y = y0; y <= y1; y ++ ) {
+
+			const v = ( y + 0.5 ) / size;
+			for ( let x = x0; x <= x1; x ++ ) {
+
+				const u = ( x + 0.5 ) / size;
+				const wb = ( ( u - ua ) * ( vc - va ) - ( uc - ua ) * ( v - va ) ) / area;
+				const wc = ( ( ub - ua ) * ( v - va ) - ( u - ua ) * ( vb - va ) ) / area;
+				const wa = 1 - wb - wc;
+				if ( wa < - 1e-6 || wb < - 1e-6 || wc < - 1e-6 ) continue;
+				f( wa * pa[ 0 ] + wb * pb[ 0 ] + wc * pc[ 0 ], wa * pa[ 1 ] + wb * pb[ 1 ] + wc * pc[ 1 ], wa * pa[ 2 ] + wb * pb[ 2 ] + wc * pc[ 2 ], len2, out );
+				const texel = y * size + x, inside = Math.min( wa, wb, wc ) > 1e-5 ? 2 : 1;
+				// Neighbours share the texels on their common edge; one inside another is a second layer.
+				if ( covered[ texel ] && ( inside === 2 || covered[ texel ] === 2 ) ) overlaps ++;
+				covered[ texel ] = Math.max( covered[ texel ], inside );
+				for ( let k = 0; k < channels; k ++ ) values[ channels * texel + k ] = out[ k ];
+
+			}
+
+		}
+
+	}
+
+	return overlaps;
 
 }
 
@@ -1119,6 +1200,9 @@ export class PBRTSceneBuilder {
 		this._mediumWarnings = new Set();
 		this._alphaMaterials = new Map(); // material -> Map(alpha texture name or #value -> Promise<material>)
 		this._mappings = new Map(); // texture name -> its textureMapping()
+		this._solidMeans = new Map(); // solid texture def -> its mean rgb
+		this._solidValues = new WeakMap(); // a solid texture's map for one shape -> its values, unclamped (bake layers, heights)
+		this._solidWarnings = new Set();
 		this._oneUVSets = new WeakMap(); // material -> itself, or its maps read in one uv set
 		this._uvWarnings = new Set();
 		this._faceIndices = new WeakMap(); // geometry -> its triangles' Ptex face ids
@@ -1197,6 +1281,7 @@ export class PBRTSceneBuilder {
 
 		this.ir = ir;
 		this._splitDirectionMix( ir );
+		this._bakeSolidShapes( ir );
 		// Built again for their moving placements, so freed and accounted for only at the end.
 		this._keepShapes = new Set();
 		for ( const { name } of ir.animatedInstances ?? [] ) for ( const shape of ir.objects.get( name ) ?? [] ) {
@@ -1267,9 +1352,11 @@ export class PBRTSceneBuilder {
 			}
 
 			const [ geometry, surface ] = await Promise.all( [
-				this._batches && ! shape.shared && ! this._geometryCache.has( shape ) ? this._createGeometry( shape ) : this._buildGeometry( shape ),
+				this._batches && ! shape.shared && ! shape.solidBake && ! this._geometryCache.has( shape ) ? this._createGeometry( shape ) : this._buildGeometry( shape ),
 				this._getMaterial( shape )
 			] );
+			// Built through the cache only so its solid textures bake on the geometry it is drawn with.
+			if ( shape.solidBake ) this._geometryCache.delete( shape );
 			if ( ! geometry ) continue;
 			const sharedMaterial = shape.areaLight ? this._poweredMaterial( shape, geometry, surface ) : surface;
 
@@ -3272,6 +3359,347 @@ export class PBRTSceneBuilder {
 
 	}
 
+	/**
+	 * pbrt's solid textures (fbm, wrinkled, windy, marble) are functions of the surface's point in space. A shape whose
+	 * material reads one, directly or through the textures it names, gets a copy of that material reading copies of
+	 * those textures made for it (`solidOf`), each baked into the shape's uvs when it is built (_solidTexture); an
+	 * object's shape as its first placement has it. Past SOLID_SHAPES shapes a texture, under a mix material's two, and
+	 * on a shape it cannot be baked onto, the texture is its mean. @private
+	 */
+	_bakeSolidShapes( ir ) {
+
+		const textures = ir.namedTextures;
+		if ( ! [ ...textures.values() ].some( ( def ) => SOLID_TEXTURES.has( def.class ) ) ) return;
+
+		// Whether a texture reads a solid one, itself or through the textures it names.
+		const solid = new Map();
+		const readsSolid = ( name, seen = new Set() ) => {
+
+			if ( solid.has( name ) ) return solid.get( name );
+			const def = textures.get( name );
+			if ( ! def || seen.has( name ) ) return false;
+			seen.add( name );
+			// The 2D procedurals read a texture input as its mean: a copy per shape would bake for nothing.
+			const result = SOLID_TEXTURES.has( def.class ) || ( ! MEAN_INPUTS.has( def.class ) && Object.values( def.params ).some( ( p ) => p?.type === 'texture' && readsSolid( p.value[ 0 ], seen ) ) );
+			solid.set( name, result );
+			return result;
+
+		};
+
+		const bakes = new Map();
+		let copies = 0;
+		const forShape = ( shape, transform ) => {
+
+			const made = new Map();
+			const rename = ( name ) => {
+
+				if ( made.has( name ) ) return made.get( name );
+				const def = textures.get( name );
+				let out = name;
+				if ( SOLID_TEXTURES.has( def.class ) ) {
+
+					const count = bakes.get( name ) ?? 0;
+					if ( count < SOLID_SHAPES ) {
+
+						bakes.set( name, count + 1 );
+						out = `${name}\0solid${copies ++}`;
+						textures.set( out, { ...def, solidOf: { shape, transform } } );
+
+					}
+
+				} else {
+
+					const params = renamed( def.params );
+					if ( params !== def.params ) {
+
+						out = `${name}\0solid${copies ++}`;
+						textures.set( out, { ...def, params } );
+
+					}
+
+				}
+
+				made.set( name, out );
+				return out;
+
+			};
+
+			const renamed = ( params ) => {
+
+				let out = params;
+				for ( const [ key, p ] of Object.entries( params ) ) {
+
+					if ( p?.type !== 'texture' || ! readsSolid( p.value[ 0 ] ) ) continue;
+					const name = rename( p.value[ 0 ] );
+					if ( name === p.value[ 0 ] ) continue;
+					if ( out === params ) out = { ...params };
+					out[ key ] = { ...p, value: [ name ] };
+
+				}
+
+				return out;
+
+			};
+
+			const params = shape.material?.params && renamed( shape.material.params );
+			if ( params && params !== shape.material.params ) {
+
+				shape.material = { ...shape.material, params };
+				shape.solidBake = true;
+
+			}
+
+			// A shape's own cut-out too; its displacement, read while its geometry is built, keeps the mean.
+			const alpha = shape.params?.alpha;
+			if ( alpha?.type === 'texture' && readsSolid( alpha.value[ 0 ] ) ) {
+
+				const name = rename( alpha.value[ 0 ] );
+				if ( name !== alpha.value[ 0 ] ) {
+
+					shape.params = { ...shape.params, alpha: { ...alpha, value: [ name ] } };
+					shape.solidBake = true;
+
+				}
+
+			}
+
+		};
+
+		for ( const shape of ir.shapes ) if ( shape ) forShape( shape, shape.ctm ?? M.identity() );
+		for ( const [ name, template ] of ir.objects ) {
+
+			const list = ir.instances?.get( name );
+			const moving = ( ir.animatedInstances ?? [] ).find( ( placed ) => placed.name === name );
+			const first = list?.count ? Array.from( list.matrices.subarray( 0, 16 ) ) : moving ? Array.from( moving.motion.matrices.subarray( 0, 16 ) ) : null;
+			const placements = ( list?.count ?? 0 ) + ( ir.animatedInstances ?? [] ).filter( ( placed ) => placed.name === name ).length;
+			if ( placements === 0 ) continue;
+			for ( const shape of template ) {
+
+				forShape( shape, M.multiply( first, shape.relativeCTM || shape.ctm || M.identity() ) );
+				if ( shape.solidBake && placements > 1 ) this._solidWarn( `object "${name}": its solid textures are baked as its first of ${placements} placements has them` );
+
+			}
+
+		}
+
+	}
+
+	/** A warning once. @private */
+	_solidWarn( message ) {
+
+		if ( this._solidWarnings.has( message ) ) return;
+		this._solidWarnings.add( message );
+		this.warn( message );
+
+	}
+
+	/** A solid texture as a function of a point in its space and the footprint there (FBm's `len2`), into `out`. @private */
+	_solidFunction( def ) {
+
+		const p = def.params;
+		if ( def.class === 'windy' ) return ( x, y, z, len2, out ) => {
+
+			out[ 0 ] = out[ 1 ] = out[ 2 ] = M.windy( x, y, z, len2 );
+
+		};
+
+		const octaves = Math.max( 0, Math.round( pFloat( p, 'octaves', 8 ) ) ), omega = pFloat( p, 'roughness', 0.5 );
+		switch ( def.class ) {
+
+			case 'fbm': return ( x, y, z, len2, out ) => {
+
+				out[ 0 ] = out[ 1 ] = out[ 2 ] = M.fbm( x, y, z, len2, omega, octaves );
+
+			};
+
+			case 'wrinkled': return ( x, y, z, len2, out ) => {
+
+				out[ 0 ] = out[ 1 ] = out[ 2 ] = M.turbulence( x, y, z, len2, omega, octaves );
+
+			};
+
+			default: {
+
+				const options = { octaves, omega, scale: pFloat( p, 'scale', 1 ), variation: pFloat( p, 'variation', 0.2 ) };
+				return ( x, y, z, len2, out ) => M.marble( x, y, z, len2, options, out );
+
+			}
+
+		}
+
+	}
+
+	/** A solid texture's mean, over 4,096 points of a 16-unit cube of its space at full detail. @private */
+	_solidMean( def ) {
+
+		let mean = this._solidMeans.get( def );
+		if ( mean ) return mean;
+		const f = this._solidFunction( def ), out = [ 0, 0, 0 ], sum = [ 0, 0, 0 ];
+		const n = 4096;
+		for ( let i = 0; i < n; i ++ ) {
+
+			// Points of the R3 sequence (Roberts): even over the cube, the same every build.
+			f( 16 * ( ( 0.5 + 0.8191725134 * i ) % 1 ), 16 * ( ( 0.5 + 0.6710436067 * i ) % 1 ), 16 * ( ( 0.5 + 0.5497004779 * i ) % 1 ), 0, out );
+			for ( let c = 0; c < 3; c ++ ) sum[ c ] += out[ c ];
+
+		}
+
+		mean = sum.map( ( v ) => v / n );
+		this._solidMeans.set( def, mean );
+		return mean;
+
+	}
+
+	/**
+	 * A solid texture made for one shape (`solidOf`) baked into the shape's uvs: each texel its point's value, the octaves
+	 * those texels resolve, texels no triangle covers its mean. Null, reported, for a shape without uvs or whose uvs leave
+	 * the unit square or lie over each other (_solidMean then). @private
+	 */
+	async _solidTexture( name, def ) {
+
+		const { shape, transform } = def.solidOf;
+		const label = `texture "${name.slice( 0, name.indexOf( '\0' ) )}": ${def.class}`;
+		const geometry = await this._buildGeometry( shape );
+		const P = geometry?.getAttribute( 'position' )?.array, UV = geometry?.getAttribute( 'uv' )?.array;
+		if ( ! P || ! UV ) {
+
+			this._solidWarn( `${label} on a shape without uvs is its mean` );
+			return null;
+
+		}
+
+		const I = geometry.index?.array ?? Uint32Array.from( { length: P.length / 3 }, ( _, i ) => i );
+		const toTexture = M.multiply( M.invert( def.ctm ?? M.identity() ), transform );
+		// A uv takes one point of the surface only inside the unit square, and only where no other triangle has it.
+		for ( let i = 0; i < UV.length; i ++ ) if ( ! ( UV[ i ] >= - 1e-4 && UV[ i ] <= 1 + 1e-4 ) ) {
+
+			this._solidWarn( `${label} on a shape whose uvs leave the unit square is its mean` );
+			return null;
+
+		}
+
+		// The uv area, and the area in the texture's space.
+		let layers = 0, area = 0;
+		const e1 = [ 0, 0, 0 ], e2 = [ 0, 0, 0 ];
+		for ( let t = 0; t < I.length; t += 3 ) {
+
+			const a = I[ t ], b = I[ t + 1 ], c = I[ t + 2 ];
+			layers += Math.abs( ( UV[ 2 * b ] - UV[ 2 * a ] ) * ( UV[ 2 * c + 1 ] - UV[ 2 * a + 1 ] ) - ( UV[ 2 * c ] - UV[ 2 * a ] ) * ( UV[ 2 * b + 1 ] - UV[ 2 * a + 1 ] ) ) / 2;
+			for ( let k = 0; k < 3; k ++ ) {
+
+				const along = ( i, j ) => toTexture[ k ] * ( P[ 3 * j ] - P[ 3 * i ] ) + toTexture[ 4 + k ] * ( P[ 3 * j + 1 ] - P[ 3 * i + 1 ] ) + toTexture[ 8 + k ] * ( P[ 3 * j + 2 ] - P[ 3 * i + 2 ] );
+				e1[ k ] = along( a, b );
+				e2[ k ] = along( a, c );
+
+			}
+
+			area += Math.hypot( e1[ 1 ] * e2[ 2 ] - e1[ 2 ] * e2[ 1 ], e1[ 2 ] * e2[ 0 ] - e1[ 0 ] * e2[ 2 ], e1[ 0 ] * e2[ 1 ] - e1[ 1 ] * e2[ 0 ] ) / 2;
+
+		}
+
+		const overlapped = () => {
+
+			this._solidWarn( `${label} on a shape whose uvs lie over each other is its mean` );
+			return null;
+
+		};
+
+		if ( ! ( layers > 0 ) ) return overlapped();
+		if ( layers > 1.001 ) return overlapped();
+
+		// Two texels a cycle of the finest octave, its frequency 1.99 ^ ( octaves − 1 ) (marble's × its scale), across the
+		// texture's length a uv unit spans.
+		const p = def.params;
+		const octaves = def.class === 'windy' ? 6 : Math.max( 1, Math.round( pFloat( p, 'octaves', 8 ) ) );
+		const finest = 1.99 ** ( octaves - 1 ) * ( def.class === 'marble' ? Math.abs( pFloat( p, 'scale', 1 ) ) : 1 );
+		const want = 2 * finest * Math.sqrt( area / layers );
+		const size = Math.min( SOLID_TEXELS, Math.max( SOLID_MIN_TEXELS, 2 ** Math.ceil( Math.log2( want || 1 ) ) ) );
+		const f = this._solidFunction( def ), channels = def.class === 'marble' ? 3 : 1;
+		const values = new Float32Array( size * size * channels ), covered = new Uint8Array( size * size );
+
+		// Each triangle in the bands of rows it reaches, so a band looks at its own.
+		const bands = Array.from( { length: Math.ceil( size / SOLID_ROWS ) }, () => [] );
+		for ( let t = 0; t < I.length; t += 3 ) {
+
+			const v0 = Math.min( UV[ 2 * I[ t ] + 1 ], UV[ 2 * I[ t + 1 ] + 1 ], UV[ 2 * I[ t + 2 ] + 1 ] );
+			const v1 = Math.max( UV[ 2 * I[ t ] + 1 ], UV[ 2 * I[ t + 1 ] + 1 ], UV[ 2 * I[ t + 2 ] + 1 ] );
+			const b0 = Math.max( 0, Math.floor( ( v0 * size - 0.5 ) / SOLID_ROWS ) ), b1 = Math.min( bands.length - 1, Math.floor( ( v1 * size - 0.5 ) / SOLID_ROWS ) );
+			for ( let b = b0; b <= b1; b ++ ) bands[ b ].push( t );
+
+		}
+
+		const slice = timeSlicer();
+		let overlaps = 0;
+		for ( let b = 0; b < bands.length; b ++ ) {
+
+			const wait = slice();
+			if ( wait ) await wait;
+			overlaps += bakeSolidRows( f, { P, I, UV }, bands[ b ], toTexture, size, channels, b * SOLID_ROWS, Math.min( size, ( b + 1 ) * SOLID_ROWS ), values, covered );
+
+		}
+
+		let count = 0;
+		for ( let t = 0; t < covered.length; t ++ ) if ( covered[ t ] ) count ++;
+		// A few at corners where rounding puts a texel inside two triangles; more, and uvs lie over each other (mirrored).
+		if ( count === 0 || overlaps > 0.01 * count ) return overlapped();
+		dilate( values, covered, size, channels, SOLID_PAD );
+		// The rest its mean, so a mean or range read from the map is the surface's.
+		const mean = [ 0, 0, 0 ];
+		count = 0;
+		for ( let t = 0; t < covered.length; t ++ ) if ( covered[ t ] ) {
+
+			for ( let c = 0; c < channels; c ++ ) mean[ c ] += values[ channels * t + c ];
+			count ++;
+
+		}
+
+		for ( let t = 0; t < covered.length; t ++ ) if ( ! covered[ t ] ) for ( let c = 0; c < channels; c ++ ) values[ channels * t + c ] = mean[ c ] / count;
+		const data = new Uint8Array( size * size * 4 );
+		for ( let t = 0; t < size * size; t ++ ) {
+
+			for ( let c = 0; c < 3; c ++ ) data[ 4 * t + c ] = srgbByte( values[ channels * t + ( channels === 3 ? c : 0 ) ] );
+			data[ 4 * t + 3 ] = 255;
+
+		}
+
+		const texture = bakedTexture( { data, width: size, height: size, mapping: SOLID_MAPPING } );
+		this._solidValues.set( texture, { values, size, channels } );
+		return { texture };
+
+	}
+
+	/**
+	 * A solid texture baked for a shape read as a bump's height, unclamped: `{ map, distance }`, the map stretched over its
+	 * values' range, which `distance` (scene units, `scale` folded in) spans. Null when it was not baked. @private
+	 */
+	async _solidHeight( name, distance ) {
+
+		const texture = ( await this._resolveNamedTexture( name ) )?.texture;
+		const baked = texture && this._solidValues.get( texture );
+		if ( ! baked ) return null;
+		const { values, size, channels } = baked;
+		let low = Infinity, high = - Infinity;
+		for ( let t = 0; t < values.length; t += channels ) {
+
+			low = Math.min( low, values[ t ] );
+			high = Math.max( high, values[ t ] );
+
+		}
+
+		if ( ! ( high > low ) ) return null;
+		const data = new Uint8Array( size * size * 4 );
+		for ( let t = 0; t < size * size; t ++ ) {
+
+			data[ 4 * t ] = data[ 4 * t + 1 ] = data[ 4 * t + 2 ] = Math.round( 255 * ( values[ channels * t ] - low ) / ( high - low ) );
+			data[ 4 * t + 3 ] = 255;
+
+		}
+
+		const map = bakedTexture( { data, width: size, height: size, mapping: SOLID_MAPPING }, { srgb: false } );
+		return { map, distance: distance * ( high - low ) };
+
+	}
+
 	async _surfaceMaterial( shape ) {
 
 		// Cache by (material, areaLight) object identity — many shapes share a
@@ -3888,6 +4316,16 @@ export class PBRTSceneBuilder {
 
 			result = await this._proceduralTexture( name, def );
 
+		} else if ( SOLID_TEXTURES.has( def.class ) ) {
+
+			result = def.solidOf ? await this._solidTexture( name, def ) : null;
+			if ( ! result ) {
+
+				if ( ! def.solidOf ) this._solidWarn( `texture "${name}": ${def.class} is its mean where it is not baked onto a shape (past ${SOLID_SHAPES} shapes, a mix material's two, a shape's displacement, a 2D texture's input)` );
+				result = { constant: this._solidMean( def ) };
+
+			}
+
 		} else if ( def.class === 'scale' ) {
 
 			// Scale = inner_texture * scale_factor. Resolve the inner (recursively if
@@ -4349,6 +4787,13 @@ export class PBRTSceneBuilder {
 
 		}
 
+		if ( def?.solidOf ) {
+
+			const bump = await this._solidHeight( name, distance );
+			if ( bump ) return bump;
+
+		}
+
 		if ( def?.class !== 'imagemap' ) {
 
 			const map = await this._floatMap( params, [ key ], ( [ height ] ) => height, 'height' );
@@ -4491,6 +4936,17 @@ export class PBRTSceneBuilder {
 	// A texture already built for a material (an image or a bake) as a layer, in the mapping it carries; null for one
 	// turned or sheared by its own matrix.
 	async _textureLayer( texture, channels ) {
+
+		// A solid texture's own values, not its map's: fbm and windy go below 0, which a mix's amount or a scale follows.
+		const solid = this._solidValues.get( texture );
+		if ( solid ) {
+
+			// Kept with the build's layers: a bake reading one does not count it as made for that bake alone.
+			const key = `solid\0${texture.uuid}\0${channels}`;
+			if ( ! this._layers.has( key ) ) this._layers.set( key, makeLayer( { data: solid.values, width: solid.size, height: solid.size, channels: solid.channels, topDown: false }, { channels, mapping: SOLID_MAPPING } ) );
+			return this._layers.get( key );
+
+		}
 
 		const m = texture.matrixAutoUpdate === false ? texture.matrix.elements : null;
 		if ( m && ( m[ 1 ] !== 0 || m[ 3 ] !== 0 ) ) return null;

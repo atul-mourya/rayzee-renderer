@@ -317,7 +317,25 @@ subtree per element, and the whole thing rarely fits: Moana is 29 GB unpacked.
   under a copy of the material (`_splitDirectionMix`): exact on kroken's magazines (cover on top, printed spines on the
   sides; they were plain grey), a hard edge where faces turn (reported approximated). An object's shapes split as its
   placements turn them, one split for all (placements that disagree, or a second directionmix of another direction on
-  the same material, are reported approximated); other shapes keep the old warning. `dots` is not supported. ⚠️ `material.clone()` drops the engine's own
+  the same material, are reported approximated); other shapes keep the old warning.
+  The solid textures `fbm`, `wrinkled`, `windy` and `marble` (pbrt-v4 FBm, Turbulence and the textures over them, in
+  `PBRTMath.js`: equal to pbrt's float code within 2e-6 at 3,000 points) are functions of a point in the space the
+  Texture was declared in. A shape whose material reads one, itself or through `scale` / `mix` textures, gets a copy of
+  the material reading copies of those textures made for it (`_bakeSolidShapes`), each baked into the shape's uvs when it
+  is built (`_solidTexture`): a texel the texture at its point, at the octaves its own footprint resolves (pbrt's
+  antialiasing, so a coarse bake keeps what it can hold), two texels a cycle of the finest octave, 64² to 1024². The
+  bake keeps its values unclamped for what reads it (`_solidValues`): fbm goes below 0 and a mix's amount follows it past
+  its first colour, as pbrt's does; a bump stretches them over the map's 8 bits. Texels no triangle covers take the
+  drawn ones' mean, so a mean or range read from the map is the surface's. A uv holds one point only inside the unit
+  square and under one triangle: a shape whose uvs leave the square, or lie over each other (more than 1 % of its
+  texels inside two triangles: mirrored halves), is not baked. An object's shape is baked as its first placement has it
+  (reported where there are more; an object never placed takes no bake), and a shape's own `alpha` is baked with it.
+  The texture's mean, reported: such shapes, a shape without uvs, a mix material's two, a shape's `displacement` (read
+  while its geometry is built, before a bake could see it), a 2D procedural's input, and shapes past the first 32 a
+  texture. `bench:pbrt -- --scenes
+  bench/pbrt/materials.json`: marble-floor 1.000 of pbrt, FLIP 0.005; wrinkled-bump 1.004, FLIP 0.030; fbm-mix-floor
+  0.99–1.01 by region (red 1.08: a mix below its first colour goes negative, and pbrt clamps it a wavelength at a time),
+  FLIP 0.11. ⚠️ `material.clone()` drops the engine's own
   properties (diffuse transmission, subsurface): use `cloneMaterial`. Bump `PBRT_BUILD_REVISION` with any of this, or a
   stored graph of the old build comes back.
 - **Ptex** (`pbrt/Ptex.js`, `PtexWorker.js`): Disney's per-face textures — every face of a mesh has its own texels, found

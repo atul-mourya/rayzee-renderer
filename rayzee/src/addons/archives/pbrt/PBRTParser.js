@@ -91,6 +91,9 @@ const NUMERIC_STORAGE = {
 let current = null;
 const scopes = new Map();
 
+// pbrt's textures over a point in space (TextureMapping3D: the point in the space the Texture was declared in).
+export const SOLID_TEXTURES = new Set( [ 'fbm', 'wrinkled', 'windy', 'marble' ] );
+
 /** A directive's parameter, counted as used: every translator reads through this, as pbrt-v4's lookups mark theirs. */
 export function param( params, name ) {
 
@@ -1041,7 +1044,7 @@ export class PBRTParser {
 				const texClass = this._expectString( 'Texture class' ); // imagemap | scale | ...
 				const params = this._withAttributes( 'texture', this._parseParams() );
 				const def = { dataType, class: texClass, params };
-				if ( this._str( params.mapping, 'uv' ) !== 'uv' || texClass === 'directionmix' ) def.ctm = this._ctmSnapshot();
+				if ( this._str( params.mapping, 'uv' ) !== 'uv' || texClass === 'directionmix' || SOLID_TEXTURES.has( texClass ) ) def.ctm = this._ctmSnapshot();
 				this.ir.namedTextures.set( texName, def );
 				break;
 

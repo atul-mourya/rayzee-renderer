@@ -1,0 +1,13 @@
+LookAt 0 -3 4  0 0 0  0 0 1
+Camera "perspective" "float fov" 45
+Film "rgb" "integer xresolution" 200 "integer yresolution" 200 "string filename" "out.exr"
+Integrator "volpath" "integer maxdepth" 5
+WorldBegin
+LightSource "infinite" "rgb L" [ 0.8 0.8 0.8 ]
+AttributeBegin
+  Rotate 30 0 0 1
+  Texture "stone" "spectrum" "marble" "float scale" 2.5 "float variation" 0.6
+AttributeEnd
+Material "diffuse" "texture reflectance" "stone"
+Shape "trianglemesh" "point3 P" [ -3 -3 0  3 -3 0  3 3 0  -3 3 0 ] "integer indices" [ 0 1 2 0 2 3 ]
+  "point2 uv" [ 0 0  1 0  1 1  0 1 ]

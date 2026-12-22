@@ -13,7 +13,7 @@ import {
 } from 'three';
 import { cloneMaterial, lensEffects } from '../pbrt/PBRTSceneBuilder.js';
 import { mixMaterials } from '../pbrt/PBRTMaterials.js';
-import { srgbByte } from '../pbrt/PBRTTextureBake.js';
+import { dilate, srgbByte } from '../pbrt/PBRTTextureBake.js';
 import { compileGraph, nodeInputs, imageSampler, bakeGraphRows, bakeMeshRows, packGraph, simplifyGraph } from './MaterialXGraph.js';
 import { timeSlicer } from '../../../Platform.js';
 
@@ -286,46 +286,6 @@ function invertAffine( m ) {
 	return [ a, b, - ( a * m[ 2 ] + b * m[ 5 ] ), d, e, - ( d * m[ 2 ] + e * m[ 5 ] ) ];
 
 }
-
-// Texels no triangle covers take the mean of their covered neighbours, `passes` rings out from each chart, so a
-// bilinear lookup at a chart's edge does not reach the background.
-function dilate( values, covered, size, channels, passes ) {
-
-	const next = new Uint8Array( covered.length );
-	for ( let pass = 0; pass < passes; pass ++ ) {
-
-		next.set( covered );
-		let grew = false;
-		for ( let y = 0; y < size; y ++ ) for ( let x = 0; x < size; x ++ ) {
-
-			const t = y * size + x;
-			if ( covered[ t ] ) continue;
-			let count = 0;
-			for ( const [ dx, dy ] of NEIGHBOURS ) {
-
-				const nx = x + dx, ny = y + dy;
-				if ( nx < 0 || ny < 0 || nx >= size || ny >= size || ! covered[ ny * size + nx ] ) continue;
-				const s = ny * size + nx;
-				for ( let k = 0; k < channels; k ++ ) values[ channels * t + k ] += values[ channels * s + k ];
-				count ++;
-
-			}
-
-			if ( ! count ) continue;
-			for ( let k = 0; k < channels; k ++ ) values[ channels * t + k ] /= count;
-			next[ t ] = 1;
-			grew = true;
-
-		}
-
-		covered.set( next );
-		if ( ! grew ) break;
-
-	}
-
-}
-
-const NEIGHBOURS = [[ 1, 0 ], [ - 1, 0 ], [ 0, 1 ], [ 0, - 1 ]];
 
 // A setting's type from its USD attribute's (MaterialX's type names), and the types a setting can be.
 const MTLX_USD_TYPES = {

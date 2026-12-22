@@ -205,9 +205,8 @@
 - [ ] **Displacement past the cap**: a `plymesh`'s displacement is diced at load as pbrt does (2026-11-20), but kroken's
   ten meshes each pass `displacementTriangles` (1M; pbrt makes 4–54M) and are diced coarser: the carpet at 0.89 cm for
   pbrt's 0.1. The detail lost could go back as a bump map from the same texture.
-- [ ] **Texture classes**: `fbm`, `wrinkled`, `windy`, `marble` (3D procedural);
-  `directionmix` on shapes other than triangle meshes (plymesh, bilinear patches, quadrics) and nested in `scale` /
-  `mix` textures. 2D `checkerboard` and `bilerp` are baked since 2026-10-05, `dots` since
+- [ ] **Texture classes**: `directionmix` on shapes other than triangle meshes (plymesh, bilinear patches, quadrics) and
+  nested in `scale` / `mix` textures. 2D `checkerboard` and `bilerp` are baked since 2026-10-05, `dots` since
   2026-11-27 (over one uv tile; pbrt's Perlin noise is in `PBRTMath.js` now, for the 3D ones too).
 - [ ] **Mix material**: colours, clear coat, roughness and metalness follow the amount texture (baked per texel); the
   surface stays the mean where either material has a roughness, metalness or coat map of its own, and IOR,

@@ -1,0 +1,19 @@
+LookAt 0 -4 1.2  0 0 0.2  0 0 1
+Camera "perspective" "float fov" 35
+Film "rgb" "integer xresolution" 256 "integer yresolution" 192 "string filename" "out.exr"
+Integrator "path" "integer maxdepth" 6
+WorldBegin
+LightSource "distant" "point3 from" [ -1 -0.3 0.4 ] "point3 to" [ 0 0 0 ] "rgb L" [ 3 3 3 ]
+LightSource "infinite" "rgb L" [ 0.05 0.05 0.05 ]
+AttributeBegin
+  Scale 0.25 0.25 0.25
+  Texture "creases" "float" "wrinkled" "integer octaves" 5
+AttributeEnd
+Texture "deep" "float" "scale" "texture tex" "creases" "float scale" 0.02
+Material "diffuse" "rgb reflectance" [ 0.6 0.6 0.6 ] "texture displacement" "deep"
+AttributeBegin
+  Translate 0 0 0.2
+  Shape "sphere" "float radius" 1
+AttributeEnd
+Material "diffuse" "rgb reflectance" [ 0.4 0.4 0.4 ]
+Shape "trianglemesh" "point3 P" [ -6 -6 -0.8  6 -6 -0.8  6 6 -0.8  -6 6 -0.8 ] "integer indices" [ 0 1 2 0 2 3 ]

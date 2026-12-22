@@ -4,7 +4,7 @@ import { loadPBRTScene, pickEntryPath, PBRTParser, PBRTSceneBuilder, sceneText }
 import { deriveAlphaMode } from '@/core/scene/GeometryExtractor.js';
 import { viewMatrixOf } from '@/core/scene/ViewCamera.js';
 import { srgbToLinear, linearToSRGB } from '@/core/addons/archives/pbrt/PBRTTextureBake.js';
-import { insidePolkaDot } from '@/core/addons/archives/pbrt/PBRTMath.js';
+import { fbm, insidePolkaDot, marble, turbulence, windy } from '@/core/addons/archives/pbrt/PBRTMath.js';
 
 const enc = new TextEncoder();
 
@@ -701,14 +701,14 @@ describe( 'PBRT scene builder', () => {
 		const scene = `
 			WorldBegin
 			AttributeBegin
-				Texture "orphan_Color" "spectrum" "marble" "float scale" [ 2 ]
+				Texture "orphan_Color" "spectrum" "uv"
 				Material "diffuse" "texture reflectance" "orphan_Color"
 				Shape "trianglemesh" "point3 P" [ 0 0 0  1 0 0  0 1 0 ] "integer indices" [ 0 1 2 ]
 			AttributeEnd
 		`;
 
 		const { warnings } = await loadPBRTScene( buildArgs( { vfs: { 'scene.pbrt': enc.encode( scene ) } } ) );
-		expect( warnings.some( w => /texture class "marble" not supported/.test( w ) ) ).toBe( true );
+		expect( warnings.some( w => /texture class "uv" not supported/.test( w ) ) ).toBe( true );
 
 	} );
 
@@ -2134,6 +2134,241 @@ describe( 'PBRT scene builder: pbrt-v4 fidelity', () => {
 
 		// ( s, t, inside ) from pbrt-v4's textures.cpp compiled in float; the port agrees at all of 200,000 such points.
 		for ( const [ s, t, inside ] of [[ - 30, - 20, 1 ], [ 43.9467163, 34.0101929, 1 ], [ - 1.92114258, 32.7567139, 1 ], [ 61.9511719, 62.3635254, 1 ], [ 23.8554688, - 3.06323242, 1 ], [ - 22.7567139, - 6.11962891, 1 ], [ - 29.8442097, - 19.6226292, 0 ], [ - 15.836792, 41.159729, 0 ], [ 6.92950439, 40.1586914, 0 ], [ 23.8796387, 25.0690918, 0 ], [ 45.2611084, 20.713623, 0 ], [ 63.769043, 9.39794922, 0 ]] ) expect( insidePolkaDot( s, t ) ).toBe( inside === 1 );
+
+	} );
+
+	it( 'evaluates pbrt\'s fbm, wrinkled, windy and marble as its own code does', () => {
+
+		// x y z, footprint (len2), octaves, roughness (omega), marble scale and variation; then pbrt-v4's FBm, Turbulence,
+		// windy and marble rgb, compiled in float. The port agrees within 2e-6 at all of 3,000 such points.
+		for ( const [ x, y, z, len2, octaves, omega, scale, variation, f, t, w, r, g, b ] of [
+			[ - 3.0999999, - 2, 1, 0, 1, 0.300000012, 0.5, 0.100000001, 0.0914394855, 0.151439488, 0.0356232114, 0.857091546, 0.857091546, 0.883864582 ],
+			[ 3.00498939, - 1.45949554, - 3.62594938, 0.000300000014, 5, 0.400000006, 1.5, 0.550000012, - 0.0336552002, 0.0667444691, - 0.00502113905, 0.751647413, 0.751647413, 0.752059221 ],
+			[ 1.80997872, - 0.918991089, - 8.25189877, 0.0500000007, 9, 0.5, 1.25, 0.400000006, - 0.0616287626, 0.360847533, - 0.0104478216, 0.868636608, 0.868636608, 0.89829576 ],
+			[ 0.614967942, - 0.378486633, - 3.17781138, 4, 4, 0.600000024, 1, 0.25, 0, 0.635200083, 0, 0.860199809, 0.849573374, 0.839930356 ],
+			[ - 0.580042839, 0.162017822, - 7.80379772, 9.99999997e-07, 8, 0.350000024, 0.75, 0.100000001, - 0.285699099, 0.315985084, - 0.0061851549, 0.863570213, 0.857577205, 0.864994407 ],
+			[ - 1.77505362, 0.702541351, - 2.72971034, 0.00200000009, 3, 0.450000018, 0.5, 0.550000012, - 0.158899978, 0.288061082, - 0.121664099, 0.84264195, 0.839257479, 0.868982792 ],
+			[ - 2.9700644, 1.24302673, - 7.35562277, 0.699999988, 7, 0.550000012, 1.5, 0.400000006, 0, 0.637678087, 0, 0.70310849, 0.70310849, 0.781419277 ],
+		] ) {
+
+			expect( fbm( x, y, z, len2, omega, octaves ) ).toBeCloseTo( f, 5 );
+			expect( turbulence( x, y, z, len2, omega, octaves ) ).toBeCloseTo( t, 5 );
+			expect( windy( x, y, z, len2 ) ).toBeCloseTo( w, 5 );
+			marble( x, y, z, len2, { octaves, omega, scale, variation } ).forEach( ( v, c ) => expect( v ).toBeCloseTo( [ r, g, b ][ c ], 5 ) );
+
+		}
+
+	} );
+
+	// A 4 × 4 square in z = 0, its uvs the unit square.
+	const SQUARE = '"point3 P" [ 0 0 0  4 0 0  4 4 0  0 4 0 ] "integer indices" [ 0 1 2  0 2 3 ] "point2 uv" [ 0 0  1 0  1 1  0 1 ]';
+
+	it( 'bakes a marble texture onto the shape that reads it, at each texel\'s point in the texture\'s space', async () => {
+
+		const { meshes, warnings } = await meshesOf( `
+			AttributeBegin
+				Translate 0 3 0
+				Texture "stone" "spectrum" "marble" "float scale" 0.75 "float variation" 0.4 "integer octaves" 6
+			AttributeEnd
+			Material "diffuse" "texture reflectance" "stone"
+			Shape "trianglemesh" ${SQUARE}
+		` );
+		expect( warnings.filter( ( w ) => /stone|marble/.test( w ) ) ).toEqual( [] );
+		const map = meshes[ 0 ].material.map;
+		// Two texels a cycle of the finest octave: 1.99⁵ × 0.75 cycles a unit, 4 units a side → 189 → 256.
+		expect( [ map.image.width, map.image.height, map.colorSpace ] ).toEqual( [ 256, 256, SRGBColorSpace ] );
+		// A texel's point is 4 (u, v, 0) in the world, y − 3 in the texture's space; a texel spans 4/256 along u and v.
+		const out = [ 0, 0, 0 ];
+		for ( const [ x, y ] of [[ 25, 50 ], [ 175, 75 ], [ 128, 225 ], [ 250, 5 ]] ) {
+
+			marble( 4 * ( x + 0.5 ) / 256, 4 * ( y + 0.5 ) / 256 - 3, 0, ( 4 / 256 ) ** 2, { octaves: 6, omega: 0.5, scale: 0.75, variation: 0.4 }, out );
+			const o = 4 * ( y * 256 + x );
+			expect( Array.from( map.image.data.slice( o, o + 3 ) ) ).toEqual( out.map( ( v ) => Math.round( 255 * linearToSRGB( v ) ) ) );
+
+		}
+
+	} );
+
+	it( 'bakes fbm into a roughness map and wrinkled into a bump, through a scale texture too, unclamped', async () => {
+
+		const { meshes } = await meshesOf( `
+			Texture "noise" "float" "fbm" "float roughness" 0.6
+			Texture "softer" "float" "scale" "texture tex" "noise" "float scale" 0.5
+			Texture "creases" "float" "wrinkled"
+			Texture "deep" "float" "scale" "texture tex" "creases" "float scale" 0.1
+			Material "conductor" "texture roughness" "softer"
+			Shape "trianglemesh" ${SQUARE}
+			Material "diffuse" "texture displacement" "deep"
+			Shape "trianglemesh" ${SQUARE}
+		` );
+		const [ metal, bumped ] = meshes.map( ( m ) => m.material );
+		// 1.99⁷ cycles a unit over 4 units: past the largest bake. pbrt's remap: the engine's roughness is r^¼, r here
+		// half of fbm (0 below 0).
+		const rough = metal.roughnessMap.image;
+		expect( rough.width ).toBe( 1024 );
+		let positive = 0;
+		for ( const [ x, y ] of [[ 37, 911 ], [ 500, 500 ], [ 777, 123 ], [ 1000, 40 ], [ 64, 64 ], [ 900, 700 ]] ) {
+
+			const r = 0.5 * fbm( 4 * ( x + 0.5 ) / 1024, 4 * ( y + 0.5 ) / 1024, 0, ( 4 / 1024 ) ** 2, 0.6, 8 );
+			positive += r > 0;
+			expect( Math.abs( rough.data[ 4 * ( y * 1024 + x ) + 1 ] - Math.round( 255 * Math.max( 0, r ) ** 0.25 ) ) ).toBeLessThanOrEqual( 1 );
+
+		}
+
+		expect( positive ).toBeGreaterThan( 1 );
+		// Turbulence over the texels' points: the map spans its whole range, which the distance carries (× 0.1).
+		const { bumpMap, bumpDistance } = bumped;
+		expect( [ bumpMap.image.width, bumpMap.colorSpace ] ).toEqual( [ 1024, NoColorSpace ] );
+		let low = 255, high = 0, highest = - Infinity, lowest = Infinity;
+		for ( let i = 0; i < bumpMap.image.data.length; i += 4 ) {
+
+			low = Math.min( low, bumpMap.image.data[ i ] );
+			high = Math.max( high, bumpMap.image.data[ i ] );
+
+		}
+
+		for ( let y = 0; y < 1024; y += 4 ) for ( let x = 0; x < 1024; x += 4 ) {
+
+			const v = turbulence( 4 * ( x + 0.5 ) / 1024, 4 * ( y + 0.5 ) / 1024, 0, ( 4 / 1024 ) ** 2, 0.5, 8 );
+			highest = Math.max( highest, v );
+			lowest = Math.min( lowest, v );
+
+		}
+
+		expect( [ low, high ] ).toEqual( [ 0, 255 ] );
+		expect( bumpDistance / 0.1 ).toBeGreaterThan( 0.98 * ( highest - lowest ) );
+		expect( bumpDistance / 0.1 ).toBeLessThan( 1.02 * ( highest - lowest ) );
+
+	} );
+
+	it( 'bakes only uvs that hold one point each, the rest of the map its mean, a shape\'s own cut-out too', async () => {
+
+		const { meshes, warnings } = await meshesOf( `
+			Texture "stone" "spectrum" "marble" "float scale" 2
+			Material "diffuse" "texture reflectance" "stone"
+			Shape "trianglemesh" "point3 P" [ 0 0 0  4 0 0  4 4 0  0 4 0 ] "integer indices" [ 0 1 2  0 2 3 ] "point2 uv" [ 0 0  2 0  2 2  0 2 ]
+			Shape "trianglemesh" "point3 P" [ 0 0 0  4 0 0  4 4 0  0 4 0 ] "integer indices" [ 0 1 2  0 2 3 ] "point2 uv" [ 0 0  1 0  1 1  1 0 ]
+			Shape "trianglemesh" "point3 P" [ 0 0 0  4 0 0  0 4 0 ] "integer indices" [ 0 1 2 ] "point2 uv" [ 0 0  1 0  0 1 ]
+			Texture "creases" "float" "wrinkled"
+			Material "diffuse" "rgb reflectance" [ 0.5 0.5 0.5 ]
+			Shape "trianglemesh" ${SQUARE} "texture alpha" "creases"
+		` );
+		const [ tiled, folded, half, cut ] = meshes.map( ( m ) => m.material );
+		expect( tiled.map ).toBeNull();
+		expect( folded.map ).toBeNull();
+		expect( warnings.some( ( w ) => /"stone": marble on a shape whose uvs leave the unit square is its mean/.test( w ) ) ).toBe( true );
+		expect( warnings.some( ( w ) => /"stone": marble on a shape whose uvs lie over each other is its mean/.test( w ) ) ).toBe( true );
+		// Half the square drawn: the far corner, past the filled rings, is the drawn half's mean, not black.
+		const { data, width } = half.map.image;
+		let sum = 0, n = 0;
+		for ( let y = 0; y < width; y ++ ) for ( let x = 0; x + y < width - 8; x ++ ) {
+
+			sum += data[ 4 * ( y * width + x ) ];
+			n ++;
+
+		}
+
+		expect( Math.abs( data[ 4 * ( width * width - 1 ) ] - sum / n ) ).toBeLessThan( 12 );
+		// wrinkled as the shape's alpha: the colour map's alpha varies over the surface.
+		let low = 255, high = 0;
+		for ( let i = 3; i < cut.map.image.data.length; i += 4 ) {
+
+			low = Math.min( low, cut.map.image.data[ i ] );
+			high = Math.max( high, cut.map.image.data[ i ] );
+
+		}
+
+		expect( high - low ).toBeGreaterThan( 100 );
+
+	} );
+
+	it( 'mixes by an fbm below 0 as pbrt does, past its first colour, through a scale texture', async () => {
+
+		const { meshes } = await meshesOf( `
+			Texture "noise" "float" "fbm"
+			Texture "amount" "float" "scale" "texture tex" "noise" "float scale" 1.5
+			Texture "paint" "spectrum" "mix" "rgb tex1" [ 0.5 0.5 0.5 ] "rgb tex2" [ 1 1 1 ] "texture amount" "amount"
+			Material "diffuse" "texture reflectance" "paint"
+			Shape "trianglemesh" ${SQUARE}
+		` );
+		const { data } = meshes[ 0 ].material.map.image;
+		let darkest = 255, brightest = 0;
+		for ( let i = 0; i < data.length; i += 4 ) {
+
+			darkest = Math.min( darkest, data[ i ] );
+			brightest = Math.max( brightest, data[ i ] );
+
+		}
+
+		// 0.5 + 0.5 · 1.5 · fbm: below 0.5 (sRGB 188) where the noise is negative, which a map's 0 → 1 would have lost.
+		expect( darkest ).toBeLessThan( 150 );
+		expect( brightest ).toBeGreaterThan( 220 );
+
+	} );
+
+	it( 'takes a solid texture\'s mean on a shape without uvs, past 32 shapes, and bakes an object as its first placement has it', async () => {
+
+		const plain = await meshesOf( `
+			Texture "stone" "spectrum" "marble"
+			Material "diffuse" "texture reflectance" "stone"
+			Shape "trianglemesh" ${TRI}
+		` );
+		expect( plain.meshes[ 0 ].material.map ).toBeNull();
+		expect( plain.warnings.some( ( w ) => /"stone": marble on a shape without uvs is its mean/.test( w ) ) ).toBe( true );
+		// The mean colour of pbrt's marble: greys of its spline, never black.
+		const c = plain.meshes[ 0 ].material.color;
+		expect( Math.min( c.r, c.g, c.b ) ).toBeGreaterThan( 0.5 );
+		expect( Math.max( c.r, c.g, c.b ) ).toBeLessThan( 0.95 );
+
+		const corner = `${TRI} "point2 uv" [ 0 0  1 0  0 1 ]`;
+		const many = await meshesOf( `
+			Texture "noise" "float" "windy"
+			Material "conductor" "texture roughness" "noise"
+			${Array.from( { length: 33 }, () => `Shape "trianglemesh" ${corner}` ).join( '\n' )}
+		` );
+		expect( many.meshes.length ).toBe( 33 );
+		expect( many.meshes.filter( ( m ) => m.material.roughnessMap ).length ).toBe( 32 );
+		// A unit of the texture's space a uv unit, windy's six octaves: 2 × 1.99⁵ = 63 → the smallest bake.
+		expect( many.meshes[ 0 ].material.roughnessMap.image.width ).toBe( 64 );
+		expect( many.warnings.some( ( w ) => /"noise": windy is its mean where it is not baked onto a shape \(past 32 shapes/.test( w ) ) ).toBe( true );
+
+		// The first placement (moved 0.3 in x) and the shape's own transform (0.2 in y) place its points in the world; the
+		// texture's (1 in z, then halved) takes them into its space: 2 ( p − ( 0, 0, 1 ) ). An object never placed takes
+		// no bake.
+		const placed = await meshesOf( `
+			AttributeBegin
+				Translate 0 0 1
+				Scale 0.5 0.5 0.5
+				Texture "stone" "spectrum" "marble" "integer octaves" 3
+			AttributeEnd
+			ObjectBegin "tile"
+				Material "diffuse" "texture reflectance" "stone"
+				Translate 0 0.2 0
+				Shape "trianglemesh" ${SQUARE}
+			ObjectEnd
+			ObjectBegin "unused"
+				Material "diffuse" "texture reflectance" "stone"
+				Shape "trianglemesh" ${SQUARE}
+			ObjectEnd
+			AttributeBegin
+				Translate 0.3 0 0
+				ObjectInstance "tile"
+			AttributeEnd
+			Translate 9 0 0
+			ObjectInstance "tile"
+		` );
+		expect( placed.warnings.some( ( w ) => /object "tile": its solid textures are baked as its first of 2 placements has them/.test( w ) ) ).toBe( true );
+		expect( placed.warnings.some( ( w ) => /object "unused"/.test( w ) ) ).toBe( false );
+		const tile = placed.group.getObjectsByProperty( 'isMesh', true ).find( ( m ) => m.material.map );
+		const { image } = tile.material.map;
+		const out = [ 0, 0, 0 ];
+		for ( const [ x, y ] of [[ 10, 20 ], [ image.width - 5, image.height / 2 ]] ) {
+
+			marble( 2 * ( 4 * ( x + 0.5 ) / image.width + 0.3 ), 2 * ( 4 * ( y + 0.5 ) / image.height + 0.2 ), - 2, ( 8 / image.width ) ** 2, { octaves: 3 }, out );
+			const o = 4 * ( y * image.width + x );
+			expect( Array.from( image.data.slice( o, o + 3 ) ) ).toEqual( out.map( ( v ) => Math.round( 255 * linearToSRGB( v ) ) ) );
+
+		}
 
 	} );
 
