@@ -10,7 +10,8 @@
  * of the entry file with its Film resized (references kept in bench/results/pbrt, keyed by the file, the size, the
  * samples and the pbrt binary), the engine through captureHeadless with `sceneRequest` (the file's integrator, depth,
  * exposure, white balance and filter). The engine's firefly clamp is off unless `--clamp`: pbrt has none. Reports, per
- * scene, the engine's mean over pbrt's per channel, a 3 × 3 grid of luminance ratios, and FLIP; writes each pair as one
+ * scene, the engine's mean over pbrt's per channel, a 3 × 3 grid of luminance ratios (both without the few pixels that
+ * see a bright emitter, EMITTER_PIXEL), and FLIP; writes each pair as one
  * PNG beside report.json.
  */
 
@@ -239,17 +240,29 @@ function filmResponse( data, exposure = 1, m = null ) {
 
 const luminance = ( d, i ) => 0.2126 * d[ i ] + 0.7152 * d[ i + 1 ] + 0.0722 * d[ i + 2 ];
 
+// A pixel past this many times pbrt's 90th-percentile luminance sees an emitter itself: a few of them outweigh the rest of
+// the picture in a sum (water-caustic's light, 3 pixels at ~10,000, moved the blue mean 1.02 → 1.6), so they are left
+// out. Not the median: over a black background it is near 0 and took every lit pixel.
+const EMITTER_PIXEL = 200;
+
 function regions( ours, ref ) {
 
 	const { width, height } = ref;
+	const sorted = Float32Array.from( { length: width * height }, ( _, i ) => luminance( ref.data, i * 4 ) ).sort();
+	const limit = EMITTER_PIXEL * Math.max( sorted[ Math.floor( 0.9 * ( sorted.length - 1 ) ) ], 1e-6 );
+	const kept = ( i ) => luminance( ref.data, i ) <= limit && luminance( ours.data, i ) <= limit;
+	let emitters = 0;
+	for ( let i = 0; i < width * height; i ++ ) emitters += ! kept( i * 4 );
 	const grid = [];
 	for ( let gy = 0; gy < 3; gy ++ ) for ( let gx = 0; gx < 3; gx ++ ) {
 
 		let a = 0, b = 0;
 		for ( let y = Math.floor( gy * height / 3 ); y < Math.floor( ( gy + 1 ) * height / 3 ); y ++ ) for ( let x = Math.floor( gx * width / 3 ); x < Math.floor( ( gx + 1 ) * width / 3 ); x ++ ) {
 
-			a += luminance( ours.data, ( y * width + x ) * 4 );
-			b += luminance( ref.data, ( y * width + x ) * 4 );
+			const i = ( y * width + x ) * 4;
+			if ( ! kept( i ) ) continue;
+			a += luminance( ours.data, i );
+			b += luminance( ref.data, i );
 
 		}
 
@@ -260,10 +273,11 @@ function regions( ours, ref ) {
 	const mean = [ 0, 1, 2 ].map( ( c ) => {
 
 		let a = 0, b = 0;
-		for ( let i = c; i < ours.data.length; i += 4 ) {
+		for ( let i = 0; i < ours.data.length; i += 4 ) {
 
-			a += ours.data[ i ];
-			b += ref.data[ i ];
+			if ( ! kept( i ) ) continue;
+			a += ours.data[ i + c ];
+			b += ref.data[ i + c ];
 
 		}
 
@@ -271,7 +285,7 @@ function regions( ours, ref ) {
 
 	} );
 
-	return { mean, grid };
+	return { mean, grid, emitters };
 
 }
 
@@ -332,11 +346,11 @@ for ( const scene of scenes ) {
 		const { image, seconds, issues } = await engine( dir, entry, film, scene.settings ?? {} );
 		const ours = { width: image.width, height: image.height, data: image.data };
 		if ( ours.width !== ref.width || ours.height !== ref.height ) throw new Error( `the engine rendered ${ours.width}×${ours.height}, pbrt ${ref.width}×${ref.height}` );
-		const { mean, grid } = regions( ours, ref );
+		const { mean, grid, emitters } = regions( ours, ref );
 		const flip = compareImages( ours, ref, { flip: true } ).flip;
 		await sideBySide( ours, ref, path.join( results, `${scene.id}.png` ) );
-		report.push( { id: scene.id, size: [ ref.width, ref.height ], spp, mean, grid, flip: flip?.mean ?? null, seconds, issues } );
-		console.log( `  ${scene.id.padEnd( 22 )} mean ${mean.map( ratio ).join( ' ' )}  FLIP ${( flip?.mean ?? NaN ).toFixed( 3 )}  ${DIM}(${seconds.toFixed( 1 )} s, engine ÷ pbrt)${RESET}` );
+		report.push( { id: scene.id, size: [ ref.width, ref.height ], spp, mean, grid, emitters, flip: flip?.mean ?? null, seconds, issues } );
+		console.log( `  ${scene.id.padEnd( 22 )} mean ${mean.map( ratio ).join( ' ' )}  FLIP ${( flip?.mean ?? NaN ).toFixed( 3 )}  ${DIM}(${seconds.toFixed( 1 )} s, engine ÷ pbrt${emitters ? `, ${emitters} emitter pixel(s) left out` : ''})${RESET}` );
 		for ( let r = 0; r < 3; r ++ ) console.log( `${DIM}      ${grid.slice( r * 3, r * 3 + 3 ).map( ratio ).join( '  ' )}${RESET}` );
 
 	} catch ( error ) {

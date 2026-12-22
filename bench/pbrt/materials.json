@@ -20,6 +20,11 @@
 		{ "id": "marble-floor", "path": "marble-floor", "entry": "scene.pbrt" },
 		{ "id": "fbm-mix-floor", "path": "fbm-mix-floor", "entry": "scene.pbrt" },
 		{ "id": "wrinkled-bump", "path": "wrinkled-bump", "entry": "scene.pbrt" },
-		{ "id": "glass-stack", "path": "glass-stack", "entry": "scene.pbrt" }
+		{ "id": "glass-stack", "path": "glass-stack", "entry": "scene.pbrt" },
+		{ "id": "gold-sphere", "path": "gold-sphere", "entry": "scene.pbrt" },
+		{ "id": "gold-rough", "path": "gold-rough", "entry": "scene.pbrt" },
+		{ "id": "gem-outside-medium", "path": "gem-outside-medium", "entry": "scene.pbrt" },
+		{ "id": "blackbody-panel", "path": "blackbody-panel", "entry": "scene.pbrt" },
+		{ "id": "rgb-conductor", "path": "rgb-conductor", "entry": "scene.pbrt" }
 	]
 }

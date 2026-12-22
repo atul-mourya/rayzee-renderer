@@ -84,6 +84,14 @@
   thin sheet (no bend, no medium, both faces' Fresnel 2R / (1 + R)) in the glass path, the opaque path's transmission
   lobe and shadow rays; importers mark solid glass with thickness 1; the app gets a "Thin" switch. Changes how glTF
   glass without a volume renders (it stops refracting).
+- [ ] Metals take Schlick's Fresnel from their head-on colour; a measured conductor's (pbrt `eta`/`k`) dips toward
+  grazing instead (glass-of-water's backdrop: 0.52 at 70° where Schlick gives 0.63), so floors and backdrops of
+  pbrt metals read 16–22 % bright (`bench:pbrt` rgb-conductor). An F82 term (OpenPBR's metal tint) would carry it:
+  a material slot and both lobes' Fresnel.
+- [ ] pbrt media on a surface's outside only (crown's sapphire and ruby, `MediumInterface "" "m"` on outward-facing
+  gems): pbrt keeps the medium for every segment and shadow ray after the gem, the engine drops it at the next opaque
+  scatter and never applies it to shadow rays, so the gems render near clear (`bench:pbrt` gem-outside-medium: centre
+  75× pbrt). Needs the current medium's absorption on shadow rays and across opaque scatters.
 - [ ] Shadow rays cross glass in a straight line (coloured since 11.16, see `docs/design/SHADING.md` → Light through
   glass): within ~1 % of refraction for panes, but a thick block lands ±7 % off, as the light really bends through it.
 - [ ] Rough, part-transmissive glass reads 0.96–0.97 in a closed white furnace (T 0.25–0.75, IOR 1.5, roughness

@@ -1,0 +1,18 @@
+LookAt 0 -4 1.3  0 0 0.6  0 0 1
+Camera "perspective" "float fov" 35
+Film "rgb" "integer xresolution" 256 "integer yresolution" 192 "string filename" "out.exr"
+Integrator "path" "integer maxdepth" 12
+WorldBegin
+LightSource "infinite" "rgb L" [ 0.5 0.5 0.5 ]
+AttributeBegin
+  AreaLightSource "diffuse" "rgb L" [ 6 6 6 ]
+  Material "diffuse" "rgb reflectance" [ 0 0 0 ]
+  Shape "trianglemesh" "point3 P" [ -1 -1 4  1 -1 4  1 1 4  -1 1 4 ] "integer indices" [ 0 2 1 0 3 2 ]
+AttributeEnd
+Material "conductor" "float vroughness" [ 0.1 ] "float uroughness" [ 0.1 ] "bool remaproughness" [ false ]
+    "rgb k" [ 3.491184 2.889358 3.111696 ] "rgb eta" [ 4.277513 3.513154 2.761126 ]
+Shape "trianglemesh" "point3 P" [ -6 -6 0  6 -6 0  6 6 0  -6 6 0 ] "integer indices" [ 0 1 2 0 2 3 ]
+AttributeBegin
+  Translate 0 0 1
+  Shape "sphere" "float radius" 0.9
+AttributeEnd
