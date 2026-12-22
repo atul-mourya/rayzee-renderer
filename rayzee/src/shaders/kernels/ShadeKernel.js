@@ -76,7 +76,7 @@ import {
 	readTransparentCount,
 	readMisRayT,
 	readHitDistance, readHitBarycentrics, readHitNormal,
-	readHitMaterialIndex, readHitTriangleIndex, readHitInstanceLeaf, readHitFacet,
+	readHitMaterialIndex, readHitTriangleIndex, readHitInstanceLeaf, readHitHiddenFromCamera, readHitFacet,
 	writeRayOriginMeta, writeRayDirFlags, writeRayThroughputPdf, writeRayRadiance,
 	writeGBuffer, writeGBufferHitDist, readGBuffer, gbDecodeNormalDepth,
 	readRayRadiance,
@@ -2487,14 +2487,16 @@ export function buildShadeKernel( params ) {
 				const side = triangleSide( triangleRow( triangleBuffer, int( hitTriIdx ), 4 ).z ).toVar();
 				const cosWinding = dot( direction, windingNormal( triangleBuffer, bvhBuffer, int( hitTriIdx ), hitInstance ) ).toVar();
 				const nearCulled = select( sideAccepts( side, cosWinding ), uint( 0 ), uint( 1 ) );
-				const cullFlags = transmitting ? nearCulled.bitOr( select( sideAccepts( side, cosWinding.negate() ), uint( 0 ), uint( 2 ) ) ) : nearCulled;
+				const facing = transmitting ? nearCulled.bitOr( select( sideAccepts( side, cosWinding.negate() ), uint( 0 ), uint( 2 ) ) ) : nearCulled;
+				const cullFlags = select( readHitHiddenFromCamera( hitBufferRW, rayID ), uint( 3 ), facing );
 				// The path's vertex count rides in its first slot.
 				const first = rayID.mul( bdpt.slotsPerPath ).toVar();
 				writeVertexRecord( hitBufferRW, cachedVertex( first.add( uint( cameraDepth ) ) ), {
 					position: hitPoint, tag: uint( 0 ), throughput: throughput.mul( readLightOrigin( hitBufferRW, rayID ).scale ),
 					V, N, facetN: exactFacetN, materialIndex: hitMatIdx, uv: samplingUV, dVCM: subpath.dVCM, dVC: subpath.dVC,
 					// Bit 0: a camera on this side would cull the face, so light tracing must not show it; bit 1: one on the
-					// far side would, which only light passing through the surface (diffuse transmission) can reach.
+					// far side would, which only light passing through the surface (diffuse transmission) can reach. Both where
+					// the object is hidden from the camera.
 					extra: cullFlags,
 				} );
 				writeLightPathLength( hitBufferRW, cachedVertex( first ), bdpt.lightTag, uint( cameraDepth ).add( uint( 1 ) ) );

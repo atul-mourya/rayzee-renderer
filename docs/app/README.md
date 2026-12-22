@@ -101,6 +101,7 @@ The left panel lists the scene as a tree, under **Scene Collection**.
 
 - Click a row to select that object; click it again to deselect.
 - The eye on each row hides or shows the object.
+- A crossed-out camera on a row means the object is hidden from the camera alone. Click it to show the object again.
 - **Remove from scene** (the bin, on hover) removes a model you loaded.
 - Right-click a row for the same menu as right-clicking the view.
 - **Search...** finds objects by name. The filter button chooses what to list: **Groups**, **Meshes**, **Lights**,

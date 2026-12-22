@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, memo, useMemo, useRe
 import {
 	Search, Box, Circle, Cylinder, Camera, ChevronRight, ChevronDown,
 	Sun, Flashlight, Boxes, Folder, Shapes, Triangle, LampDesk,
-	Eye, EyeOff, Layers, Filter, Trash2, Cloud
+	Eye, EyeOff, VideoOff, Layers, Filter, Trash2, Cloud
 } from 'lucide-react';
 import { useStore } from '@/store';
 import { getApp } from '@/lib/appProxy';
@@ -128,6 +128,25 @@ const VisibilityToggle = memo( ( { item, isVisible } ) => {
 
 VisibilityToggle.displayName = 'VisibilityToggle';
 
+// Shown only while the object is hidden from the camera: nothing in the viewport can be clicked to bring it back.
+const ShowToCameraButton = memo( ( { uuid } ) => (
+	<div
+		onClick={( e ) => {
+
+			e.stopPropagation();
+			useStore.getState().toggleCameraVisibility( uuid );
+
+		}}
+		className="flex items-center justify-center w-5 h-5 cursor-pointer rounded-sm opacity-70 hover:bg-accent/50"
+		title="Hidden from the camera. Click to show it again."
+		aria-label="Show to camera"
+	>
+		<VideoOff size={12} className={STYLES.text} />
+	</div>
+) );
+
+ShowToCameraButton.displayName = 'ShowToCameraButton';
+
 // Remove a top-level scene object (loaded model). Shown only for removable roots.
 const RemoveButton = memo( ( { uuid } ) => {
 
@@ -206,9 +225,9 @@ const rowVisibility = {
 		this.listeners.forEach( listener => listener() );
 
 	},
-	set( uuid, visible ) {
+	set( { uuid, ...change } ) {
 
-		this.replace( new Map( this.map ).set( uuid, visible ) );
+		this.replace( new Map( this.map ).set( uuid, { ...this.map.get( uuid ), ...change } ) );
 
 	},
 	clear() {
@@ -226,7 +245,7 @@ const rowVisibility = {
 
 const OutlinerRow = memo( ( { row, onToggleOpen } ) => {
 
-	const { item, depth, parentHidden, visible, open } = row;
+	const { item, depth, parentHidden, visible, toCamera, open } = row;
 	const isSelected = useIsSelected( item.uuid );
 
 	const handleNodeClick = useCallback( ( e ) => {
@@ -335,6 +354,7 @@ const OutlinerRow = memo( ( { row, onToggleOpen } ) => {
 					isSelected && "from-accent"
 				)} />
 				{item.removable && <RemoveButton uuid={item.uuid} />}
+				{! toCamera && <ShowToCameraButton uuid={item.uuid} />}
 				<VisibilityToggle item={item} isVisible={visible} />
 			</div>
 		</div>
@@ -489,7 +509,7 @@ const Outliner = () => {
 	const selectedObject = useStore( ( state ) => state.selectedObject );
 	// By uuid, so a node keeps its state across a rebuild of the layers, as its row did.
 	const [ collapsed, setCollapsed ] = useState( () => new Set() );
-	const visibleOf = useSyncExternalStore( rowVisibility.subscribe, () => rowVisibility.map );
+	const visibilityChanges = useSyncExternalStore( rowVisibility.subscribe, () => rowVisibility.map );
 	const scrollRef = useRef( null );
 	const [ view, setView ] = useState( { top: 0, height: 0 } );
 	const revealRef = useRef( selectedObject?.uuid ?? null );
@@ -536,7 +556,7 @@ const Outliner = () => {
 
 	useEffect( () => {
 
-		const handleMeshVisibilityChanged = ( event ) => rowVisibility.set( event.detail.uuid, event.detail.visible );
+		const handleMeshVisibilityChanged = ( event ) => rowVisibility.set( event.detail );
 		window.addEventListener( 'meshVisibilityChanged', handleMeshVisibilityChanged );
 		return () => window.removeEventListener( 'meshVisibilityChanged', handleMeshVisibilityChanged );
 
@@ -559,7 +579,7 @@ const Outliner = () => {
 		filterLayers( layers, searchTerm, filters )
 	, [ layers, searchTerm, filters ] );
 
-	const rows = useMemo( () => flattenRows( filteredLayers, collapsed, visibleOf ), [ filteredLayers, collapsed, visibleOf ] );
+	const rows = useMemo( () => flattenRows( filteredLayers, collapsed, visibilityChanges ), [ filteredLayers, collapsed, visibilityChanges ] );
 
 	const toggleOpen = useCallback( ( uuid ) => {
 

@@ -265,6 +265,17 @@ export function setMeshVisibilityByUuid( app, uuid, visible ) {
 
 }
 
+export function setCameraVisibilityByUuid( app, uuid, visible ) {
+
+	const object = app.getScene()?.getObjectByProperty( 'uuid', uuid );
+	if ( ! object ) return null;
+	const next = !! ( typeof visible === 'function' ? visible( object.userData.visibleToCamera !== false ) : visible );
+	object.userData.visibleToCamera = next;
+	app.updateAllMeshVisibility();
+	return next;
+
+}
+
 export function setTextureTransform( app, materialIndex, textureName, transform ) {
 
 	app.stages.pathTracer?.materialData.updateTextureTransform( materialIndex, textureName, transform );

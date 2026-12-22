@@ -360,6 +360,7 @@ export const TraceDebugMode = Fn( ( [
 				triangleBuffer,
 				tslBool( false ),
 				tslBool( false ),
+				tslBool( false ),
 			).toVar() );
 
 			const incoming = vec3( 0.0 ).toVar();

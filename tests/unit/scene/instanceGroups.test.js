@@ -10,7 +10,7 @@ import { BoxGeometry, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, M
 import { GeometryExtractor } from '@/core/scene/GeometryExtractor.js';
 import { InstanceTable } from '@/core/scene/InstanceTable.js';
 import { SceneProcessor } from '@/core/scene/SceneProcessor.js';
-import { BVH_EMPTY_BOX, BVH_LEAF_MARKERS } from '@/core/scene/BufferLayout.js';
+import { BVH_EMPTY_BOX, BVH_LEAF_MARKERS, LEAF_CAMERA_ROOT, LEAF_HIDDEN, LEAF_NOT_TO_CAMERA, LEAF_SHOWN } from '@/core/scene/BufferLayout.js';
 
 function instanced( geometry, material, count, matrices = null ) {
 
@@ -174,9 +174,13 @@ describe( 'instance groups', () => {
 		expect( table.groupOfEntry( 3 ) ).toBe( - 1 );
 
 		table.visible[ 1 ] = 0;
-		expect( table.entryVisible( 1 ) ).toBe( true ); // the other member of copy 1 still shows
+		expect( table.leafVisibility( 1 ) ).toBe( LEAF_SHOWN ); // the other member of copy 1 still shows
 		table.visible[ 4 ] = 0;
-		expect( table.entryVisible( 1 ) ).toBe( false );
+		expect( table.leafVisibility( 1 ) ).toBe( LEAF_HIDDEN );
+		table.visible[ 4 ] = 2;
+		expect( table.leafVisibility( 1 ) ).toBe( LEAF_NOT_TO_CAMERA );
+		table.visible[ 1 ] = 1;
+		expect( table.leafVisibility( 1 ) ).toBe( LEAF_CAMERA_ROOT );
 
 		table.setLeafOf( 2, 9 );
 		expect( table.tlasLeafIndex[ 2 ] ).toBe( 9 );
@@ -201,25 +205,28 @@ describe( 'instance groups', () => {
 		table.assignOffsets( 3 );
 
 		expect( table.groupNodeStart ).toBe( 3 );
-		expect( table.groupNodeCount ).toBe( 3 ); // two inner nodes for three members, then the empty leaf
+		expect( table.groupNodeCount ).toBe( 5 ); // two inner nodes for three members, twice, then the empty leaf
 		expect( Array.from( table.groups[ 0 ].aabb ) ).toEqual( [ 0, 0, 0, 21, 1, 1 ] );
 		expect( table.entryRoot( 0 ) ).toBe( 3 );
 
 		table.visible[ 2 ] = table.visible[ 3 ] = 0;
 		const block = table.groupNodeBlock();
 		const idx = new Uint32Array( block.buffer );
-		const children = [];
-		for ( let n = 0; n < 2; n ++ ) children.push( idx[ n * 16 + 3 ], idx[ n * 16 + 7 ] );
-
 		const empty = table.emptyGroupLeaf;
-		expect( empty ).toBe( 5 );
-		expect( idx[ 2 * 16 + 3 ] ).toBe( BVH_LEAF_MARKERS.TRIANGLE_LEAF );
-		expect( idx[ 2 * 16 + 1 ] ).toBe( 0 );
-		// Members 0 and 2 by their BLAS roots, member 1 by the empty leaf, and the second inner node.
-		expect( children.slice().sort( ( a, b ) => a - b ) ).toEqual( [ 4, empty, table.tplBlasOffset[ 0 ], table.tplBlasOffset[ 2 ] ].sort( ( a, b ) => a - b ) );
-		const slot = children.indexOf( empty );
-		const n = slot >> 1, side = slot & 1;
-		expect( block[ n * 16 + side * 8 ] ).toBe( Math.fround( BVH_EMPTY_BOX ) );
+		expect( empty ).toBe( 7 );
+		expect( idx[ 4 * 16 + 3 ] ).toBe( BVH_LEAF_MARKERS.TRIANGLE_LEAF );
+		expect( idx[ 4 * 16 + 1 ] ).toBe( 0 );
+		// Every ray's tree from node 3, the camera's from 4; their second inner nodes follow.
+		for ( const [ root, inner ] of [[ 3, 5 ], [ 4, 6 ]] ) {
+
+			const nodes = [ root - 3, inner - 3 ];
+			const children = nodes.flatMap( n => [ idx[ n * 16 + 3 ], idx[ n * 16 + 7 ] ] );
+			// Members 0 and 2 by their BLAS roots, member 1 by the empty leaf, and the second inner node.
+			expect( children.slice().sort( ( a, b ) => a - b ) ).toEqual( [ inner, empty, table.tplBlasOffset[ 0 ], table.tplBlasOffset[ 2 ] ].sort( ( a, b ) => a - b ) );
+			const slot = children.indexOf( empty );
+			expect( block[ nodes[ slot >> 1 ] * 16 + ( slot & 1 ) * 8 ] ).toBe( Math.fround( BVH_EMPTY_BOX ) );
+
+		}
 
 	} );
 

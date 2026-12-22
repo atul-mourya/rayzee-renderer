@@ -490,6 +490,23 @@ describe( 'visibility', () => {
 
 	} );
 
+	it( 'hides an object from the camera alone, or shows it to it, and says which', () => {
+
+		const app = makeApp();
+		const object = new Object3D();
+		app.getScene = () => new Object3D().add( object );
+		app.updateAllMeshVisibility = vi.fn();
+
+		expect( SceneEdits.setCameraVisibilityByUuid( app, object.uuid, false ) ).toBe( false );
+		expect( object.visible ).toBe( true );
+		expect( object.userData.visibleToCamera ).toBe( false );
+		expect( SceneEdits.setCameraVisibilityByUuid( app, object.uuid, prev => ! prev ) ).toBe( true );
+		expect( app.updateAllMeshVisibility ).toHaveBeenCalledTimes( 2 );
+		expect( SceneEdits.setCameraVisibilityByUuid( app, 'nope', false ) ).toBeNull();
+		expect( app.updateAllMeshVisibility ).toHaveBeenCalledTimes( 2 );
+
+	} );
+
 } );
 
 describe( 'a texture\'s colour space', () => {

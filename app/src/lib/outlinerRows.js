@@ -22,6 +22,7 @@ export function layerItem( object ) {
 		uuid: object.uuid,
 		geometry: object.geometry?.type ?? '',
 		visible: object.visible ?? true,
+		toCamera: object.userData?.visibleToCamera !== false,
 		// Top-level loaded models are tagged and can be removed from the scene.
 		removable: !! object.userData?.__rayzeeSceneObject,
 		children: object.children.map( layerItem ),
@@ -29,15 +30,18 @@ export function layerItem( object ) {
 
 }
 
-/** The open tree as one list: a row a node, its children after it while it is open. */
-export function flattenRows( nodes, collapsed, visibleOf, depth = 0, parentHidden = false, out = [] ) {
+/**
+ * The open tree as one list: a row a node, its children after it while it is open. `changes` holds, by uuid, the
+ * `visible` and `toCamera` changed since the nodes were made.
+ */
+export function flattenRows( nodes, collapsed, changes, depth = 0, parentHidden = false, out = [] ) {
 
 	for ( const item of nodes ) {
 
-		const visible = visibleOf.get( item.uuid ) ?? item.visible;
+		const { visible, toCamera } = { visible: item.visible, toCamera: item.toCamera, ...changes.get( item.uuid ) };
 		const open = ! collapsed.has( item.uuid );
-		out.push( { item, depth, parentHidden, visible, open } );
-		if ( open && item.children.length > 0 ) flattenRows( item.children, collapsed, visibleOf, depth + 1, parentHidden || ! visible, out );
+		out.push( { item, depth, parentHidden, visible, toCamera, open } );
+		if ( open && item.children.length > 0 ) flattenRows( item.children, collapsed, changes, depth + 1, parentHidden || ! visible, out );
 
 	}
 

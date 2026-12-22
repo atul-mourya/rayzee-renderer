@@ -3,6 +3,7 @@ import {
 	BVH_LEAF_MARKERS, BVH_MAX_INDEX, BVH_EMPTY_BOX, BVH_FOLDED_LEAF_MAX, BVH_FOLDED_FIRST_LIMIT, TRIANGLE_DATA_LAYOUT,
 	TLAS_LEAF_IDENTITY, TLAS_PLACEMENT_MASK, CLUSTER_FIRST_MASK, CLUSTER_COUNT_SHIFT, CLUSTER_SIZE, CLUSTER_ROOT_MASK,
 	CLUSTER_COPY_HIDDEN, RECORD_VEC4,
+	CLUSTER_CAMERA_SHIFT, LEAF_HIDDEN, LEAF_NOT_TO_CAMERA, LEAF_SHOWN, LEAF_CAMERA_ROOT,
 } from '@/core/scene/BufferLayout.js';
 
 const FPN = 16;
@@ -343,7 +344,7 @@ class Walker {
 	groupTree( table, g, gi ) {
 
 		const lo = g.offset, hi = g.offset + g.nodes, empty = table.emptyGroupLeaf;
-		const members = new Map( Array.from( g.members, t => [ table.tplBlasOffset[ t ], 0 ] ) );
+		let members;
 		const label = `group ${gi}`;
 
 		const visit = ( n, parent ) => {
@@ -374,16 +375,23 @@ class Walker {
 
 		};
 
-		const shown = visit( lo, - 1 );
-		const all = emptyBox();
-		g.members.forEach( ( t, j ) => {
+		// Every ray's tree, then the camera's, its root the next node.
+		const [ shown ] = [ v => v !== 0, v => v === 1 ].map( ( holds, k ) => {
 
-			const root = table.tplBlasOffset[ t ];
-			const visible = table.tplOwner[ t ] >= 0 && table.visible[ g.starts[ j ] ] === 1;
-			if ( members.get( root ) !== ( visible ? 1 : 0 ) ) this.fail( `${label}: member ${j} reached ${members.get( root )} times while ${visible ? 'shown' : 'hidden'}` );
-			unionInto( all, this.blasExtent.get( root ) ?? emptyBox() );
+			members = new Map( Array.from( g.members, t => [ table.tplBlasOffset[ t ], 0 ] ) );
+			const box = visit( lo + k, - 1 );
+			g.members.forEach( ( t, j ) => {
+
+				const times = members.get( table.tplBlasOffset[ t ] );
+				const wanted = table.tplOwner[ t ] >= 0 && holds( table.visible[ g.starts[ j ] ] ) ? 1 : 0;
+				if ( times !== wanted ) this.fail( `${label} tree ${k}: member ${j} reached ${times} times, expected ${wanted}` );
+
+			} );
+			return box;
 
 		} );
+		const all = emptyBox();
+		for ( const t of g.members ) unionInto( all, this.blasExtent.get( table.tplBlasOffset[ t ] ) ?? emptyBox() );
 
 		for ( let n = lo; n < hi; n ++ ) if ( ! this.visited[ n ] ) this.fail( `${label}: node ${n} unreached` );
 		return { shown, all };
@@ -435,7 +443,7 @@ class Walker {
 
 		const copy = this.copy( table, entry, this.u[ o ], this.f.subarray( o + 4, o + 16 ), ( word & TLAS_LEAF_IDENTITY ) !== 0, n, `TLAS leaf ${n}` );
 		const flag = this.f[ o + 2 ];
-		if ( flag !== ( copy.visible ? 1 : 0 ) ) this.fail( `TLAS leaf ${n}: visibility ${flag}, entry ${entry} is ${copy.visible ? 'shown' : 'hidden'}` );
+		if ( flag !== copy.leaf ) this.fail( `TLAS leaf ${n}: visibility ${flag}, entry ${entry} wants ${copy.leaf}` );
 		return copy;
 
 	}
@@ -471,7 +479,9 @@ class Walker {
 			const entry = table.recordEntry[ r ];
 			const lane = table.recordNodeStart * FPN + r * RECORD_VEC4 * 4;
 			const copy = this.copy( table, entry, word & CLUSTER_ROOT_MASK, this.f.subarray( lane, lane + 12 ), ( word & TLAS_LEAF_IDENTITY ) !== 0, r, `${where} copy ${k}` );
-			if ( ( ( word & CLUSTER_COPY_HIDDEN ) === 0 ) !== copy.visible ) this.fail( `${where} copy ${k}: hidden bit disagrees with entry ${entry}` );
+			const bits = ( exps >>> ( CLUSTER_CAMERA_SHIFT + k * 2 ) ) & 3;
+			const leaf = word & CLUSTER_COPY_HIDDEN ? LEAF_HIDDEN : [ LEAF_SHOWN, LEAF_NOT_TO_CAMERA, LEAF_CAMERA_ROOT ][ bits ];
+			if ( leaf !== copy.leaf ) this.fail( `${where} copy ${k}: visibility ${leaf}, entry ${entry} wants ${copy.leaf}` );
 
 			const decoded = [ 0, 1, 2 ].map( a => Math.fround( base[ a ] + byte( 6 + a, k ) * step[ a ] ) )
 				.concat( [ 0, 1, 2 ].map( a => Math.fround( base[ a ] + byte( 9 + a, k ) * step[ a ] ) ) );
@@ -491,15 +501,16 @@ class Walker {
 		const rep = table.repOf( entry );
 		const g = table.groupOfEntry( entry );
 		const placements = g < 0 ? [ rep ] : Array.from( table.groups[ g ].starts, s => s + rep - table.groups[ g ].starts[ 0 ] );
-		let visible = false;
+		const values = new Set();
 		for ( const p of placements ) {
 
 			this.placementReach[ p ] ++;
-			visible ||= table.visible[ p ] === 1;
+			values.add( table.visible[ p ] );
 			if ( table.tlasLeafIndex[ p ] !== instance ) this.fail( `${where}: placement ${p} records leaf ${table.tlasLeafIndex[ p ]}` );
 
 		}
 
+		const leaf = ! values.has( 1 ) ? ( values.has( 2 ) ? LEAF_NOT_TO_CAMERA : LEAF_HIDDEN ) : values.has( 2 ) ? LEAF_CAMERA_ROOT : LEAF_SHOWN;
 		let object;
 		if ( g >= 0 ) {
 
@@ -521,7 +532,7 @@ class Walker {
 		const identity = IDENTITY.every( ( v, i ) => m[ i ] === v );
 		if ( identityBit !== identity ) this.fail( `${where}: identity bit ${identityBit}, matrix ${identity ? 'is' : 'is not'} identity` );
 		if ( identity ) this.stats.identityCopies ++;
-		if ( ! visible ) this.stats.hiddenCopies ++;
+		if ( leaf === LEAF_HIDDEN ) this.stats.hiddenCopies ++;
 
 		for ( let i = 0; i < 3; i ++ ) for ( let j = 0; j < 4; j ++ ) {
 
@@ -534,11 +545,11 @@ class Walker {
 
 			}
 
-			if ( Math.abs( sum - ( i === j ? 1 : 0 ) ) > 1e-5 * ( 1 + size ) ) return this.fail( `${where}: world-to-object rows do not invert placement ${rep}'s matrix` ), { lo: emptyBox(), hi: emptyBox(), visible };
+			if ( Math.abs( sum - ( i === j ? 1 : 0 ) ) > 1e-5 * ( 1 + size ) ) return this.fail( `${where}: world-to-object rows do not invert placement ${rep}'s matrix` ), { lo: emptyBox(), hi: emptyBox(), leaf };
 
 		}
 
-		return { lo: transformBox( object.lo, m ), hi: transformBox( object.hi, m ), visible };
+		return { lo: transformBox( object.lo, m ), hi: transformBox( object.hi, m ), leaf };
 
 	}
 

@@ -444,6 +444,32 @@ describe( 'Reset Camera and Zoom to Fit', () => {
 
 } );
 
+describe( 'hiding an object from the camera', () => {
+
+	it( 'toggles it on the engine and tells the Outliner, or nobody when the object is gone', async () => {
+
+		const setCameraVisibilityByUuid = vi.fn( ( uuid, next ) => uuid === 'gone' ? null : next( true ) );
+		( await import( '@/lib/appProxy.js' ) ).__setMockApp( { setCameraVisibilityByUuid } );
+		const dispatchEvent = vi.fn(), before = window.dispatchEvent;
+		window.dispatchEvent = dispatchEvent;
+		try {
+
+			const { toggleCameraVisibility } = store.useStore.getState();
+			toggleCameraVisibility( 'ceiling' );
+			toggleCameraVisibility( 'gone' );
+
+		} finally {
+
+			window.dispatchEvent = before;
+
+		}
+
+		expect( dispatchEvent.mock.calls.map( ( [ e ] ) => [ e.type, e.detail ] ) ).toEqual( [[ 'meshVisibilityChanged', { uuid: 'ceiling', toCamera: false } ]] );
+
+	} );
+
+} );
+
 describe( 'orthographic view height', () => {
 
 	const withApp = async ( state = {}, projection = 'orthographic' ) => {

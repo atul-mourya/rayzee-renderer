@@ -10,11 +10,11 @@ import {
 	Return,
 } from 'three/tsl';
 
-import { traverseBVH } from '../BVHTraversal.js';
+import { traverseBVH, traverseBVHReportHidden } from '../BVHTraversal.js';
 import { Ray, HitInfo } from '../Struct.js';
 import {
 	readRayOrigin, readRayDirection, readRayBounceFlags, readMediumStack,
-	writeHitPacked,
+	writeHitPacked, HIT_HIDDEN_FROM_CAMERA,
 } from '../../pathtracer/PackedRayBuffer.js';
 import { COUNTER, RAY_FLAG } from '../../pathtracer/QueueManager.js';
 import { hitFacet, packHitFacet } from '../HitFacet.js';
@@ -31,6 +31,8 @@ export function buildExtendKernel( params ) {
 		counters,
 		maxRayCount,
 		shadowTerminatorOffset,
+		// Light tracing needs to know which hits the camera does not see.
+		lightTracing = false,
 	} = params;
 
 	const computeFn = Fn( () => {
@@ -64,10 +66,11 @@ export function buildExtendKernel( params ) {
 		// insideMedium bypasses front/back culling so the ray can hit a glass/SSS back-facing boundary.
 		const insideMedium = readMediumStack( rayBufferRO, rayID ).stackDepth.greaterThan( uint( 0 ) );
 		// Only the camera's own view culls back faces, and a bounce that dipped under its surface.
-		const cull = flags.bitAnd( uint( RAY_FLAG.REDIRECTED ) ).equal( uint( 0 ) )
+		const cameraRay = flags.bitAnd( uint( RAY_FLAG.REDIRECTED ) ).equal( uint( 0 ) );
+		const cull = cameraRay
 			.or( flags.bitAnd( uint( RAY_FLAG.UNDER_SURFACE ) ).notEqual( uint( 0 ) ) );
-		const hitInfo = HitInfo.wrap( traverseBVH(
-			ray, bvhBuffer, triangleBuffer, insideMedium, cull,
+		const hitInfo = HitInfo.wrap( ( lightTracing ? traverseBVHReportHidden : traverseBVH )(
+			ray, bvhBuffer, triangleBuffer, insideMedium, cull, cameraRay,
 		) ).toVar();
 
 		const facet = hitFacet( {
@@ -89,7 +92,9 @@ export function buildExtendKernel( params ) {
 			hitInfo.normal,
 			uint( hitInfo.materialIndex ),
 			// Biased by one: leaf 0 is real, so 0 has to mean "no instance".
-			uint( hitInfo.instanceLeaf.add( int( 1 ) ) ),
+			lightTracing
+				? uint( hitInfo.instanceLeaf.add( int( 1 ) ) ).bitOr( select( hitInfo.hiddenFromCamera, uint( HIT_HIDDEN_FROM_CAMERA ), uint( 0 ) ) )
+				: uint( hitInfo.instanceLeaf.add( int( 1 ) ) ),
 			packHitFacet( facet.faceN, facet.liftScale ),
 		);
 

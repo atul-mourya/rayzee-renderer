@@ -97,6 +97,10 @@ exactly the unidirectional kernels: everything bidirectional is JS-gated on `par
   a light vertex on a face the camera would cull carries `extra` = 1 and is not splatted. Hitting both
   sides there blocked every light-traced point of a room seen from outside through its walls: light
   tracing read −21 % and the combined image −12 % on `BDPT.glb`'s default view.
+- **Light tracing skips what is hidden from the camera** (`userData.visibleToCamera` false): Extend's walk reports it
+  (`traverseBVHReportHidden`, bit 31 of the hit's instance lane) and Shade stores such a vertex as facing neither side of
+  the camera. Known limit: in an instanced group with only some members hidden, the leaf cannot say which was hit, so
+  light tracing still draws those faintly; the path integrator does not.
 - ⚠️ **A light path ends where light arrives from below the shading normal** (`dot( V, N ) <= 0`, a bump or
   normal map tilting N past the incoming direction). A camera path never samples that direction and NEE
   rejects it, so the light side must count it as zero too; `lightEndCosine`'s absolute values had kept

@@ -2865,6 +2865,19 @@ export class RayzeeRenderer extends EventDispatcher {
 	}
 
 	/**
+	 * Hides an object, and what is in it, from the camera alone: it still blocks and bounces light, casts shadows and
+	 * shows in mirrors and through glass. Sets `userData.visibleToCamera`.
+	 * @param {string} uuid
+	 * @param {boolean | ((prev: boolean) => boolean)} visible
+	 * @returns {boolean | null} whether the camera sees it now, or null if the object wasn't found
+	 */
+	setCameraVisibilityByUuid( uuid, visible ) {
+
+		return SceneEdits.setCameraVisibilityByUuid( this, uuid, visible );
+
+	}
+
+	/**
 	 * Updates a material's texture transform (offset, repeat, rotation).
 	 * @param {number} materialIndex
 	 * @param {string} textureName - three's slot: map, normalMap, roughnessMap, metalnessMap, emissiveMap, bumpMap or displacementMap

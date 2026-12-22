@@ -11,8 +11,12 @@ Most edits work on what is selected.
   again to deselect, or press <kbd>Esc</kbd>.
 - Or click its row in the **Outliner** on the left.
 - With **Click to Select** on, **double-click** an object to select it and open the **Material** tab.
-- **Right-click** a selected object for **Hide** / **Show**, **Focus**, **Isolate** / **Un-isolate**, **Copy Material**,
-  **Paste Material** and **Deselect**.
+- **Right-click** a selected object for **Hide** / **Show**, **Hide from Camera** / **Show to Camera**, **Focus**,
+  **Isolate** / **Un-isolate**, **Copy Material**, **Paste Material** and **Deselect**.
+
+**Hide from Camera** is for looking into a room from above its ceiling. The camera sees through the object, but it still
+blocks and bounces light, so the room stays lit as it was. It also still shows in mirrors and through glass. To bring it
+back, click the crossed-out camera on its row in the **Outliner**.
 
 A selected object gets a move, turn and scale handle in the view. More in [Keyboard and mouse](controls.md).
 

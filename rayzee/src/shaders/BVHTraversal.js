@@ -32,7 +32,7 @@ import {
 import {
 	TRI_MATERIAL_MASK, TRI_SIDE_SHIFT, TRI_EMIT_SIDE_SHIFT, BVH_LEAF_MARKERS, BVH_MAX_INDEX, BVH_FOLDED_LEAF_MAX,
 	TLAS_LEAF_IDENTITY, COPY_ENTRY, CLUSTER_FIRST_MASK, CLUSTER_COUNT_SHIFT, CLUSTER_SIZE, CLUSTER_ROOT_MASK, CLUSTER_COPY_HIDDEN,
-	WIDE_NODE,
+	CLUSTER_CAMERA_SHIFT, WIDE_NODE, LEAF_HIDDEN, LEAF_NOT_TO_CAMERA, LEAF_SHOWN, LEAF_CAMERA_ROOT,
 } from '../scene/BufferLayout.js';
 import { HitInfo } from './Struct.js';
 import {
@@ -404,16 +404,52 @@ export const sideAccepts = ( side, rayDotNormal ) => side.equal( int( 2 ) )
 	.or( side.equal( int( 0 ) ).and( rayDotNormal.lessThan( - 0.0001 ) ) )
 	.or( side.equal( int( 1 ) ).and( rayDotNormal.greaterThan( 0.0001 ) ) );
 
+/**
+ * Which placements a ray enters, and at which node: the camera's own rays pass what is hidden from it (BufferLayout
+ * LEAF_*). `camera` is a bool node, or a JS boolean where every ray is one or none is.
+ */
+const placementEntry = ( camera ) => {
+
+	const known = typeof camera === 'boolean';
+	const between = ( a, b ) => ( a + b ) / 2;
+	const all = between( LEAF_HIDDEN, LEAF_NOT_TO_CAMERA ), seen = between( LEAF_NOT_TO_CAMERA, LEAF_SHOWN );
+	const least = known ? float( camera ? seen : all ) : select( camera, float( seen ), float( all ) ).toVar();
+	const rootFor = ( root, own ) => ( camera === false ? root : root.add( select( known ? own : own.and( camera ), int( 1 ), int( 0 ) ) ) );
+	return {
+		enters: ( visibility ) => visibility.greaterThan( least ),
+		root: ( node, visibility ) => rootFor( int( node ), visibility.greaterThan( between( LEAF_SHOWN, LEAF_CAMERA_ROOT ) ) ),
+		// A cluster copy's two bits, from its leaf's slot 1.
+		copyBits: ( slot1, k ) => floatBitsToUint( slot1 ).shiftRight( k.mul( uint( 2 ) ).add( uint( CLUSTER_CAMERA_SHIFT ) ) ).bitAnd( uint( 3 ) ).toVar(),
+		copyEnters: ( word, bits ) => {
+
+			const shown = word.bitAnd( uint( CLUSTER_COPY_HIDDEN ) ).equal( uint( 0 ) );
+			if ( camera === false ) return shown;
+			const toCamera = bits.notEqual( uint( 1 ) );
+			return shown.and( known ? toCamera : toCamera.or( camera.not() ) );
+
+		},
+		copyRoot: ( word, bits ) => rootFor( int( word.bitAnd( uint( CLUSTER_ROOT_MASK ) ) ), bits.equal( uint( 2 ) ) ),
+	};
+
+};
+
 // Factory: the boxTests/triTests debug counters are compiled OUT of the hot closest-hit
 // path (extend/normalDepth use traverseBVH = trackStats false) — only the debug viz reads
 // them, and keeping them live across the traversal loop costs registers/occupancy.
-const makeTraverseBVH = ( trackStats ) => Fn( ( [
+// reportHidden: whether the camera's rays pass the hit's object (`HitInfo.hiddenFromCamera`), for light tracing.
+const makeTraverseBVH = ( { trackStats = false, reportHidden = false } = {} ) => Fn( ( [
 	ray,
 	bvhBuffer,
 	triangleBuffer,
 	insideMedium, // optional: when true (ray inside a medium), bypass front/back culling
 	cullBackFaces, // optional, default true: false hits either side, as shadow rays do
+	cameraRay, // optional, default true: false also hits what is hidden from the camera
 ] ) => {
+
+	const placement = placementEntry( cameraRay ? cameraRay.toVar() : true );
+	// Of the placement the ray is in, and of the closest hit's.
+	const leafHidden = reportHidden ? tslBool( false ).toVar() : null;
+	const hitHidden = reportHidden ? tslBool( false ).toVar() : null;
 
 	// Culling is for what the camera sees through; a bounce culling it leaks light through hollow models.
 	const eitherSide = ( insideMedium ?? tslBool( false ) ).or( ( cullBackFaces ?? tslBool( true ) ).not() ).toVar();
@@ -477,7 +513,9 @@ const makeTraverseBVH = ( trackStats ) => Fn( ( [
 		const words = floatBitsToUint( node( 3 ) ).toVar();
 		const word = select( k.equal( uint( 0 ) ), words.x, select( k.equal( uint( 1 ) ), words.y, select( k.equal( uint( 2 ) ), words.z, words.w ) ) ).toVar();
 
-		If( word.bitAnd( uint( CLUSTER_COPY_HIDDEN ) ).equal( uint( 0 ) ), () => {
+		const bits = placement.copyBits( head.y, k );
+
+		If( placement.copyEnters( word, bits ), () => {
 
 			If( word.bitAnd( uint( TLAS_LEAF_IDENTITY ) ).equal( uint( 0 ) ), () => {
 
@@ -503,7 +541,8 @@ const makeTraverseBVH = ( trackStats ) => Fn( ( [
 
 			} );
 
-			stack.element( stackPtr ).assign( int( word.bitAnd( uint( CLUSTER_ROOT_MASK ) ) ) );
+			if ( reportHidden ) leafHidden.assign( bits.equal( uint( 1 ) ) );
+			stack.element( stackPtr ).assign( placement.copyRoot( word, bits ) );
 			stackPtr.addAssign( 1 );
 
 		} );
@@ -582,6 +621,7 @@ const makeTraverseBVH = ( trackStats ) => Fn( ( [
 				closestU.assign( u );
 				closestV.assign( v );
 				hitInstLeaf.assign( instLeaf );
+				if ( reportHidden ) hitHidden.assign( leafHidden );
 
 			} );
 
@@ -641,7 +681,7 @@ const makeTraverseBVH = ( trackStats ) => Fn( ( [
 					// BLAS-pointer leaf — enter the instance if the mesh is visible.
 					// nodeData0: [blasRootNodeIndex, meshIndex, visibility, -2]; slots 4..15 hold
 					// the world-to-object matrix. Visibility is free-fetched with the leaf.
-					If( nodeData0.z.greaterThan( 0.5 ).and( stackPtr.lessThan( int( stackDepth ) ) ), () => {
+					If( placement.enters( nodeData0.z ).and( stackPtr.lessThan( int( stackDepth ) ) ), () => {
 
 						// A baked placement already sits in world space; only a transformed one moves the ray.
 						If( floatBitsToUint( nodeData0.y ).bitAnd( uint( TLAS_LEAF_IDENTITY ) ).equal( uint( 0 ) ), () => {
@@ -667,7 +707,8 @@ const makeTraverseBVH = ( trackStats ) => Fn( ( [
 
 						} );
 
-						stack.element( stackPtr ).assign( int( floatBitsToUint( nodeData0.x ) ) );
+						if ( reportHidden ) leafHidden.assign( nodeData0.z.lessThan( LEAF_SHOWN ) );
+						stack.element( stackPtr ).assign( placement.root( floatBitsToUint( nodeData0.x ), nodeData0.z ) );
 						stackPtr.addAssign( 1 );
 
 					} );
@@ -782,6 +823,7 @@ const makeTraverseBVH = ( trackStats ) => Fn( ( [
 		closestHit.meshIndex.assign( int( uvData2.w ) );
 		closestHit.instanceLeaf.assign( hitInstLeaf );
 		closestHit.triangleIndex.assign( closestTriIdx );
+		if ( reportHidden ) closestHit.hiddenFromCamera.assign( hitHidden );
 
 	} );
 
@@ -790,8 +832,9 @@ const makeTraverseBVH = ( trackStats ) => Fn( ( [
 } );
 
 // Hot path (extend/normalDepth): no debug counters. Debug viz uses traverseBVHDebug.
-export const traverseBVH = /*@__PURE__*/ makeTraverseBVH( false );
-export const traverseBVHDebug = /*@__PURE__*/ makeTraverseBVH( true );
+export const traverseBVH = /*@__PURE__*/ makeTraverseBVH();
+export const traverseBVHDebug = /*@__PURE__*/ makeTraverseBVH( { trackStats: true } );
+export const traverseBVHReportHidden = /*@__PURE__*/ makeTraverseBVH( { reportHidden: true } );
 
 // ================================================================================
 // SHADOW RAY TRAVERSAL
@@ -813,7 +856,8 @@ export const shadowSurfaceLane = ( surfaces, k, lane ) => surfaces.hits.element(
  * block (an alpha-tested one, or all of them with `eager`), which ends the search as a blocker would. The caller
  * resolves the kept surfaces up to `limit`, and where it shrank walks again from there.
  *
- * cameraCulled: skip the faces a camera ray along −direction would cull, for a ray standing in for one.
+ * cameraCulled: skip what a camera ray along −direction would, for a ray standing in for one: the faces it culls and the
+ * objects hidden from it.
  */
 const makeShadowWalk = ( cameraCulled ) => ( ray, bvhBuffer, triangleBuffer, maxShadowDist, surfaces = null ) => {
 
@@ -823,6 +867,7 @@ const makeShadowWalk = ( cameraCulled ) => ( ray, bvhBuffer, triangleBuffer, max
 	const isLeafTag = wide ? ( tag ) => leafTagTest( true )( tag ).and( tag.notEqual( uint( WIDE_NODE ) ) ) : leafTagTest( folded );
 	const stackDepth = stackDepthOf( bvhBuffer );
 
+	const placement = placementEntry( cameraCulled );
 	const blocked = tslBool( false ).toVar();
 	const limit = surfaces ? surfaces.limit : float( maxShadowDist ).toVar();
 
@@ -857,7 +902,9 @@ const makeShadowWalk = ( cameraCulled ) => ( ray, bvhBuffer, triangleBuffer, max
 		const words = floatBitsToUint( node( 3 ) ).toVar();
 		const word = select( k.equal( uint( 0 ) ), words.x, select( k.equal( uint( 1 ) ), words.y, select( k.equal( uint( 2 ) ), words.z, words.w ) ) ).toVar();
 
-		If( word.bitAnd( uint( CLUSTER_COPY_HIDDEN ) ).equal( uint( 0 ) ), () => {
+		const bits = placement.copyBits( head.y, k );
+
+		If( placement.copyEnters( word, bits ), () => {
 
 			If( word.bitAnd( uint( TLAS_LEAF_IDENTITY ) ).equal( uint( 0 ) ), () => {
 
@@ -883,7 +930,7 @@ const makeShadowWalk = ( cameraCulled ) => ( ray, bvhBuffer, triangleBuffer, max
 
 			} );
 
-			stack.element( stackPtr ).assign( int( word.bitAnd( uint( CLUSTER_ROOT_MASK ) ) ) );
+			stack.element( stackPtr ).assign( placement.copyRoot( word, bits ) );
 			stackPtr.addAssign( 1 );
 
 		} );
@@ -1027,7 +1074,7 @@ const makeShadowWalk = ( cameraCulled ) => ( ray, bvhBuffer, triangleBuffer, max
 				} : () => {
 
 					// BLAS-pointer leaf — enter the instance if the mesh is visible.
-					If( nodeData0.z.greaterThan( 0.5 ).and( stackPtr.lessThan( int( stackDepth ) ) ), () => {
+					If( placement.enters( nodeData0.z ).and( stackPtr.lessThan( int( stackDepth ) ) ), () => {
 
 						// A baked placement already sits in world space; only a transformed one moves the ray.
 						If( floatBitsToUint( nodeData0.y ).bitAnd( uint( TLAS_LEAF_IDENTITY ) ).equal( uint( 0 ) ), () => {
@@ -1053,7 +1100,7 @@ const makeShadowWalk = ( cameraCulled ) => ( ray, bvhBuffer, triangleBuffer, max
 
 						} );
 
-						stack.element( stackPtr ).assign( int( floatBitsToUint( nodeData0.x ) ) );
+						stack.element( stackPtr ).assign( placement.root( floatBitsToUint( nodeData0.x ), nodeData0.z ) );
 						stackPtr.addAssign( 1 );
 
 					} );

@@ -258,7 +258,7 @@ Combined buffer `[ TLAS | group trees | empty leaf | BLAS_0 | BLAS_1 | ... | cop
 - Triangle leaf (`TRIANGLE_LEAF`, 0x40000000): `[triOffset, triCount, _, tag]`.
 - BLAS-pointer leaf (`BLAS_POINTER_LEAF`, 0x40000001): `[rootNodeIndex, entry, visibility, tag]`
   with the world-to-object rows in slots 4–15. Slot `[1]` is the TLAS entry (the placement, unless
-  placements are grouped); visibility is free-fetched with the leaf; bit 30 of slot `[1]`
+  placements are grouped); visibility is free-fetched with the leaf (values below); bit 30 of slot `[1]`
   (`TLAS_LEAF_IDENTITY`) marks a baked placement whose ray transform is skipped.
 
 **Grouped placements.** Instanced meshes sharing one matrix list under the same host transform are one
@@ -339,7 +339,8 @@ unload and the next build.
   space, so traversal is unchanged). Members keep their placements, so transforms, visibility and refit stay per mesh;
   `entryOf` / `repOf` map placements and entries. A hidden member's child points at the empty leaf with a far point box
   (`BVH_EMPTY_BOX`; an inverted box is entered everywhere), and the refitter reads that box back as empty. A part moved
-  alone takes its siblings along (`SceneProcessor._withGroupSiblings`). The pbrt/USD builder shares one attribute
+  alone takes its siblings along (`SceneProcessor._withGroupSiblings`). Each group has a second tree, its root one node
+  after the first's, which leaves out members hidden from the camera: camera rays start there (`LEAF_CAMERA_ROOT`). The pbrt/USD builder shares one attribute
   between a template's shapes at the same relative transform, and its placement budget counts copies. Whole Moana
   island: 50.99M TLAS entries → 39.92M; a five-part render byte-identical grouped or not, 224k → 154k entries.
   `tests/gpu/groupedInstances.test.js` holds hits, hidden members and refits to the ungrouped tree.
@@ -350,7 +351,8 @@ unload and the next build.
   the top into ranges, the rest finish the ranges, the same order as one pass (the island: 30 s on the page; 40M
   copies in Node 13.6 → 3.6 s). Each copy's world-to-object rows are a 48 B record after the BLASes (`recordNodeStart`, `copyRecordBase` on the
   buffer); the leaf (`CLUSTER_LEAF`, layout in `BufferLayout.js`) holds byte boxes of each copy on a power-of-two grid and
-  one word a copy: root | identity | `CLUSTER_COPY_HIDDEN`, so visibility and identity are per copy. ~80 B a copy against
+  one word a copy: root | identity | `CLUSTER_COPY_HIDDEN`, so visibility and identity are per copy (what the camera alone passes: two
+  bits a copy in slot 1's top byte, `CLUSTER_CAMERA_SHIFT`). ~80 B a copy against
   128; Moana's 39.9M entries → 10M leaves. Traversal pushes the copies a ray reaches nearest-first as
   `COPY_ENTRY | leaf << 2 | k` and handles one with `Continue()`: nesting the node visit in an `Else` overflowed the JS
   stack building the island's Shade. `instanceLeaf` is then the record index. Cost +17–20 % frame time on clustered
@@ -579,7 +581,7 @@ Highlights:
   16–32 spp), at the same speed. Sweep 6–10 ns a node. Two-level dispatch (TLAS → BLAS).
 - Inner nodes store both child AABBs + child indices (4 reads, no separate child fetches).
 - Early pruning: compare child-bound min distance against the current closest hit; the far child is pushed first.
-- Per-mesh visibility: at a BLAS-pointer leaf the visibility flag (slot `[2]`) is checked before pushing the BLAS root — an entire hidden mesh's BLAS is skipped. There is no separate visibility buffer.
+- Per-mesh visibility: at a BLAS-pointer leaf the visibility flag (slot `[2]`) is checked before pushing the BLAS root — an entire hidden mesh's BLAS is skipped. There is no separate visibility buffer. Its values: `LEAF_HIDDEN` 0, `LEAF_NOT_TO_CAMERA` 0.5 (`userData.visibleToCamera` false: skipped by a ray not yet `REDIRECTED`), `LEAF_SHOWN` 1, `LEAF_CAMERA_ROOT` 2 (a group with only some members hidden from the camera). A walk takes `cameraRay`, true by default, so NormalDepth, DepthPass and picking pass such an object as Extend's first segment does.
 - Copy clusters (only compiled for a clustered tree, `copyRecordBase` on the buffer): a cluster leaf pushes `COPY_ENTRY | leaf << 2 | k` for each copy whose byte box the ray reaches, nearest first; popping one moves the ray into that copy's space from its record and handles it with `Continue()` (nesting the node visit in an `Else` overflowed the JS stack building a large Shade). A copy's hidden bit skips it, and `instanceLeaf` is then the record index.
 - Triangle intersection is inline; front/back/double-side culling uses the per-triangle side flag (bits 24–25 of `flags`, row 5, in the shade buffer), for the camera's view only: Extend culls a ray not yet `REDIRECTED` or flagged `UNDER_SURFACE` (it dipped under its own facet). Other bounces hit both sides, as shadow rays always have. Rays inside a medium bypass culling to hit glass/SSS back faces.
 - `traverseBVHShadow` is the shadow ray's walk, a plain function built where it is called: it returns whether a blocker was hit (early exit) and, handed a list, keeps the nearest surfaces light passes for `traceShadowRay` to resolve (SHADING.md, "Surfaces light passes"); `traverseBVHShadowCameraCulled` applies the camera's culling (bidirectional light tracing); `traverseBVHDebug` counts box and triangle tests for the debug views.

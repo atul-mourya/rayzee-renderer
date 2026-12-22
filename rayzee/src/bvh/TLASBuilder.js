@@ -263,7 +263,7 @@ export class TLASBuilder {
 
 			const e = idx[ o + 1 ] & TLAS_PLACEMENT_MASK;
 			idx[ o ] = table.entryRoot( e );
-			data[ o + 2 ] = table.entryVisible( e ) ? 1.0 : 0.0;
+			data[ o + 2 ] = table.leafVisibility( e );
 
 			TLASBuilder.writeLeafMatrix( data, idx, o, table, table.repOf( e ), e );
 

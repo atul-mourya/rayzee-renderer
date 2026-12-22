@@ -16,13 +16,14 @@ import { ShaderBuilder } from './ShaderBuilder.js';
 
 // Scene building
 import { SceneProcessor } from '../scene/SceneProcessor.js';
-import { viewMatrixOf, projectionInverseOf } from '../scene/ViewCamera.js';
+import { viewMatrixOf, projectionInverseOf, seenByCamera } from '../scene/ViewCamera.js';
+import { HIDDEN, SHOWN, SHOWN_NOT_TO_CAMERA } from '../scene/InstanceTable.js';
 import { LightSerializer } from '../lights/LightSerializer';
 
 // Constants
 import { ENGINE_DEFAULTS as DEFAULT_STATE } from '../EngineDefaults.js';
 import { ISSUE_CODES } from '../EngineIssues.js';
-import { TRIANGLE_DATA_LAYOUT, CLUSTER_COPY_HIDDEN, bvhIndexView, VOLUME_LAYOUT } from '../scene/BufferLayout.js';
+import { TRIANGLE_DATA_LAYOUT, bvhIndexView, VOLUME_LAYOUT } from '../scene/BufferLayout.js';
 import { packVolumes, packVolumeFrame, unifyGrids, growReserve, writeVolumeHeaders, volumeUniformArray } from '../scene/Volumes.js';
 import { traversalStackSize } from '../bvh/TraversalStack.js';
 import { TRI_GEO_ROWS, TRI_SHADE_ROWS, splitStorage } from '../shaders/Common.js';
@@ -1346,18 +1347,17 @@ export class PathTracerStage extends RenderStage {
 	_patchVisibilityFromMeshes( meshes ) {
 
 		const table = this._instanceTable;
-		const shown = new Uint8Array( table.templateCount ); // 0 not looked up yet, 1 visible, 2 hidden
+		const values = new Int8Array( table.templateCount ).fill( - 1 ); // not looked up yet
 
 		for ( let i = 0; i < table.count; i ++ ) {
 
 			if ( ! table.isSet[ i ] ) continue;
 
 			const src = table.sourceMesh[ i ];
-			if ( shown[ src ] === 0 ) shown[ src ] = this._isWorldVisible( meshes[ src ] ) ? 1 : 2;
-			const visible = shown[ src ] === 1;
+			if ( values[ src ] < 0 ) values[ src ] = this._visibilityOf( meshes[ src ], this._isWorldVisible( meshes[ src ] ) );
 			// Leaves are written from these flags, so a placement whose flag stands has nothing to patch.
-			if ( table.visible[ i ] === ( visible ? 1 : 0 ) ) continue;
-			this._patchTLASLeafVisibility( i, visible );
+			if ( table.visible[ i ] === values[ src ] ) continue;
+			this._patchTLASLeafVisibility( i, values[ src ] );
 
 		}
 
@@ -1397,8 +1397,9 @@ export class PathTracerStage extends RenderStage {
 
 			// Leaves are per placement: an InstancedMesh holds a run of them, and shifts every index after it.
 			const run = this._instanceTable?.placementRunOf( meshIndex );
+			const value = this._visibilityOf( this._meshRefs?.[ meshIndex ], visible );
 			let patched = false;
-			for ( let p = run?.start; run && p < run.start + run.count; p ++ ) patched = this._patchTLASLeafVisibility( p, visible ) || patched;
+			for ( let p = run?.start; run && p < run.start + run.count; p ++ ) patched = this._patchTLASLeafVisibility( p, value ) || patched;
 			if ( ! patched ) return;
 			this._patchGroupNodes();
 			this._flushBVHEdits();
@@ -1443,11 +1444,11 @@ export class PathTracerStage extends RenderStage {
 	}
 
 	/**
-	 * Patch a single TLAS leaf's visibility flag in the combined BVH buffer.
+	 * Patch a single TLAS leaf's visibility in the combined BVH buffer, `value` one of InstanceTable's `visible`.
 	 * Returns true if the placement's flag or its leaf changed.
 	 * @private
 	 */
-	_patchTLASLeafVisibility( meshIndex, visible ) {
+	_patchTLASLeafVisibility( meshIndex, value ) {
 
 		const table = this._instanceTable;
 		if ( ! table || ! table.isSet?.[ meshIndex ] || ! this.bvhStorageAttr ) return false;
@@ -1455,10 +1456,10 @@ export class PathTracerStage extends RenderStage {
 		const leaf = table.leafOfPlacement( meshIndex );
 		if ( leaf < 0 ) return false;
 
-		const changed = table.visible[ meshIndex ] !== ( visible ? 1 : 0 );
-		table.visible[ meshIndex ] = visible ? 1 : 0;
+		const changed = table.visible[ meshIndex ] !== value;
+		table.visible[ meshIndex ] = value;
 		// A group copy's leaf is shared by its members: it stays in while any of them is visible.
-		const shown = table.entryVisible( table.entryOf( meshIndex ) );
+		const entry = table.entryOf( meshIndex );
 
 		// A chunked attribute owns no CPU array; write into the chunk that holds this leaf.
 		const f = this._bvhRecords ? this._bvhRecords.chunkFor( leaf ) : this.cpuTree;
@@ -1468,14 +1469,11 @@ export class PathTracerStage extends RenderStage {
 			const views = this._indexViews ??= new WeakMap();
 			let idx = views.get( f );
 			if ( ! idx ) views.set( f, idx = bvhIndexView( f ) );
-			const w = o + table.copyWordSlot( table.tlasLeafIndex[ meshIndex ] );
-			const word = ( shown ? idx[ w ] & ~ CLUSTER_COPY_HIDDEN : idx[ w ] | CLUSTER_COPY_HIDDEN ) >>> 0;
-			if ( word === idx[ w ] ) return changed;
-			idx[ w ] = word;
+			if ( ! table.writeCopyVisibility( idx, o, table.tlasLeafIndex[ meshIndex ], entry ) ) return changed;
 
 		} else {
 
-			const flag = shown ? 1.0 : 0.0;
+			const flag = table.leafVisibility( entry );
 			if ( f[ o + 2 ] === flag ) return changed;
 			f[ o + 2 ] = flag;
 
@@ -1573,6 +1571,13 @@ export class PathTracerStage extends RenderStage {
 		} );
 
 		return meshes;
+
+	}
+
+	/** What InstanceTable's `visible` holds for a mesh shown or not. @private */
+	_visibilityOf( mesh, shown ) {
+
+		return ! shown ? HIDDEN : seenByCamera( mesh ) ? SHOWN : SHOWN_NOT_TO_CAMERA;
 
 	}
 

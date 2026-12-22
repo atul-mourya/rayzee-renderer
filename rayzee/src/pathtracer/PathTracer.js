@@ -2254,6 +2254,7 @@ export class PathTracer extends PathTracerStage {
 			counters,
 			maxRayCount: this._wfMaxRayCount,
 			shadowTerminatorOffset: this.shadowTerminatorOffset,
+			lightTracing: !! this._integrator,
 		} );
 		this._kernelManager.register( 'extend',
 			extFn().compute(

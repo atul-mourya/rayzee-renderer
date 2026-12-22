@@ -44,6 +44,14 @@ export function mirrorSign( camera ) {
 
 }
 
+/** Whether the camera's own rays see `object`: not once it, or anything it is in, has `userData.visibleToCamera` false. */
+export function seenByCamera( object ) {
+
+	for ( let o = object; o; o = o.parent ) if ( o.userData?.visibleToCamera === false ) return false;
+	return true;
+
+}
+
 /**
  * The view's camera: a perspective camera that can also project orthographically.
  *

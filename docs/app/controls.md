@@ -51,9 +51,10 @@ These do nothing while you type in a text box.
 - A selected object shows a handle. Drag its arrows, rings or boxes to move, turn or resize it. Pick which with
   **Translate**, **Rotate** and **Scale** in the toolbar at the right of the status bar, and **World Space** / **Local Space** for
   its axes. The handle has no keyboard shortcuts.
-- Right-click (with something selected) for **Hide** / **Show**, **Focus** (look at it), **Isolate** / **Un-isolate**
-  (hide everything else), **Copy Material**, **Paste Material** and **Deselect**. The menu works on the selected object,
-  not on what is under the mouse. Arrow keys and <kbd>Enter</kbd> work in it too.
+- Right-click (with something selected) for **Hide** / **Show**, **Hide from Camera** / **Show to Camera**, **Focus**
+  (look at it), **Isolate** / **Un-isolate** (hide everything else), **Copy Material**, **Paste Material** and
+  **Deselect**. The menu works on the selected object, not on what is under the mouse. Arrow keys and <kbd>Enter</kbd>
+  work in it too.
 
 ## Picking the focus point
 

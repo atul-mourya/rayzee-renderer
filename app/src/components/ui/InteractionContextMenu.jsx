@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 import { Box3, Vector3 } from 'three';
-import { Eye, EyeOff, Focus, Layers, Copy, Clipboard, Grid3x3 } from 'lucide-react';
+import { Eye, EyeOff, Video, VideoOff, Focus, Layers, Copy, Clipboard, Grid3x3 } from 'lucide-react';
 import { useStore } from '@/store';
 import { getApp } from '@/lib/appProxy';
 import { EngineEvents } from 'rayzee';
@@ -74,6 +74,7 @@ const InteractionContextMenu = () => {
 
 	const toggleMeshVisibility = useStore( ( state ) => state.toggleMeshVisibility );
 	const setMeshVisibility = useStore( ( state ) => state.setMeshVisibility );
+	const toggleCameraVisibility = useStore( ( state ) => state.toggleCameraVisibility );
 
 	const closeMenu = React.useCallback( () => {
 
@@ -137,6 +138,17 @@ const InteractionContextMenu = () => {
 		closeMenu();
 
 	}, [ menuState.selectedObject, toggleMeshVisibility, closeMenu ] );
+
+	const handleCameraVisibility = React.useCallback( () => {
+
+		const object = menuState.selectedObject;
+		if ( ! object ) return;
+
+		toggleCameraVisibility( object.uuid );
+		if ( object.userData.visibleToCamera === false ) getApp()?.interactionManager?.dispatchEvent( { type: 'objectDeselected' } );
+		closeMenu();
+
+	}, [ menuState.selectedObject, toggleCameraVisibility, closeMenu ] );
 
 	const handleFocus = React.useCallback( () => {
 
@@ -505,6 +517,7 @@ const InteractionContextMenu = () => {
 	if ( ! menuState.visible ) return null;
 
 	const isMesh = menuState.selectedObject?.type === 'Mesh' || menuState.selectedObject?.isMesh;
+	const isGroup = [ 'Group', 'Object3D' ].includes( menuState.selectedObject?.type );
 
 	return (
 		<div
@@ -536,6 +549,22 @@ const InteractionContextMenu = () => {
 					</>
 				)}
 			</MenuItem>
+
+			{( isMesh || isGroup ) && (
+				<MenuItem onClick={handleCameraVisibility} title="Seen through by the camera, but it still blocks light and shows in mirrors">
+					{menuState.selectedObject.userData.visibleToCamera === false ? (
+						<>
+							<Video className="h-3 w-3" />
+							<span className="ml-2">Show to Camera</span>
+						</>
+					) : (
+						<>
+							<VideoOff className="h-3 w-3" />
+							<span className="ml-2">Hide from Camera</span>
+						</>
+					)}
+				</MenuItem>
+			)}
 
 			<MenuItem onClick={handleFocus}>
 				<Focus className="h-3 w-3" />

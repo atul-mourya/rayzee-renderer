@@ -429,6 +429,34 @@ describe( 'applySceneState', () => {
 
 	} );
 
+	it( 'puts back what is hidden from the camera, over what the file says; an older state leaves the file\'s', async () => {
+
+		const fromFile = () => {
+
+			const app = stateApp();
+			app.scene.lamp.userData.visibleToCamera = false;
+			return app;
+
+		};
+
+		const before = fromFile();
+		before.scene.leg.userData.visibleToCamera = false;
+		before.scene.lamp.userData.visibleToCamera = true;
+		const state = json( captureSceneState( before ) );
+
+		const app = fromFile();
+		await applySceneState( app, state );
+		expect( app.scene.leg.userData.visibleToCamera ).toBe( false );
+		expect( app.scene.leg.visible ).toBe( true );
+		expect( app.scene.lamp.userData.visibleToCamera ).not.toBe( false );
+
+		delete state.hiddenFromCamera;
+		const older = fromFile();
+		await applySceneState( older, state );
+		expect( older.scene.lamp.userData.visibleToCamera ).toBe( false );
+
+	} );
+
 	it( 'puts visibility, moves and material edits back on a fresh load of the same scene', async () => {
 
 		const state = saved( ( app ) => {

@@ -123,6 +123,13 @@ export const useStore = create( set => ( {
 		} ) );
 
 	},
+	// Hidden from the camera alone, an object still blocks and bounces light and shows in mirrors.
+	toggleCameraVisibility: uuid => {
+
+		const toCamera = getApp()?.setCameraVisibilityByUuid( uuid, prev => ! prev ) ?? null;
+		if ( toCamera !== null ) window.dispatchEvent( new CustomEvent( 'meshVisibilityChanged', { detail: { uuid, toCamera } } ) );
+
+	},
 } ) );
 
 // Assets store

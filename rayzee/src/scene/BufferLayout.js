@@ -247,6 +247,15 @@ export const BVH_MAX_INDEX = 0x40000000; // 2^30
 export const TLAS_LEAF_IDENTITY = 0x40000000;
 export const TLAS_PLACEMENT_MASK = 0x3fffffff;
 
+/**
+ * Slot [2] of a BLAS-pointer leaf: the rays that enter it. For LEAF_CAMERA_ROOT the camera's own start at the node after
+ * the leaf's root: a group's second tree, without the members hidden from the camera (InstanceTable `_writeGroupTree`).
+ */
+export const LEAF_HIDDEN = 0;
+export const LEAF_NOT_TO_CAMERA = 0.5;
+export const LEAF_SHOWN = 1;
+export const LEAF_CAMERA_ROOT = 2;
+
 export const BVH_LEAF_MARKERS = {
 	TRIANGLE_LEAF: 0x40000000, // leaf containing triangle references
 	BLAS_POINTER_LEAF: 0x40000001, // TLAS leaf pointing to a BLAS root node
@@ -262,7 +271,8 @@ export const WIDE_NODE = 0x40000010;
  * copy's world-to-object rows are a record of RECORD_VEC4 vec4s behind the BLASes (48 B, against 64 B of leaf node and
  * 64 B of inner node a copy without them). Leaf slots:
  *   0       first record | ( count − 1 ) << CLUSTER_COUNT_SHIFT; copy k's record is first + k
- *   1       byte a: the f32 exponent field of axis a's step, a power of two
+ *   1       byte a: the f32 exponent field of axis a's step, a power of two; byte 3: two bits a copy, 1 LEAF_NOT_TO_CAMERA,
+ *           2 LEAF_CAMERA_ROOT
  *   2, 4, 5 the union box's min (x, y, z)
  *   3       CLUSTER_LEAF
  *   6–8     copy k's box min on axis 0–2, in steps from the union's min, byte k
@@ -276,6 +286,7 @@ export const CLUSTER_FIRST_MASK = 0x0fffffff;
 export const CLUSTER_COUNT_SHIFT = 28;
 export const CLUSTER_ROOT_MASK = 0x3fffffff;
 export const CLUSTER_COPY_HIDDEN = 0x80000000;
+export const CLUSTER_CAMERA_SHIFT = 24;
 export const COPY_ENTRY = 0x40000000;
 export const RECORD_VEC4 = 3;
 
@@ -446,7 +457,7 @@ const BASE_SLOT = [ 2, 4, 5 ];
  * A cluster leaf's boxes (slots 1, 2 and 4–11 at float offset `o`): the union of `count` copies' world boxes (`boxes`,
  * 6 a copy), then each as bytes of it. Everything is rounded outward by a few f32 steps of its own size, so the GPU's
  * f32 decode never culls a copy from a ray that reaches it — far from the origin a byte step can be finer than one f32
- * step. The exact union goes to `out` at `outOff`.
+ * step. The exact union goes to `out` at `outOff`. Slot 1's top byte is kept.
  */
 export function encodeClusterBoxes( data, idx, o, boxes, count, out, outOff ) {
 
@@ -500,7 +511,7 @@ export function encodeClusterBoxes( data, idx, o, boxes, count, out, outOff ) {
 
 	}
 
-	idx[ o + 1 ] = exponents >>> 0;
+	idx[ o + 1 ] = ( idx[ o + 1 ] & 0xff000000 | exponents ) >>> 0;
 
 }
 

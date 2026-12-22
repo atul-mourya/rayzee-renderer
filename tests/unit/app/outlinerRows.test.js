@@ -22,8 +22,20 @@ describe( 'the Outliner\'s rows', () => {
 
 	it( 'takes a visibility heard since the layers were built over the one they carry, and dims what is under a hidden node', () => {
 
-		const rows = flattenRows( tree, new Set(), new Map( [[ 'b', true ], [ 'a', false ]] ) );
+		const rows = flattenRows( tree, new Set(), new Map( [[ 'b', { visible: true } ], [ 'a', { visible: false } ]] ) );
 		expect( summary( rows ) ).toEqual( [ 'scene', '.a!', '..a1~', '..a2~', '...a2x~', '.b', '..b1', '.c' ] );
+
+	} );
+
+	it( 'says which nodes are hidden from the camera, as built or as changed since, apart from their visibility', () => {
+
+		const ceiling = new Group();
+		ceiling.userData.visibleToCamera = false;
+		const nodes = [ layerItem( ceiling ), layerItem( new Group() ) ];
+		const seen = changes => flattenRows( nodes, new Set(), changes ).map( r => [ r.visible, r.toCamera ] );
+
+		expect( seen( new Map() ) ).toEqual( [[ true, false ], [ true, true ]] );
+		expect( seen( new Map( [[ nodes[ 0 ].uuid, { visible: false } ], [ nodes[ 1 ].uuid, { toCamera: false } ]] ) ) ).toEqual( [[ false, false ], [ true, false ]] );
 
 	} );
 

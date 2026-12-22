@@ -387,6 +387,11 @@ engine.setMeshVisibilityByUuid(uuid, true)             // explicit set
 engine.setMeshVisibilityByUuid(uuid, prev => !prev)    // toggle via updater fn
 // Returns the new visibility state, or null if the mesh wasn't found.
 
+// Hidden from the camera alone: a ceiling seen from above. Children follow their parent.
+engine.setCameraVisibilityByUuid(uuid, false)          // or prev => !prev; returns the new state, or null
+object.userData.visibleToCamera = false                // the same on the object itself (a glTF node's `extras` too),
+engine.updateAllMeshVisibility()                       // applied by this, and at load
+
 // Lower-level — for callers that already have a meshIndex or have mutated object.visible directly
 engine.setMeshVisibility(meshIndex, visible)
 engine.updateAllMeshVisibility()                  // re-sync after manual object.visible mutations
@@ -398,6 +403,10 @@ engine.getScene()
 // Where a packed value came from: 'material' | 'mapped' | 'default' | 'host'
 engine.getMaterialPropertySource(index, 'ior')
 ```
+
+An object hidden from the camera still blocks and bounces light, casts shadows, gives its own light if it emits, and shows
+in mirrors and through glass; only the camera's direct view, picking and auto-focus pass through it. It costs no shader
+rebuild and is saved with the scene state.
 
 A material map read from a model file — a glTF's image (not in Safari, where three.js reads them as `<img>` elements) or
 any image in a folder or archive — holds no pixels once the texture arrays are built: its `image` is `{ width, height,

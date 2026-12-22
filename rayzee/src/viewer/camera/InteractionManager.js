@@ -9,6 +9,7 @@ import {
 import { EngineEvents } from '../../EngineEvents.js';
 import { isPanoramaProjection } from '../../EngineDefaults.js';
 import { GPUPick, pickedObject } from './GPUPick.js';
+import { seenByCamera } from '../../scene/ViewCamera.js';
 
 const _viewAxis = new Vector3();
 const _toPoint = new Vector3();
@@ -718,7 +719,7 @@ export class InteractionManager extends EventDispatcher {
 	pickSurface( ndcX, ndcY ) {
 
 		this.raycaster.setFromCamera( { x: ndcX, y: ndcY }, this.camera );
-		return this.filterValidIntersects( this._intersectScene() )[ 0 ] ?? null;
+		return this.filterValidIntersects( this._intersectScene() ).find( hit => seenByCamera( hit.object ) ) ?? null;
 
 	}
 

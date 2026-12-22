@@ -11,9 +11,16 @@
 
 import {
 	TRIANGLE_DATA_LAYOUT, BVH_LEAF_MARKERS, BVH_EMPTY_BOX, assertBVHIndexFits, bvhIndexView,
-	CLUSTER_SIZE, CLUSTER_FIRST_MASK, CLUSTER_COUNT_SHIFT, CLUSTER_COPY_HIDDEN, RECORD_VEC4, TLAS_LEAF_IDENTITY,
+	CLUSTER_SIZE, CLUSTER_FIRST_MASK, CLUSTER_COUNT_SHIFT, CLUSTER_COPY_HIDDEN, CLUSTER_CAMERA_SHIFT, RECORD_VEC4, TLAS_LEAF_IDENTITY,
+	LEAF_HIDDEN, LEAF_NOT_TO_CAMERA, LEAF_SHOWN, LEAF_CAMERA_ROOT,
 	encodeClusterBoxes as encodeClusterBoxBytes,
 } from './BufferLayout.js';
+
+// What `visible` holds for a placement.
+export const HIDDEN = 0;
+export const SHOWN = 1;
+export const SHOWN_NOT_TO_CAMERA = 2;
+const PLACEMENT_LEAF = [ LEAF_HIDDEN, LEAF_SHOWN, LEAF_NOT_TO_CAMERA ];
 
 const IDENTITY = Float64Array.from( [ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 ] );
 
@@ -188,7 +195,7 @@ export class InstanceTable {
 		// Object3D this placement came from, and the template index for everything below.
 		this.sourceMesh = sourcePool && sourcePool.length >= count ? sourcePool : new Int32Array( count );
 		this.tlasLeafIndex = new Int32Array( count ).fill( - 1 ); // set by TLASBuilder
-		this.visible = new Uint8Array( count ).fill( 1 ); // baked into TLAS leaf slot [2]
+		this.visible = new Uint8Array( count ).fill( SHOWN ); // HIDDEN, SHOWN or SHOWN_NOT_TO_CAMERA
 		// template -> inverse of the pose baked into its triangles, for templates stored in
 		// world space. A move composes the new world matrix against this.
 		this.tplBakeInverse = null;
@@ -341,7 +348,7 @@ export class InstanceTable {
 
 			const id = this.groups.length;
 			const members = Int32Array.from( g.members );
-			this.groups.push( { members, starts: Int32Array.from( g.starts ), count: g.count, offset: - 1, nodes: members.length - 1, aabb: new Float32Array( 6 ) } );
+			this.groups.push( { members, starts: Int32Array.from( g.starts ), count: g.count, offset: - 1, nodes: ( members.length - 1 ) * 2, aabb: new Float32Array( 6 ) } );
 			for ( let j = 0; j < members.length; j ++ ) {
 
 				ofTemplate[ members[ j ] ] = id;
@@ -349,7 +356,7 @@ export class InstanceTable {
 
 			}
 
-			nodes += members.length - 1;
+			nodes += ( members.length - 1 ) * 2;
 
 		}
 
@@ -421,15 +428,44 @@ export class InstanceTable {
 
 	}
 
-	/** An entry is visible while any member placement of it is. */
-	entryVisible( entry ) {
+	/** An entry's LEAF_* value (BufferLayout), the rays that enter it: any, while any member placement of it is shown. */
+	leafVisibility( entry ) {
 
 		const g = this.groupOfEntry( entry );
-		if ( g < 0 ) return this.visible[ this.repOf( entry ) ] === 1;
+		if ( g < 0 ) return PLACEMENT_LEAF[ this.visible[ this.repOf( entry ) ] ];
 		const { starts } = this.groups[ g ];
 		const copy = this.repOf( entry ) - starts[ 0 ];
-		for ( let j = 0; j < starts.length; j ++ ) if ( this.visible[ starts[ j ] + copy ] ) return true;
-		return false;
+		let shown = false, toCamera = false, notToCamera = false;
+		for ( let j = 0; j < starts.length; j ++ ) {
+
+			const v = this.visible[ starts[ j ] + copy ];
+			shown ||= v !== HIDDEN;
+			toCamera ||= v === SHOWN;
+			notToCamera ||= v === SHOWN_NOT_TO_CAMERA;
+
+		}
+
+		if ( ! shown ) return LEAF_HIDDEN;
+		if ( ! toCamera ) return LEAF_NOT_TO_CAMERA;
+		return notToCamera ? LEAF_CAMERA_ROOT : LEAF_SHOWN;
+
+	}
+
+	/**
+	 * `entry`'s visibility into its cluster leaf at `o`, as its copy record `r`: the word's hidden bit and slot 1's two
+	 * bits (BufferLayout CLUSTER_LEAF). Returns whether either changed.
+	 */
+	writeCopyVisibility( idx, o, r, entry ) {
+
+		const leaf = this.leafVisibility( entry );
+		const w = o + this.copyWordSlot( r ), shift = CLUSTER_CAMERA_SHIFT + ( r % CLUSTER_SIZE ) * 2;
+		const word = ( leaf === LEAF_HIDDEN ? idx[ w ] | CLUSTER_COPY_HIDDEN : idx[ w ] & ~ CLUSTER_COPY_HIDDEN ) >>> 0;
+		const bits = leaf === LEAF_NOT_TO_CAMERA ? 1 : leaf === LEAF_CAMERA_ROOT ? 2 : 0;
+		const head = ( idx[ o + 1 ] & ~ ( 3 << shift ) | bits << shift ) >>> 0;
+		if ( word === idx[ w ] && head === idx[ o + 1 ] ) return false;
+		idx[ w ] = word;
+		idx[ o + 1 ] = head;
+		return true;
 
 	}
 
@@ -508,23 +544,25 @@ export class InstanceTable {
 		const base = this.groupNodeStart;
 		const empty = this.emptyGroupLeaf;
 		const aabb = this.tplObjectAABB;
-		let next = g.offset;
+		// Two trees, every ray's and the camera's (LEAF_CAMERA_ROOT), their roots first and side by side.
+		let next = g.offset + 2;
 
-		const child = ( list ) => {
+		const child = ( list, toCamera, node ) => {
 
 			if ( list.length === 1 ) {
 
 				const j = list[ 0 ];
 				const t = g.members[ j ];
-				const shown = this.tplOwner[ t ] >= 0 && this.visible[ g.starts[ j ] ] === 1;
+				const v = this.visible[ g.starts[ j ] ];
+				const shown = this.tplOwner[ t ] >= 0 && ( toCamera ? v === SHOWN : v !== HIDDEN );
 				return shown ? { ref: this.tplBlasOffset[ t ], box: aabb.subarray( t * 6, t * 6 + 6 ) } : { ref: empty, box: null };
 
 			}
 
-			const node = next ++;
+			node ??= next ++;
 			const [ left, right ] = splitMembers( list, g.members, aabb );
-			const a = child( left );
-			const b = child( right );
+			const a = child( left, toCamera );
+			const b = child( right, toCamera );
 			const o = ( node - base ) * 16;
 			writeChildBox( block, o, a.box );
 			writeChildBox( block, o + 8, b.box );
@@ -534,7 +572,9 @@ export class InstanceTable {
 
 		};
 
-		child( Array.from( g.members, ( _, j ) => j ) );
+		const all = Array.from( g.members, ( _, j ) => j );
+		child( all, false, g.offset );
+		child( all, true, g.offset + 1 );
 
 	}
 
@@ -619,19 +659,26 @@ export class InstanceTable {
 		const first = c * CLUSTER_SIZE, count = Math.min( CLUSTER_SIZE, this.entryCount - first );
 		idx[ o ] = ( first | ( count - 1 ) << CLUSTER_COUNT_SHIFT ) >>> 0;
 		idx[ o + 3 ] = BVH_LEAF_MARKERS.CLUSTER_LEAF;
-		for ( let k = 0; k < CLUSTER_SIZE; k ++ ) idx[ o + 12 + k ] = k < count ? this.copyWord( this.recordEntry[ first + k ] ) : 0;
+		idx[ o + 1 ] = 0;
+		for ( let k = 0; k < CLUSTER_SIZE; k ++ ) {
+
+			idx[ o + 12 + k ] = k < count ? this.copyWord( this.recordEntry[ first + k ] ) : 0;
+			if ( k < count ) this.writeCopyVisibility( idx, o, first + k, this.recordEntry[ first + k ] );
+
+		}
+
 		this.encodeClusterBoxes( data, idx, o, c, world );
 		this.clusterLeaf[ c ] = node;
 		for ( let r = first; r < first + count; r ++ ) this.setLeafOf( this.recordEntry[ r ], r );
 
 	}
 
-	/** A cluster leaf's word for `entry` (BufferLayout): its root, whether its transform is identity, and hidden. */
+	/** A cluster leaf's word for `entry` (BufferLayout): its root, and whether its transform is identity. */
 	copyWord( entry ) {
 
 		const o = this.matrixRow( this.repOf( entry ) );
 		const identity = isIdentityAt( this.rowArray, o ) ? TLAS_LEAF_IDENTITY : 0;
-		return ( this.entryRoot( entry ) | identity | ( this.entryVisible( entry ) ? 0 : CLUSTER_COPY_HIDDEN ) ) >>> 0;
+		return ( this.entryRoot( entry ) | identity ) >>> 0;
 
 	}
 
@@ -1100,7 +1147,7 @@ export class InstanceTable {
 	 */
 	setVisibility( meshIndex, visible ) {
 
-		if ( this.isSet[ meshIndex ] ) this.visible[ meshIndex ] = visible ? 1 : 0;
+		if ( this.isSet[ meshIndex ] ) this.visible[ meshIndex ] = visible ? SHOWN : HIDDEN;
 
 	}
 

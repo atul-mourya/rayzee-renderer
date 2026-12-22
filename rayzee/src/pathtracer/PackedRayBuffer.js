@@ -50,6 +50,9 @@ export const HIT = {
 	VERTEX: 3, // 4 slots, a vertex record (see writeVertexRecord)
 };
 
+// Set in the hit's instance lane where the camera's own rays pass the object (userData.visibleToCamera false).
+export const HIT_HIDDEN_FROM_CAMERA = 0x80000000;
+
 // Bidirectional: the light vertex cache follows the path regions — Shade has no binding left.
 export const HIT_STRIDE_BIDIRECTIONAL = HIT_STRIDE + 4;
 export const LIGHT_VERTEX_STRIDE = 4;
@@ -287,7 +290,11 @@ export const readHitMaterialIndex = ( buf, id ) =>
  * node when the scene has a single mesh.
  */
 export const readHitInstanceLeaf = ( buf, id ) =>
-	int( buf.element( soa( id, HIT.NORMAL_MAT ) ).z ).sub( int( 1 ) );
+	int( buf.element( soa( id, HIT.NORMAL_MAT ) ).z.bitAnd( uint( ~ HIT_HIDDEN_FROM_CAMERA >>> 0 ) ) ).sub( int( 1 ) );
+
+/** Whether the camera's rays pass the hit's object (Extend's `lightTracing`). */
+export const readHitHiddenFromCamera = ( buf, id ) =>
+	buf.element( soa( id, HIT.NORMAL_MAT ) ).z.greaterThanEqual( uint( HIT_HIDDEN_FROM_CAMERA ) );
 
 /** Facet normal and terminator lift, packed by HitFacet.packHitFacet. */
 export const readHitFacet = ( buf, id ) =>

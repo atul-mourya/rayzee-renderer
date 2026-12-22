@@ -225,6 +225,7 @@ export const HitInfo = struct( {
 	triangleIndex: 'int',
 	boxTests: 'int',
 	triTests: 'int',
+	hiddenFromCamera: 'bool', // traverseBVHReportHidden only
 } );
 
 export const Triangle = struct( {

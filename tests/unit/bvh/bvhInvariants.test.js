@@ -319,6 +319,60 @@ describe( 'a scene from SceneProcessor', () => {
 
 	} );
 
+	it( 'keeps what is hidden from the camera for every other ray: in its leaf, or by a grouped copy\'s second tree', async () => {
+
+		for ( const options of [ {}, { clusterCopies: true }, { fold: true } ] ) {
+
+			const { root, parts } = scene();
+			const sp = await build( root, options );
+			const { visible, sourceMesh, count } = sp.instanceTable;
+			const valuesOf = part => new Set( Array.from( { length: count }, ( _, p ) => p ).filter( p => sp.meshes[ sourceMesh[ p ] ] === part ).map( p => visible[ p ] ) );
+
+			// One member of the grouped copies, an object, and all of an instanced mesh.
+			for ( const part of [ parts.leaves, parts.knot, parts.crowd ] ) part.userData.visibleToCamera = false;
+			patchVisibility( sp );
+			expect( inspect( sp ).problems ).toEqual( [] );
+			expect( inspect( sp ).stats.hiddenCopies ).toBe( 0 );
+			for ( const part of [ parts.leaves, parts.knot, parts.crowd ] ) expect( valuesOf( part ) ).toEqual( new Set( [ 2 ] ) );
+			expect( valuesOf( parts.trunk ) ).toEqual( new Set( [ 1 ] ) );
+
+			// A refit keeps it, and a hidden object stays hidden.
+			parts.crowd.visible = false;
+			patchVisibility( sp );
+			await sp.refitBVH( mesh => ( mesh === meshIndex( sp, parts.trunk ) ? movedPositions( sp, mesh, twist ) : null ) );
+			expect( inspect( sp ).problems ).toEqual( [] );
+			expect( valuesOf( parts.crowd ) ).toEqual( new Set( [ 0 ] ) );
+
+			// Every member of the copies, then none, and shown one mesh at a time without losing it.
+			parts.trunk.userData.visibleToCamera = parts.fruit.userData.visibleToCamera = false;
+			patchVisibility( sp );
+			expect( inspect( sp ).problems ).toEqual( [] );
+			const stage = stageOver( sp );
+			stage._meshRefs = sp.meshes;
+			stage.updateMeshVisibility( meshIndex( sp, parts.crowd ), true );
+			expect( valuesOf( parts.crowd ) ).toEqual( new Set( [ 2 ] ) );
+			for ( const part of Object.values( parts ) ) delete part.userData.visibleToCamera;
+			parts.crowd.visible = true;
+			patchVisibility( sp );
+			expect( inspect( sp ).problems ).toEqual( [] );
+			expect( visible.every( v => v === 1 ) ).toBe( true );
+
+		}
+
+	} );
+
+	it( 'hides from the camera what is inside an object hidden from it', async () => {
+
+		const { root, parts } = scene();
+		const sp = await build( root );
+		root.userData.visibleToCamera = false;
+		parts.knot.userData.visibleToCamera = true;
+		patchVisibility( sp );
+		expect( sp.instanceTable.visible.every( v => v === 2 ) ).toBe( true );
+		expect( inspect( sp ).problems ).toEqual( [] );
+
+	} );
+
 	it( 'patches no leaf whose flag already stands, and only those that change', async () => {
 
 		for ( const options of [ {}, { clusterCopies: true } ] ) {

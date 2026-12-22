@@ -5,7 +5,7 @@
  */
 
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { Fn, instanceIndex, instancedArray, storage, vec4, float } from 'three/tsl';
+import { Fn, instanceIndex, instancedArray, storage, vec4, float, bool } from 'three/tsl';
 import { StorageInstancedBufferAttribute } from 'three/webgpu';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { describeGPU, createRenderer } from './gpu.js';
@@ -26,12 +26,12 @@ vi.mock( '@/core/bvh/ReinsertionOptimizer.js', () => ( {
 } ) );
 
 import { BVHBuilder } from '@/core/bvh/BVHBuilder.js';
-import { InstanceTable } from '@/core/scene/InstanceTable.js';
+import { InstanceTable, HIDDEN, SHOWN_NOT_TO_CAMERA } from '@/core/scene/InstanceTable.js';
 import { TLASBuilder } from '@/core/bvh/TLASBuilder.js';
 import { rebaseNodes } from '@/core/bvh/BVHLeafFold.js';
 import { BVHRefitter } from '@/core/bvh/BVHRefitter.js';
 import { PathTracerStage } from '@/core/pathtracer/PathTracerStage.js';
-import { traverseBVH, traverseBVHShadow, traverseBVHShadowCameraCulled } from '@/core/shaders/BVHTraversal.js';
+import { traverseBVH, traverseBVHReportHidden, traverseBVHShadow, traverseBVHShadowCameraCulled } from '@/core/shaders/BVHTraversal.js';
 import { StorageParts } from '@/core/shaders/ThreePatches.js';
 import { splitStorage } from '@/core/shaders/Common.js';
 import { Ray } from '@/core/shaders/Struct.js';
@@ -94,7 +94,7 @@ function shearSome( matrices ) {
 }
 
 /** The combined [ TLAS | group trees | BLAS A | BLAS B ] buffer, as SceneProcessor assembles it. */
-function assemble( parts, matrices, { grouped, hideB, hideSome = false, clustered = false } ) {
+function assemble( parts, matrices, { grouped, hideB, hideSome = false, clustered = false, unseenB = false } ) {
 
 	const table = new InstanceTable();
 	const world = new Float32Array( COPIES * 2 * 16 );
@@ -117,8 +117,9 @@ function assemble( parts, matrices, { grouped, hideB, hideSome = false, clustere
 
 	} );
 
-	if ( hideB ) table.visible.fill( 0, COPIES );
-	if ( hideSome ) for ( let p = 0; p < COPIES * 2; p += 3 ) table.visible[ p ] = 0;
+	if ( hideB ) table.visible.fill( HIDDEN, COPIES );
+	if ( unseenB ) table.visible.fill( SHOWN_NOT_TO_CAMERA, COPIES );
+	if ( hideSome ) for ( let p = 0; p < COPIES * 2; p += 3 ) table.visible[ p ] = HIDDEN;
 	table.setGroups( grouped ? [ { members: [ 0, 1 ], starts: [ 0, COPIES ], count: COPIES } ] : null );
 	if ( clustered ) table.planClusters();
 	table.computeAABBs( null );
@@ -210,7 +211,7 @@ async function trace( renderer, nodes, triangles, { origins, dirs } ) {
 }
 
 /** Every traversal over `bvh` (a node, or a split one): hit, shadow, camera-culled shadow, and the hit's world normal and instance. */
-async function traceAll( renderer, bvh, triangles, { origins, dirs } ) {
+async function traceAll( renderer, bvh, triangles, { origins, dirs }, camera = true ) {
 
 	const tris = triangleStores( triangles );
 	const o = instancedArray( origins, 'vec4' ), d = instancedArray( dirs, 'vec4' );
@@ -218,7 +219,7 @@ async function traceAll( renderer, bvh, triangles, { origins, dirs } ) {
 	const kernel = withSceneResources( Fn( () => {
 
 		const ray = Ray( { origin: o.element( instanceIndex ).xyz, direction: d.element( instanceIndex ).xyz } );
-		const hit = traverseBVH( ray, bvh, tris ).toVar();
+		const hit = ( camera ? traverseBVH( ray, bvh, tris ) : traverseBVH( ray, bvh, tris, bool( false ), bool( true ), bool( false ) ) ).toVar();
 		const shadow = traverseBVHShadow( ray, bvh, tris, float( 70 ) ).toVar();
 		const culled = traverseBVHShadowCameraCulled( ray, bvh, tris, float( 70 ) ).toVar();
 		out.element( instanceIndex.mul( 2 ) ).assign( vec4( hit.get( 'dst' ), float( hit.get( 'triangleIndex' ) ), float( shadow ), float( culled ) ) );
@@ -256,8 +257,8 @@ describeGPU( 'grouped instance traversal', () => {
 		expect( plain.table.entryCount ).toBe( COPIES * 2 );
 		expect( grouped.table.entryCount ).toBe( COPIES );
 		expect( grouped.table.tlasNodeCount ).toBe( COPIES * 2 - 1 );
-		// One inner node joins the two members, then the empty leaf.
-		expect( grouped.table.groupNodeCount ).toBe( 2 );
+		// One inner node joins the two members, one the camera's, then the empty leaf.
+		expect( grouped.table.groupNodeCount ).toBe( 3 );
 		expect( grouped.table.totalNodeCount ).toBeLessThan( plain.table.totalNodeCount );
 
 	} );
@@ -338,7 +339,7 @@ describeGPU( 'grouped instance traversal', () => {
 			if ( later ) {
 
 				const stage = { _instanceTable: built.table, bvhStorageAttr: { array: built.nodes }, cpuTree: built.nodes };
-				for ( let p = 0; p < COPIES * 2; p += 3 ) expect( PathTracerStage.prototype._patchTLASLeafVisibility.call( stage, p, false ) ).toBe( true );
+				for ( let p = 0; p < COPIES * 2; p += 3 ) expect( PathTracerStage.prototype._patchTLASLeafVisibility.call( stage, p, HIDDEN ) ).toBe( true );
 
 			}
 
@@ -496,7 +497,7 @@ describeGPU( 'grouped instance traversal', () => {
 
 			// Edits after the build reach the GPU as the binary tree has them: copies hidden, and every copy record (packed
 			// and sheared) written again.
-			for ( let p = 0; p < COPIES * 2; p += 5 ) stage._patchTLASLeafVisibility( p, false );
+			for ( let p = 0; p < COPIES * 2; p += 5 ) stage._patchTLASLeafVisibility( p, HIDDEN );
 			stage._flushBVHEdits();
 			stage._writeTreeRecords( sheared.nodes.copyRecordBase * 4, sheared.table.entryCount * 12 );
 			const edited = await binaryOf( sheared );
@@ -506,6 +507,73 @@ describeGPU( 'grouped instance traversal', () => {
 		}
 
 	}, 60000 );
+
+	it( 'passes what is hidden from the camera with the camera\'s rays alone', async () => {
+
+		const nodeOf = ( { nodes } ) => storage( Object.assign( new StorageInstancedBufferAttribute( nodes, 4 ), { copyRecordBase: nodes.copyRecordBase } ), 'vec4', nodes.length / 4 ).toReadOnly();
+		for ( const options of [ {}, { grouped: true }, { clustered: true }, { grouped: true, clustered: true } ] ) {
+
+			const all = await traceAll( renderer, nodeOf( assemble( parts, matrices, options ) ), triangles, light );
+			const without = await traceAll( renderer, nodeOf( assemble( parts, matrices, { ...options, hideB: true } ) ), triangles, light );
+			const unseen = assemble( parts, matrices, { ...options, unseenB: true } );
+			const compact = Object.assign( Object.create( PathTracerStage.prototype ), {
+				renderer, bvhNodeCount: unseen.nodes.length / 16, _instanceTable: unseen.table, _partCounts: { geo: 0, shade: 0 }, bufferPartBytes: Infinity,
+				bvhStorageAttr: { array: unseen.nodes, copyRecordBase: unseen.nodes.copyRecordBase, binaryOnly: true }, _binaryFlat: unseen.nodes,
+			} );
+			await compact.buildWideBVH();
+
+			// Lanes 1–3: the triangle hit, the shadow ray, the shadow ray standing in for a camera ray.
+			const lanes = ( out, lane ) => Array.from( { length: RAYS }, ( _, i ) => out[ i * 8 + lane ] );
+			for ( const bvh of [ nodeOf( unseen ), compact.bvhStorageNode ] ) {
+
+				const seen = await traceAll( renderer, bvh, triangles, light );
+				const bounced = await traceAll( renderer, bvh, triangles, light, false );
+				// Packed copy records move a few grazing hits (compared above).
+				const near = ( a, b ) => expect( a.filter( ( v, i ) => v !== b[ i ] ).length ).toBeLessThan( bvh === compact.bvhStorageNode && options.clustered ? RAYS * 0.002 : 1 );
+				near( lanes( seen, 1 ), lanes( without, 1 ) );
+				near( lanes( seen, 3 ), lanes( without, 3 ) );
+				near( lanes( seen, 2 ), lanes( all, 2 ) );
+				near( lanes( bounced, 1 ), lanes( all, 1 ) );
+
+			}
+
+			expect( lanes( all, 1 ) ).not.toEqual( lanes( without, 1 ) );
+
+		}
+
+	}, 60000 );
+
+	it( 'tells light tracing which hits the camera does not see', async () => {
+
+		const o = instancedArray( light.origins, 'vec4' ), d = instancedArray( light.dirs, 'vec4' );
+		const tris = triangleStores( triangles );
+		for ( const options of [ {}, { clustered: true } ] ) {
+
+			const { nodes } = assemble( parts, matrices, { ...options, unseenB: true } );
+			const bvh = storage( Object.assign( new StorageInstancedBufferAttribute( nodes, 4 ), { copyRecordBase: nodes.copyRecordBase } ), 'vec4', nodes.length / 4 ).toReadOnly();
+			const out = instancedArray( RAYS, 'vec4' );
+			await renderer.computeAsync( withSceneResources( Fn( () => {
+
+				const ray = Ray( { origin: o.element( instanceIndex ).xyz, direction: d.element( instanceIndex ).xyz } );
+				const hit = traverseBVHReportHidden( ray, bvh, tris, bool( false ), bool( false ), bool( false ) ).toVar();
+				out.element( instanceIndex ).assign( vec4( float( hit.get( 'didHit' ) ), float( hit.get( 'triangleIndex' ) ), float( hit.get( 'hiddenFromCamera' ) ), 0 ) );
+
+			} )(), { alphaShadows: null } ).compute( RAYS ) );
+			const hits = new Float32Array( await renderer.getArrayBufferAsync( out.value ) );
+			const count = [ 0, 0 ];
+			for ( let i = 0; i < RAYS; i ++ ) {
+
+				const inB = hits[ i * 4 ] === 1 && hits[ i * 4 + 1 ] >= PER_MESH;
+				expect( hits[ i * 4 + 2 ] ).toBe( inB ? 1 : 0 );
+				if ( hits[ i * 4 ] ) count[ inB ? 1 : 0 ] ++;
+
+			}
+
+			expect( Math.min( ...count ) ).toBeGreaterThan( RAYS * 0.02 );
+
+		}
+
+	} );
 
 	it( 'refits copy clusters to where their copies are', async () => {
 

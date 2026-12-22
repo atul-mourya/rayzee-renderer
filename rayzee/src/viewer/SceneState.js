@@ -105,10 +105,12 @@ export function captureSceneState( app ) {
 	const root = app.meshScene;
 	const materials = materialsByIndex( app );
 
-	const hidden = [];
+	const hidden = [], hiddenFromCamera = [];
 	root.traverse( object => {
 
-		if ( object !== root && object.visible === false ) hidden.push( pathOf( object, root ) );
+		if ( object === root ) return;
+		if ( object.visible === false ) hidden.push( pathOf( object, root ) );
+		if ( object.userData.visibleToCamera === false ) hiddenFromCamera.push( pathOf( object, root ) );
 
 	} );
 
@@ -128,6 +130,7 @@ export function captureSceneState( app ) {
 		timeline: app.timeline?.serialize() ?? null,
 		materials: ( app.stages.pathTracer?.materialData.serializeHostEdits() ?? [] ).map( edit => ( { ...edit, name: materials.get( edit.index )?.name ?? '' } ) ),
 		hidden,
+		hiddenFromCamera,
 		moved: ( app.transformManager?.movedObjects ?? [] ).map( object => ( {
 			path: pathOf( object, root ),
 			name: object.name,
@@ -353,10 +356,17 @@ export async function applySceneState( app, state, { resolve = async () => null 
 	if ( sameScene ) {
 
 		const root = app.meshScene;
-		const hidden = new Set( ( state.hidden ?? [] ).map( rebase ).filter( Boolean ).map( path => objectAt( root, path ) ).filter( Boolean ) );
+		const objectsOf = paths => new Set( paths.map( rebase ).filter( Boolean ).map( path => objectAt( root, path ) ).filter( Boolean ) );
+		const hidden = objectsOf( state.hidden ?? [] );
+		// A state from before it was kept leaves what the file says.
+		const hiddenFromCamera = state.hiddenFromCamera ? objectsOf( state.hiddenFromCamera ) : null;
 		root.traverse( object => {
 
-			if ( object !== root ) object.visible = ! hidden.has( object );
+			if ( object === root ) return;
+			object.visible = ! hidden.has( object );
+			if ( ! hiddenFromCamera ) return;
+			if ( hiddenFromCamera.has( object ) ) object.userData.visibleToCamera = false;
+			else delete object.userData.visibleToCamera;
 
 		} );
 		app.updateAllMeshVisibility();
