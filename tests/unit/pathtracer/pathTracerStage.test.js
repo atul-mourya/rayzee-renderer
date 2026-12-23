@@ -108,6 +108,7 @@ describe( 'PathTracerStage BVH uploads', () => {
 		_dirtyBVHLeaves: new Set(),
 		_flushBVHEdits: PathTracerStage.prototype._flushBVHEdits,
 		_updateStorageBuffer: PathTracerStage.prototype._updateStorageBuffer,
+		_markForUpload: PathTracerStage.prototype._markForUpload,
 		updateBVHData: PathTracerStage.prototype.updateBVHData,
 		updateBufferRanges: PathTracerStage.prototype.updateBufferRanges,
 	} );
@@ -148,8 +149,45 @@ describe( 'PathTracerStage BVH uploads', () => {
 
 		stage.updateBVHData( new Float32Array( 16 * 8 ).fill( 1 ) );
 
-		expect( stage.bvhStorageAttr.updateRanges ).toEqual( [] );
+		expect( stage.bvhStorageAttr.updateRanges ).toEqual( [ { start: 0, count: 16 * 8 } ] );
 		expect( stage.bvhStorageAttr.version ).toBeGreaterThan( version );
+
+	} );
+
+	it( 'edits of one frame upload what each touched, whole or in part', () => {
+
+		const stage = makeStage(), records = new Float32Array( 16 * 8 );
+		stage.updateBVHData( { chunks: [ records ] }, [ { offset: 48, count: 32 } ] );
+		stage.updateBVHData( { chunks: [ records ] }, [ { offset: 0, count: 16 } ] );
+		stage._dirtyBVHLeaves.add( 1 );
+		stage._flushBVHEdits();
+		expect( stage.bvhStorageAttr.updateRanges ).toEqual( [ { start: 48, count: 32 }, { start: 0, count: 16 }, { start: 16, count: 16 } ] );
+
+		stage.updateBVHData( records );
+		stage.updateBVHData( { chunks: [ records ] }, [ { offset: 0, count: 16 } ] );
+		expect( stage.bvhStorageAttr.updateRanges ).toEqual( [ { start: 0, count: 16 * 8 } ] );
+
+	} );
+
+	it( 'edits with no frame in between never wait to upload more than everything', () => {
+
+		const stage = makeStage(), { bvhStorageAttr: attr } = stage, records = new Float32Array( 16 * 8 );
+		const refit = ( ...at ) => stage.updateBVHData( { chunks: [ records ] }, at.map( ( [ offset, count ] ) => ( { offset, count } ) ) );
+		// A clip that plays while nothing is drawn.
+		for ( let i = 0; i < 1000; i ++ ) refit( [ 0, 16 ], [ 64, 32 ] );
+		expect( attr.updateRanges ).toEqual( [ { start: 0, count: 16 }, { start: 64, count: 32 } ] );
+
+		refit( [ 64, 48 ] );
+		expect( attr.updateRanges ).toHaveLength( 3 );
+		refit( [ 16, 48 ] );
+		expect( attr.updateRanges ).toEqual( [ { start: 0, count: 16 * 8 } ] );
+		refit( [ 32, 16 ] );
+		expect( attr.updateRanges ).toHaveLength( 1 );
+
+		// Uploaded: the next edit's own part again.
+		attr.clearUpdateRanges();
+		refit( [ 64, 32 ] );
+		expect( attr.updateRanges ).toEqual( [ { start: 64, count: 32 } ] );
 
 	} );
 

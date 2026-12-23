@@ -726,6 +726,51 @@ describeGPU( 'the engine headless on Dawn', () => {
 
 	} );
 
+	it( 'keeps every edit of one frame: a mesh bent, another moved or hidden', async () => {
+
+		const [ box, ball ] = [ 'box', 'ball' ].map( meshNamed );
+		const { index, attributes: { position } } = box.geometry, at = box.getWorldPosition( new Vector3() ), v = new Vector3();
+		const bend = ( scale ) => app.refitBVH( ( m ) => ( app.sceneMeshes[ m ] === box ? Float32Array.from( { length: index.count * 3 }, ( _, i ) => (
+			i % 3 ? v : v.fromBufferAttribute( position, index.getX( i / 3 ) ).applyMatrix4( box.matrixWorld ).sub( at ).multiplyScalar( scale ).add( at )
+		).getComponent( i % 3 ) ) : null ) );
+		const move = ( by ) => {
+
+			ball.position.y += by;
+			ball.updateMatrixWorld();
+			app.updateMeshTransforms( [ meshIndex( 'ball' ) ] );
+
+		};
+
+		const hide = ( hidden ) => {
+
+			ball.visible = ! hidden;
+			app.updateAllMeshVisibility();
+
+		};
+
+		for ( const [ edit, undo ] of [[ () => move( 0.3 ), () => move( - 0.3 ) ], [ () => hide( true ), () => hide( false ) ]] ) {
+
+			const shown = [];
+			let bent = null;
+			for ( const together of [ false, true ] ) {
+
+				await bend( 1.5 );
+				if ( ! together ) bent = await render();
+				edit();
+				shown.push( await render() );
+				undo();
+				await bend( 1 );
+				expect( maxDifference( await render(), baseline ) ).toBe( 0 );
+
+			}
+
+			expect( maxDifference( ...shown ) ).toBe( 0 );
+			for ( const other of [ baseline, bent ] ) expect( maxDifference( shown[ 0 ], other ) ).toBeGreaterThan( 0.1 );
+
+		}
+
+	} );
+
 	it( 'carries hidden objects, material edits and settings across a scene state', async () => {
 
 		const index = materialOf( 'ball' );

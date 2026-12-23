@@ -34,6 +34,8 @@ import { createLogger, fmt } from '../Logger.js';
 const TRIANGLE_UPLOAD_SLICE = 1 << 18;
 // Records a material edit uploads apart: closer runs go up as one write.
 const TRIANGLE_UPLOAD_GAP = 1 << 12;
+// What waits for a frame to upload it, by attribute (`_markForUpload`).
+const uploadsWaiting = new WeakMap();
 
 // Texture array layers sent per drained upload: four 2K maps.
 const TEXTURE_UPLOAD_SLICE_BYTES = 64 * 2 ** 20;
@@ -1586,12 +1588,7 @@ export class PathTracerStage extends RenderStage {
 
 			}
 
-			if ( hi >= 0 ) {
-
-				this.bvhStorageAttr.addUpdateRange( lo * 16, ( hi - lo + 1 ) * 16 );
-				this.bvhStorageAttr.version ++;
-
-			}
+			if ( hi >= 0 ) this._markForUpload( this.bvhStorageAttr, lo * 16, ( hi - lo + 1 ) * 16 );
 
 			this._dirtyBVHLeaves?.clear();
 			return;
@@ -1665,9 +1662,33 @@ export class PathTracerStage extends RenderStage {
 
 		if ( ! attr ) return;
 		attr.array.set( data );
-		// A pending update range would cut this full upload down to that range.
 		attr.clearUpdateRanges();
-		attr.needsUpdate = true;
+		this._markForUpload( attr, 0, attr.array.length );
+
+	}
+
+	/**
+	 * Adds to what the next frame uploads of an attribute. Every write says its range, a whole one too: three.js uploads
+	 * the ranges alone where there are any, so one left out, or cleared by a later write, stays old on the GPU. A range
+	 * waits once however often it is written before a frame, and ranges that add up to all of it become one of everything.
+	 * @private
+	 */
+	_markForUpload( attr, start, count ) {
+
+		attr.version ++;
+		const all = attr.array.length, { updateRanges } = attr;
+		let waiting = uploadsWaiting.get( attr );
+		if ( ! waiting || ! updateRanges.length ) uploadsWaiting.set( attr, waiting = { total: 0, counts: new Map() } );
+		if ( waiting.counts.get( start ) >= count ) return;
+		waiting.counts.set( start, count );
+		waiting.total += count;
+		if ( waiting.total < all ) attr.addUpdateRange( start, count );
+		else {
+
+			attr.clearUpdateRanges();
+			attr.addUpdateRange( 0, all );
+
+		}
 
 	}
 
@@ -1772,15 +1793,7 @@ export class PathTracerStage extends RenderStage {
 
 			} else {
 
-				this.bvhStorageAttr.clearUpdateRanges();
-
-				for ( const r of bvhRanges ) {
-
-					this.bvhStorageAttr.addUpdateRange( r.offset, r.count );
-
-				}
-
-				this.bvhStorageAttr.version ++;
+				for ( const r of bvhRanges ) this._markForUpload( this.bvhStorageAttr, r.offset, r.count );
 
 			}
 

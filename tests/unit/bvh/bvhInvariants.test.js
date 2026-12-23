@@ -102,7 +102,7 @@ const inspect = sp => inspectBVH( sp.bvh, sp.triangles, { table: sp.instanceTabl
 const meshIndex = ( sp, object ) => sp.meshes.indexOf( object );
 
 const stageOver = sp => Object.assign( Object.create( PathTracerStage.prototype ), {
-	_instanceTable: sp.instanceTable, bvhStorageAttr: { array: sp.bvhData, version: 0, addUpdateRange() {} },
+	_instanceTable: sp.instanceTable, bvhStorageAttr: { array: sp.bvhData, version: 0, updateRanges: [], addUpdateRange() {} },
 } );
 
 const patchVisibility = sp => stageOver( sp )._patchVisibilityFromMeshes( sp.meshes );
