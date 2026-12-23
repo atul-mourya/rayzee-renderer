@@ -166,6 +166,9 @@ export class AnimationManager extends EventDispatcher {
 		/** Injected by PathTracerApp — receives `{ meshIndices, visibilityChanged, cameras, lights, materials }`. */
 		this.applyPoseCallback = null;
 
+		/** Injected by PathTracerApp — receives the clip's own time, in seconds, with each pose. */
+		this.timeCallback = null;
+
 	}
 
 	/**
@@ -541,6 +544,7 @@ export class AnimationManager extends EventDispatcher {
 
 			this._mixerRoot.updateMatrixWorld( true );
 			this._applyRigidPose( - 1 );
+			this.timeCallback?.( 0 );
 
 		} else {
 
@@ -658,6 +662,7 @@ export class AnimationManager extends EventDispatcher {
 	_settle() {
 
 		const reader = this._poseReader();
+		this.timeCallback?.( this.actions[ this._activeClip ]?.time ?? this.mixer.time );
 		if ( this._finished ) {
 
 			this._finished = false;

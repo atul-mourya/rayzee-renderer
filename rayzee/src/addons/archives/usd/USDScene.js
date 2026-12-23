@@ -907,27 +907,32 @@ function quantize( rgb ) {
 }
 
 /**
- * The colour of each of `count` points as one of at most `most`: its own where the prim has so few, else the mean of
- * those near it, on the finest grid with no more.
+ * The colour of each of `count` points as one of at most `most`: its own where they have so few, else the mean of those
+ * in its cell of the finest grid with no more.
  *
  * @returns {{ colors: number[][], of: Uint16Array }} `of`: each point's index in `colors`
  */
 function pointPalette( { values, indices }, count, most ) {
 
-	for ( let levels = 256; ; levels = Math.floor( levels * 0.8 ) ) {
+	const tried = ( levels, step ) => {
 
-		const cells = new Map(), sums = [], of = new Uint16Array( count );
-		let i = 0;
-		for ( ; i < count; i ++ ) {
+		const cells = new Map(), sums = [], of = new Uint16Array( count ), rgb = [ 0, 0, 0 ];
+		for ( let i = 0; i < count; i += step ) {
 
-			const e = ( indices ? indices[ i ] : i ) * 3, rgb = [ 0, 1, 2 ].map( ( c ) => ( values[ e + c ] > 0 ? values[ e + c ] : 0 ) );
+			const e = ( indices ? indices[ i ] : i ) * 3;
 			let key = 0;
-			// Steps as the eye sees them: finer in the dark.
-			for ( let c = 0; c < 3; c ++ ) key = key * levels + Math.min( levels - 1, Math.floor( Math.sqrt( rgb[ c ] ) * levels ) );
+			for ( let c = 0; c < 3; c ++ ) {
+
+				rgb[ c ] = values[ e + c ] > 0 ? values[ e + c ] : 0;
+				// Steps as the eye sees them: finer in the dark.
+				key = key * 4096 + Math.min( 4095, Math.floor( Math.sqrt( rgb[ c ] ) * levels ) );
+
+			}
+
 			let cell = cells.get( key );
 			if ( cell === undefined ) {
 
-				if ( cells.size === most ) break;
+				if ( cells.size === most ) return null;
 				cells.set( key, cell = cells.size );
 				sums.push( [ 0, 0, 0, 0 ] );
 
@@ -940,9 +945,16 @@ function pointPalette( { values, indices }, count, most ) {
 
 		}
 
-		if ( i === count ) return { colors: sums.map( ( [ r, g, b, n ] ) => [ r / n, g / n, b / n ] ), of };
+		return { colors: sums.map( ( [ r, g, b, n ] ) => [ r / n, g / n, b / n ] ), of };
 
-	}
+	};
+
+	// A large cloud's grid is sought on some of its points first: each try over them all is a pass.
+	let levels = 256, out = null;
+	const step = Math.ceil( count / 65536 );
+	while ( step > 1 && ! tried( levels, step ) ) levels = Math.floor( levels * 0.8 );
+	while ( ! ( out = tried( levels, 1 ) ) ) levels = Math.floor( levels * 0.8 );
+	return out;
 
 }
 
@@ -1212,7 +1224,7 @@ export class USDSceneReader {
 
 			}
 
-			return `${Math.round( left / all * 100 )} %`;
+			return `${all ? Math.round( left / all * 100 ) : 100} %`;
 
 		};
 
@@ -1316,7 +1328,7 @@ export class USDSceneReader {
 
 		}
 
-		if ( bent && ( GPRIMS.has( type ) || type === 'BasisCurves' ) ) this.warnOnce( 'skel:other', 'USD curves and simple shapes that follow a skeleton stand as modelled — only meshes bend' );
+		if ( bent && ( GPRIMS.has( type ) || type === 'BasisCurves' || type === 'Points' ) ) this.warnOnce( 'skel:other', 'USD curves, points and simple shapes that follow a skeleton stand as modelled — only meshes bend' );
 		const motion = ctx.still ? null : moved;
 		if ( motion ) out = this.world( motion );
 		let copies = this.copies = ctx.copies ?? null;
@@ -1596,6 +1608,8 @@ export class USDSceneReader {
 
 	placeVolume( volume, matrix, motion ) {
 
+		// Held at the first frame, so not there if hidden in it.
+		if ( motion && ! motion.pose.visible( this.clock.start ) ) return;
 		if ( motion ) this.warnOnce( 'motion:volume', 'USD volumes that move, or stand in something that does, are held at the first frame' );
 
 		if ( this.volumes.length >= VOLUME_LAYOUT.MAX ) {
@@ -1721,10 +1735,9 @@ export class USDSceneReader {
 		const uv = ptex ? 'ptex' : uvSet ?? 'st';
 		// Specs are read anew once the stage lets a layer go, so copies go by path.
 		if ( this.copies ) return `copy|${this.original( prim.path )}|${uv}${colors ? `|${colors.primvar}|${colors.exponent ?? ''}` : ''}`;
-		const id = name => this.specId( prim.property( name ) );
 		// Copies whose layers are offset in time stand at other samples of the same specs.
-		const at = prim.property( 'points' )?.timeSamples ? prim.timeline( 'points' ).times.slice( 0, 2 ).join() : '';
-		return [ id( 'points' ) + at, id( 'faceVertexIndices' ), id( 'faceVertexCounts' ), id( 'holeIndices' ), id( 'primvars:normals' ),
+		const id = name => this.specId( prim.property( name ) ) + ( prim.property( name )?.timeSamples?.size ? `@${prim.timeline( name ).times.slice( 0, 2 )}` : '' );
+		return [ id( 'points' ), id( 'faceVertexIndices' ), id( 'faceVertexCounts' ), id( 'holeIndices' ), id( 'primvars:normals' ),
 			id( 'primvars:normals:indices' ), id( 'normals' ), uv, id( `primvars:${uv}` ), id( `primvars:${uv}:indices` ), prim.value( 'orientation' ) ?? '',
 			...( colors ? [ id( `primvars:${colors.primvar}` ), id( `primvars:${colors.primvar}:indices` ), colors.exponent ] : [] ) ].join( '|' );
 
@@ -2198,42 +2211,49 @@ export class USDSceneReader {
 		if ( ! count ) return;
 		if ( this.dry ) {
 
-			this.countGeometry( `points|${prim.path}`, 'mesh', 528 );
+			// A sphere a colour: each is a material, and stored on its own.
+			const pv = primvar( prim, 'displayColor' );
+			this.countGeometry( `points|${prim.path}`, 'mesh', 528 * ( pv && pv.interpolation !== 'constant' ? Math.min( count, POINT_COLORS ) : 1 ) );
 			out.instancer( { protos: [ { shapes: [ '' ], nested: [] } ], histogram: [ count ], path: prim.path } );
 			return;
 
 		}
 
-		const widths = prim.value( prim.property( 'primvars:widths' ) ? 'primvars:widths' : 'widths' );
-		const own = count > 1 && widths?.length === count;
+		const { values: widths, indices } = primvar( prim, 'widths' ) ?? { values: prim.value( 'widths' ), indices: null };
+		const given = ( indices ?? widths )?.length ?? 0, own = count > 1 && given === count;
 		// Without any, one across, as OpenUSD draws them.
 		const width = own ? 1 : widths?.[ 0 ] ?? 1;
+		if ( given > 1 && ! own ) this.warnOnce( 'points:widths', `USD points "${prim.path}" have ${count} points and ${given} widths — all take the first` );
 		const { materials, of } = await this.pointMaterials( binding, prim, count );
 		const protoIndices = of ?? new Uint16Array( count );
 		const scales = own ? new Float32Array( count * 3 ) : null;
 		for ( let i = 0; i < count; i ++ ) {
 
-			const w = own ? widths[ i ] : width;
+			const w = own ? widths[ indices ? indices[ i ] : i ] : width;
 			// One of no size, or nowhere, is of no prototype: not drawn.
 			if ( ! ( w > 0 ) || ! Number.isFinite( w + positions[ i * 3 ] + positions[ i * 3 + 1 ] + positions[ i * 3 + 2 ] ) ) protoIndices[ i ] = materials.length;
 			else if ( own ) scales.fill( w, i * 3, i * 3 + 3 );
 
 		}
 
-		const { P, N, uv, index } = geometryArrays( new SphereGeometry( width / 2, 24, 12 ), 'Z' );
-		const params = { P: param( P, 'point3' ), indices: param( index, 'integer' ), N: param( N, 'normal' ), uv: param( uv, 'point2' ) };
-		// Its own each time it is read: under another binding it is read again, with arrays of its own.
-		const key = `points|${this._protoCount}`, protos = [], shapes = [];
+		const key = `points|${this.original( prim.path )}|${binding && this.original( binding )}`, protos = [];
+		let params = this._geometries.get( key )?.params;
+		if ( ! params ) {
+
+			const { P, N, uv, index } = geometryArrays( new SphereGeometry( width / 2, 24, 12 ), 'Z' );
+			params = { P: param( P, 'point3' ), indices: param( index, 'integer' ), N: param( N, 'normal' ), uv: param( uv, 'point2' ) };
+			this._geometries.set( key, { params, shapes: [] } );
+
+		}
+
 		for ( const material of materials ) {
 
 			const proto = this.newPrototype(), shape = this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) );
 			this.collector( proto ).shape( shape, new Matrix4() );
-			shapes.push( shape );
+			this._geometries.get( key ).shapes.push( shape );
 			protos.push( this.register( proto ) );
 
 		}
-
-		this._geometries.set( key, { params, shapes } );
 
 		out.instancer( { protos, protoIndices, positions, scales, salt: saltOf( prim.path ), rate: this.placementRates.get( prim.path ) ?? 1 }, matrix );
 
@@ -2242,6 +2262,7 @@ export class USDSceneReader {
 	/** What a Points prim's points are drawn with: a material a colour where each has its own, `of` naming each one's. */
 	async pointMaterials( path, prim, count ) {
 
+		if ( path ) path = this.original( path );
 		const surface = path ? await this.surface( path ) : null;
 		const { primvar: name, exponent } = surface?.material ? surface.perMesh ?? {} : { primvar: 'displayColor' };
 		const pv = name ? primvar( prim, name ) : null;
@@ -5275,14 +5296,16 @@ export class USDSceneReader {
 		const missing = files.filter( ( f ) => ! f.path && ! f.omitted );
 		if ( missing.length ) this.warnOnce( `volume:missing:${path}`, `USD volume "${path}": ${missing.length} of its ${files.length} files not found (the first is "${missing[ 0 ].asset}") — the one before each is held` );
 		const found = files.filter( ( f ) => f.path );
-		const { startTime, endTime, timeCodesPerSecond } = this.stage;
-		const start = startTime ?? found[ 0 ].time, end = Math.max( start, Math.min( endTime ?? Infinity, found[ found.length - 1 ].time ) );
+		const { clock } = this;
+		const start = Number.isFinite( clock.start ) ? clock.start : found[ 0 ].time, end = Math.max( start, Math.min( clock.end, found[ found.length - 1 ].time ) );
 		const inside = found.filter( ( f, i ) => i === 0 || f.time <= end ).filter( ( f, i, all ) => i === all.length - 1 || all[ i + 1 ].time > start );
 		const paths = [ ...new Set( inside.map( ( f ) => f.path ) ) ];
 		if ( paths.length === 1 ) return { paths };
 
 		let step = Infinity;
 		for ( let i = 1; i < files.length; i ++ ) step = Math.min( step, files[ i ].time - files[ i - 1 ].time );
+		// Every file at one time (a layer offset scaled by 0): a still.
+		if ( ! ( step > 0 ) ) return { paths: [ paths[ 0 ] ] };
 		const order = [];
 		for ( let k = 0, i = 0; start + k * step <= end + step * 1e-3; k ++ ) {
 
@@ -5291,7 +5314,7 @@ export class USDSceneReader {
 
 		}
 
-		return { paths, order: order.every( ( p, k ) => p === k ) && order.length === paths.length ? null : order, fps: timeCodesPerSecond / step };
+		return { paths, order: order.every( ( p, k ) => p === k ) && order.length === paths.length ? null : order, fps: clock.rate / step };
 
 	}
 

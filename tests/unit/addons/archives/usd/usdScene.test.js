@@ -216,6 +216,26 @@ def Xform "thing"
 
 		} );
 
+		it( 'read indexed widths, and say when there are too few', async () => {
+
+			const P = [[ 0, 0, 0 ], [ 5, 0, 0 ], [ 10, 0, 0 ]];
+			const { group } = await load( { 'root.usda': usda( cloud( P, `${own( 'primvars:widths', 'float[]', [ 1, 3 ] )}\nint[] primvars:widths:indices = [0, 1, 0]` ) ) } );
+			expect( spheres( group ).map( ( s ) => s[ 1 ] ) ).toEqual( [ 1, 3, 1 ] );
+			const warnings = [];
+			const odd = await load( { 'root.usda': usda( cloud( P, own( 'widths', 'float[]', [ 2, 3 ] ) ) ) }, 'root.usda', { warn: ( m ) => warnings.push( m ) } );
+			expect( spheres( odd.group ).map( ( s ) => s[ 1 ] ) ).toEqual( [ 2, 2, 2 ] );
+			expect( warnings.concat( odd.warnings ?? [] ).join() ).toMatch( /3 points and 2 widths/ );
+
+		} );
+
+		it( 'are counted with a sphere a colour, which is what they store', async () => {
+
+			const n = 300, P = Array.from( { length: n }, ( _, i ) => [ i * 3, 0, 0 ] ), rgb = P.map( ( _, i ) => [ i / n, 0, 0 ] );
+			const { fitNote } = await load( { 'root.usda': usda( cloud( P, own( 'primvars:displayColor', 'color3f[]', rgb ) ) ) }, 'root.usda', { maxTriangles: 100000 } );
+			expect( fitNote ).toMatch( /0.1M triangles/ );
+
+		} );
+
 		it( 'leave out points of no size and those that are nowhere', async () => {
 
 			const { group } = await load( { 'root.usda': usda( cloud( [[ 0, 0, 0 ], [ 1, 0, 0 ], [ 2, 'nan', 0 ], [ 3, 0, 0 ], [ 4, 0, 0 ]], own( 'widths', 'float[]', [ 1, 0, 1, - 1, 2 ] ) ) ) } );
@@ -236,6 +256,9 @@ def Xform "thing"
 
 			expect( await colors( own( 'primvars:displayColor', 'color3f[]', [ RED, BLUE, RED ] ) ) ).toEqual( [ RED, BLUE, RED ] );
 			expect( await colors( `${own( 'primvars:displayColor', 'color3f[]', [ RED, BLUE ] )}\nint[] primvars:displayColor:indices = [1, 0, 1]` ) ).toEqual( [ BLUE, RED, BLUE ] );
+			// Brighter than white, still each its own.
+			const bright = await load( { 'root.usda': usda( cloud( P, own( 'primvars:displayColor', 'color3f[]', [[ 2, 0, 0 ], [ 8, 0, 0 ], [ 2, 0, 0 ]] ) ) ) } );
+			expect( spheres( bright.group ).map( ( s ) => s[ 2 ][ 0 ] ) ).toEqual( [ 2, 8, 2 ] );
 			// One for all, or a count that fits nothing: their mean.
 			expect( spheres( ( await load( { 'root.usda': usda( cloud( P, 'color3f[] primvars:displayColor = [(1, 0, 0)]' ) ) } ) ).group ).map( ( s ) => s[ 2 ] ) ).toEqual( [ RED, RED, RED ] );
 			expect( spheres( ( await load( { 'root.usda': usda( cloud( P, own( 'primvars:displayColor', 'color3f[]', [ RED, BLUE ] ) ) ) } ) ).group ).map( ( s ) => s[ 2 ] ) ).toEqual( Array( 3 ).fill( [ 0.5, 0, 0.25 ] ) );

@@ -134,7 +134,7 @@ export class VideoRenderManager {
 				const positions = clip ? app.animationManager.seekTo( animationTime, clipIndex ) : null;
 
 				// After the clip, which moves a followed model camera.
-				if ( timeline?.seek( i * frameDuration ) ) {
+				if ( timeline?.seek( i * frameDuration, ! clip ) ) {
 
 					// A moving camera changes what is under the focus point.
 					app.cameraManager.resetAutoFocus();
@@ -143,7 +143,7 @@ export class VideoRenderManager {
 				}
 
 				// A sequence's frame decodes before it can be rendered.
-				await timeline?.settled();
+				await ( timeline ?? app.timeline )?.settled();
 
 				// 2. Refit BVH with deformed positions (also calls reset())
 				if ( positions ) {

@@ -298,6 +298,13 @@ export class PathTracerApp extends RayzeeRenderer {
 		// Animation lifecycle → wake + refit flag
 		this.animationManager.wakeCallback = () => this.wake();
 		this.animationManager.applyPoseCallback = ( pose ) => this._applyAnimationPose( pose );
+		// A scene's smoke plays with what moves in it.
+		this.animationManager.timeCallback = ( time ) => {
+
+			if ( this._volumeSequences?.size && ! this.timeline.isPlaying ) this.timeline.seekSequences( time );
+
+		};
+
 		this._forwardEvents( this.animationManager, [
 			EngineEvents.ANIMATION_STARTED,
 			EngineEvents.ANIMATION_PAUSED,

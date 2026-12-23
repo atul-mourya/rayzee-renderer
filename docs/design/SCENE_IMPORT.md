@@ -502,8 +502,8 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   normal; OpenUSD 24.05's `Cylinder_1` is a frustum, `Capsule_1` with unequal radii GeomUtil's shape: the side runs the
   spine from one radius to the other and each end is a sphere tangent to it, so it reaches past the end radius), instanceable prims and point instancers as templates (nested ones multiplied out; placements stop at the
   budget), and Points prims as a small sphere a point, `widths` across (1 without any, as OpenUSD draws them), placed
-  and thinned as an instancer's copies are; points with a colour each take the nearest of at most 256 (`pointPalette`),
-  as each colour is a material and an object. Material bindings resolve as UsdShade's for the full purpose: a `material:binding:full` above beats a
+  and thinned as an instancer's copies are; points with a colour each keep it up to 256 of them,
+  else take the mean of those near it (`pointPalette`), as each colour is a material, an object and a sphere stored. Material bindings resolve as UsdShade's for the full purpose: a `material:binding:full` above beats a
   `material:binding` below, `bindMaterialAs = "strongerThanDescendants"` keeps a binding below it, and a point
   instancer's prototype takes its own parents' bindings, not the instancer's (collection bindings are not read; a
   binding with several targets is taken by its first, where OpenUSD ignores it). Transforms, primvars per corner, point instancers, gprim bounds and bindings are held to

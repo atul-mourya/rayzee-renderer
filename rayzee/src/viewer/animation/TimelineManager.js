@@ -5,7 +5,7 @@ import { CameraTrack } from './CameraTrack.js';
 /**
  * The authored animation: keyframed tracks on one time axis, in seconds, of which the camera's
  * ({@link CameraTrack}) is the first, and the scene's frame sequences (a VDB volume's) played on it
- * from 0. A model's own clips stay with the AnimationManager.
+ * from 0. A model's own clips stay with the AnimationManager, which takes the sequences along while one plays.
  */
 export class TimelineManager extends EventDispatcher {
 
@@ -59,12 +59,20 @@ export class TimelineManager extends EventDispatcher {
 	 * Puts the scene where the timeline has it at `time`. A sequence's frame may still be decoding: {@link settled}
 	 * resolves once it shows.
 	 * @param {number} time - seconds
+	 * @param {boolean} [sequences=true] - false leaves the sequences to a playing clip
 	 * @returns {boolean} whether the camera moved
 	 */
-	seek( time ) {
+	seek( time, sequences = true ) {
+
+		if ( sequences ) this.seekSequences( time );
+		return this.camera.seek( time );
+
+	}
+
+	/** Puts the frame sequences alone on `time`, as a model's clip does at its own time. */
+	seekSequences( time ) {
 
 		this._settling = this._seekSequences( time );
-		return this.camera.seek( time );
 
 	}
 

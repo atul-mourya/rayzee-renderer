@@ -426,6 +426,20 @@ describe( 'AnimationManager', () => {
 
 		} );
 
+		it( 'tells the clip\'s own time with each pose', () => {
+
+			manager.init( mockScene, mockMixerRoot, mockMeshes, mockAnimations );
+			manager.timeCallback = vi.fn();
+			manager.play( 1 );
+			manager.actions[ 1 ].time = 0.25;
+			manager.update();
+			expect( manager.timeCallback.mock.calls ).toEqual( [[ 0.25 ]] );
+			manager.play( - 1 );
+			manager.update();
+			expect( manager.timeCallback ).toHaveBeenLastCalledWith( manager.mixer.time );
+
+		} );
+
 		it( 'calls mixerRoot.updateMatrixWorld', () => {
 
 			manager.init( mockScene, mockMixerRoot, mockMeshes, mockAnimations );

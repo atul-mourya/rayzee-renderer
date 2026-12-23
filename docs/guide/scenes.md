@@ -345,6 +345,8 @@ engine.animationManager.setLoop(true)        // Enable/disable looping
 engine.animationManager.clips                // Get available animation clips
 ```
 
+A scene's frame sequences (smoke or fire over time) play with the clip, at the clip's own time.
+
 ## engine.timeline
 
 Authored animation: keyframed tracks on one time axis, in seconds. The camera's is the first track; the timeline is where lights and objects will join it. A model's own clips stay with `engine.animationManager`, and saved cameras (`engine.addCamera()`) stay cameras — a keyframe is not a camera.

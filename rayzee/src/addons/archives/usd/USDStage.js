@@ -443,18 +443,20 @@ class Prim {
 
 	}
 
-	/** An asset-valued attribute's files over time, `[ { time, asset, path, omitted } ]` in order, its one value at time 0. */
+	/** An asset-valued attribute's files over the stage's time, `[ { time, asset, path, omitted } ]` in order, its one value at 0. */
 	assetSamples( name ) {
 
-		for ( const [ , spec, layer ] of this.sites ) {
+		for ( const [ node, spec, layer ] of this.sites ) {
 
 			const prop = spec.props?.get( name );
 			if ( ! prop?.hasValue && ! prop?.timeSamples ) continue;
 			// Samples beat the default beside them, as at any time in OpenUSD.
-			const samples = prop.timeSamples?.size ? [ ...prop.timeSamples ] : [[ 0, prop.value ]];
+			const [ offset, scale ] = composeTimes( node.time, node.stack.times.get( layer ) ?? SAME_TIME );
+			const samples = prop.timeSamples?.size ? Array.from( prop.timeSamples, ( [ time, asset ] ) => [ offset + scale * time, asset ] ) : [[ 0, prop.value ]];
 			const { files } = this.stage;
 			return samples.filter( ( [ , asset ] ) => typeof asset === 'string' && asset )
-				.map( ( [ time, asset ] ) => ( { time, asset, path: files.resolve( asset, layer.path ), omitted: files.isOmitted( asset, layer.path ) } ) );
+				.map( ( [ time, asset ] ) => ( { time, asset, path: files.resolve( asset, layer.path ), omitted: files.isOmitted( asset, layer.path ) } ) )
+				.sort( ( a, b ) => a.time - b.time );
 
 		}
 

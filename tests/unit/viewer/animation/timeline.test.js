@@ -177,6 +177,11 @@ describe( 'TimelineManager', () => {
 		expect( tl.seek( 0.5 ) ).toBe( false );
 		expect( seekSequences ).toHaveBeenCalledWith( 0.5 );
 		expect( await tl.settled() ).toBe( true );
+		// Left to a playing clip, which seeks them alone.
+		tl.seek( 0.7, false );
+		expect( seekSequences ).toHaveBeenCalledTimes( 1 );
+		tl.seekSequences( 0.2 );
+		expect( seekSequences ).toHaveBeenLastCalledWith( 0.2 );
 		tl.setFrameRate( 12 );
 		expect( [ sequences[ 0 ].fps, tl.duration ] ).toEqual( [ 12, 4 ] );
 		expect( changed ).toHaveBeenCalledWith( expect.objectContaining( { track: 'sequences' } ) );

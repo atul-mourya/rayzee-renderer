@@ -132,8 +132,9 @@ relationship, and a volume with one field takes a file's only grid whatever it i
   from elsewhere (`fieldTransform`). In the file's own space: no turn for the up axis (the stage says which way is up).
 - **Over time**: `filePath.timeSamples` with more than one file is a sequence. Its step is the samples' smallest gap at
   the stage's `timeCodesPerSecond`; each sample is held until the next (`FrameSequence`'s `order`), from the stage's
-  start time code to its end. A missing file leaves the one before it on, and is counted in a warning. A layer's own
-  rate and offset are not applied.
+  start time code to its end. A missing file leaves the one before it on, and is counted in a warning. Sample times
+  are taken through the layer's offset and rate, as every animated value's are. Beside animated prims it plays with
+  their clip; in a stage that names no start time the clip starts at its first key and the sequence at its first file.
 - **Copies** (volumes of the same files, instanceable prims, point instancers) share their grids or sequence, and one
   slot of the atlas (`packVolumes`), up to the 16 volumes the engine draws; files past the 16th are not read. Volumes of
   different files split the voxel budget.
@@ -220,7 +221,8 @@ kinds of frames can use them:
   for it), `AssetLoader.loadModelSequence` handing it over as a model.
 - **Timeline** (viewer): `TimelineManager` folds the scene's sequences into `duration` and `animates` and seeks them on
   every `seek`; `settled()` resolves once the frames show, which the video export awaits before accumulating. Playing a
-  sequence alone leaves the camera controls free. The Anim tab lists each with its frame count, Frame Rate and a Frame
+  sequence alone leaves the camera controls free. A model's clip takes the sequences along at its own time
+  (`AnimationManager.timeCallback` → `timeline.seekSequences`): played, looped, sought, stopped or exported. The Anim tab lists each with its frame count, Frame Rate and a Frame
   slider.
 
 Measured (Node on Dawn, M-series): the Moana ocean file as a three-frame sequence loads in 1.5 s; each later frame

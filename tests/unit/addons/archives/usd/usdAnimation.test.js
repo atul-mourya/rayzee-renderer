@@ -363,6 +363,46 @@ ${tri( 'p' )} }
 
 	} );
 
+	it( 'carries a point cloud along, its sphere and materials stored once whatever the copies', async () => {
+
+		const kite = `#usda 1.0\n( defaultPrim = "kite" )\ndef Xform "kite" {
+			def Material "m" { token outputs:surface.connect = </kite/m/s.outputs:surface>
+				def Shader "s" { uniform token info:id = "UsdPreviewSurface"\ncolor3f inputs:diffuseColor.connect = </kite/m/c.outputs:result>\ntoken outputs:surface }
+				def Shader "c" { uniform token info:id = "UsdPrimvarReader_float3"\nstring inputs:varname = "displayColor"\nfloat3 outputs:result } }
+			def Xform "tail" { ${op( 'double3', 'xformOp:translate.timeSamples = { 0: (0, 0, 0), 24: (0, 6, 0) }' )}
+			def Points "dots" { rel material:binding = </kite/m>\npoint3f[] points = [(0, 0, 0), (0, 0, 3), (0, 0, 6)]\nfloat[] widths = [1, 1, 2] ( interpolation = "vertex" )
+				color3f[] primvars:displayColor = [(1, 0, 0), (0, 0, 1), (1, 0, 0)] ( interpolation = "vertex" ) } } }`;
+		const at = x => `def "k${x}" ( instanceable = true\nprepend references = @kite.usda@ ) { ${op( 'double3', `xformOp:translate = (${x}, 0, 0)` )} }`;
+		const read = async count => {
+
+			const built = await load( { ...usda( Array.from( { length: count }, ( _, i ) => at( i * 10 ) ).join( '\n' ) ), 'kite.usda': kite } );
+			const geometries = new Set(), materials = new Set(), dots = [];
+			pose( built, 0.5 );
+			built.group.traverse( o => {
+
+				if ( ! o.isMesh ) return;
+				geometries.add( o.geometry );
+				materials.add( o.material );
+				for ( let i = 0, m = new Matrix4(); i < o.count; i ++ ) {
+
+					o.getMatrixAt( i, m );
+					m.premultiply( o.matrixWorld );
+					dots.push( [ ...m.elements.slice( 12, 15 ), m.elements[ 0 ], o.material.color.r ].map( v => Math.round( v * 100 ) / 100 ) );
+
+				}
+
+			} );
+			return { stored: [ geometries.size, materials.size ], dots: dots.sort( ( a, b ) => a[ 0 ] - b[ 0 ] || a[ 2 ] - b[ 2 ] ) };
+
+		};
+
+		const one = await read( 1 ), three = await read( 3 );
+		expect( one.dots ).toEqual( [[ 0, 3, 0, 1, 1 ], [ 0, 3, 3, 1, 0 ], [ 0, 3, 6, 2, 1 ]] );
+		expect( three.dots ).toEqual( [ 0, 10, 20 ].flatMap( x => one.dots.map( d => [ x, ...d.slice( 1 ) ] ) ) );
+		expect( three.stored ).toEqual( one.stored );
+
+	} );
+
 	it( 'keeps copies apart whose layers start at other times', async () => {
 
 		const door = `#usda 1.0\n( defaultPrim = "door" )\ndef Xform "door" { ${tri( 'leaf', op( 'double3', 'xformOp:translate.timeSamples = { 0: (0, 0, 0), 24: (0, 6, 0) }' ) )} }`;
@@ -379,6 +419,22 @@ ${tri( 'p' )} }
 
 		const built = await load( { ...usda( 'def Xform "top" { def Xform "p" { def "a" ( prepend references = @leaf.usda@ ) { }\ndef "b" ( prepend references = @leaf.usda@ (offset = -24) ) { } } }' ), 'leaf.usda': fixture( 'anim-leaf.usdc' ) } );
 		near( built.group, [ 0, 5 ].flatMap( z => [[ 0, 0, z ], [ 1, 0, z ], [ 0, 1, z ]] ) );
+
+	} );
+
+	it( 'reads colours at their own time in each reference', async () => {
+
+		const leaf = `#usda 1.0\n( defaultPrim = "leaf" )\ndef Mesh "leaf" { point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]
+			color3f[] primvars:displayColor ( interpolation = "vertex" )
+			color3f[] primvars:displayColor.timeSamples = { 0: [(1, 0, 0), (1, 0, 0), (1, 0, 0.5)], 10: [(0, 1, 0), (0, 1, 0), (0, 1, 0.5)] } }`;
+		const built = await load( { ...usda( 'def Xform "top" { def Xform "p" { def "a" ( prepend references = @leaf.usda@ ) { }\ndef "b" ( prepend references = @leaf.usda@ (offset = -10) ) { } } }' ), 'leaf.usda': leaf }, { vertexColors: true } );
+		const first = [];
+		built.group.traverse( o => {
+
+			if ( o.isMesh ) for ( let i = 0; i < o.geometry.index.count; i += 3 ) first.push( [ 0, 1 ].map( c => Math.round( o.geometry.attributes.color.getComponent( o.geometry.index.getX( i ), c ) ) ) );
+
+		} );
+		expect( first.sort() ).toEqual( [[ 0, 1 ], [ 1, 0 ]] );
 
 	} );
 

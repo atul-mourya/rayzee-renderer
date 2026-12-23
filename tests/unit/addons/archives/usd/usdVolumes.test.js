@@ -9,16 +9,16 @@ vi.mock( '@/core/loaders/OpenVDBWorker.js?worker&inline', () => ( { default: cla
 const VDB = new URL( '../../../loaders/fixtures/vdb/', import.meta.url );
 const vdbs = Object.fromEntries( readdirSync( VDB ).filter( ( f ) => f.endsWith( '.vdb' ) ).map( ( f ) => [ `vdb/${f}`, f ] ) );
 
-async function load( body, meta = 'upAxis = "Y"', layers = {} ) {
+async function load( body, meta = 'upAxis = "Y"', layers = {}, options = {} ) {
 
 	const texts = { 'root.usda': `#usda 1.0\n(\n${meta}\n)\n${body}\n`, ...layers };
 	const reads = {};
 	const files = new USDFiles( [ ...Object.keys( texts ), ...Object.keys( vdbs ) ], async ( path ) => ( reads[ path ] = ( reads[ path ] ?? 0 ) + 1, texts[ path ] ? new TextEncoder().encode( texts[ path ] ) : new Uint8Array( readFileSync( new URL( vdbs[ path ], VDB ) ) ) ) );
-	const { group, warnings } = await loadUSDScene( { files, entryPath: 'root.usda', resolveImage: async () => null, resolveEnvironment: async () => null } );
+	const { group, warnings, animations } = await loadUSDScene( { files, entryPath: 'root.usda', resolveImage: async () => null, resolveEnvironment: async () => null, ...options } );
 	group.updateMatrixWorld( true );
 	const volumes = [];
 	group.traverse( ( o ) => o.isVolume && volumes.push( o ) );
-	return { volumes, warnings, reads };
+	return { volumes, warnings, reads, animations };
 
 }
 
@@ -125,6 +125,39 @@ describe( 'USD volumes (OpenVDBAsset fields)', () => {
 		expect( steps( await load( run( 3, 4, 5 ), 'startTimeCode = 1\nendTimeCode = 5' ) ) ).toEqual( [[ 0, 0, 0, 1, 2 ], 24, 3 ] );
 		expect( steps( await load( run( 1, 2, 3 ), 'startTimeCode = 2\nendTimeCode = 3' ) ) ).toEqual( [[ 0, 1 ], 24, 2 ] );
 		expect( steps( await load( run( 1, 2, 3 ), 'endTimeCode = 2' ) ) ).toEqual( [[ 0, 1 ], 24, 2 ] );
+
+	} );
+
+	it( 'plays in the stage\'s time, whatever the offset and rate of the layer it stands in', async () => {
+
+		const body = volume( 'fire', [ field( 'density', '\n0: @vdb/seq_0001.vdb@,\n1: @vdb/seq_0002.vdb@,\n2: @vdb/seq_0003.vdb@\n' ) ] );
+		const at = async ( time, meta = 'startTimeCode = 10\nendTimeCode = 20', own = '' ) => {
+
+			const { volumes: [ { sequence } ] } = await load( `def "f" ( prepend references = @fire.usda@${time} ) { }`, meta, { 'fire.usda': `#usda 1.0\n( defaultPrim = "fire"\n${own} )\n${body}` } );
+			return sequence && [ sequence.fps, Array.from( { length: Math.round( sequence.duration * sequence.fps ) }, ( _, k ) => sequence.frameAt( k / sequence.fps ) ) ];
+
+		};
+
+		expect( await at( ' (offset = 10)' ) ).toEqual( [ 24, [ 0, 1, 2 ]] );
+		expect( await at( ' (offset = 12; scale = 2)' ) ).toEqual( [ 12, [ 0, 0, 1, 2 ]] );
+		expect( await at( '', 'timeCodesPerSecond = 24', 'timeCodesPerSecond = 12' ) ).toEqual( [ 12, [ 0, 1, 2 ]] );
+		expect( await at( ' (offset = 12; scale = 0)' ) ).toBe( null );
+
+	} );
+
+	it( 'stands beside what moves: still when asked, and not drawn where hidden at the first frame', async () => {
+
+		const fire = ( extra ) => `def Xform "g" { ${extra}\n${volume( 'fire', [ field( 'density', '\n1: @vdb/seq_0001.vdb@,\n2: @vdb/seq_0002.vdb@\n' ) ], '', '/g' )} }`;
+		const slide = 'double3 xformOp:translate.timeSamples = { 1: (0, 0, 0), 2: (1, 0, 0) }\nuniform token[] xformOpOrder = ["xformOp:translate"]';
+		const seen = ( first, then ) => `token visibility.timeSamples = { 1: "${first}", 2: "${then}" }`;
+		const meta = 'startTimeCode = 1\nendTimeCode = 2';
+		const moving = await load( fire( slide ), meta );
+		expect( moving.volumes[ 0 ].sequence.frameCount ).toBe( 2 );
+		expect( moving.warnings.join() ).toMatch( /volumes that move/ );
+		for ( const m of [ meta, 'upAxis = "Y"' ] ) expect( ( await load( fire( slide ), m, {}, { animation: false } ) ).volumes[ 0 ].sequence ).toBe( null );
+		expect( ( await load( fire( seen( 'inherited', 'invisible' ) ), meta ) ).volumes ).toHaveLength( 1 );
+		const hidden = await load( fire( seen( 'invisible', 'inherited' ) ), meta );
+		expect( [ hidden.volumes.length, hidden.warnings ] ).toEqual( [ 0, []] );
 
 	} );
 

@@ -15,7 +15,7 @@ import { SCENE_GRAPH_FORMAT } from '@/core/addons/archives/SceneGraphCodec.js';
 import { USD_BUILD_REVISION } from '@/core/addons/archives/usd/index.js';
 
 // Updated together: the two numbers in the stored graph's key, and the code that builds and stores it.
-const RECORDED = { revision: 61, usd: 12, format: 3, code: '5bd2b509006476f6' };
+const RECORDED = { revision: 61, usd: 12, format: 3, code: '15b52ecce1b3cdc0' };
 
 const ARCHIVES = resolve( dirname( fileURLToPath( import.meta.url ) ), '../../../../../rayzee/src/addons/archives' );
 // The reader pbrt's bakes take pixels through decides what they bake.

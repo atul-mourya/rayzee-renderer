@@ -240,6 +240,39 @@ describeGPU( 'volumes in the engine', () => {
 
 	}, 120000 );
 
+	it( 'plays a USD scene\'s smoke with what moves beside it: posed, looped, in a video and stopped', async () => {
+
+		const file = ( bytes, path ) => Object.defineProperty( new File( [ bytes ], path.split( '/' ).pop() ), 'webkitRelativePath', { value: path } );
+		const run = [ 1, 2, 3, 4 ].map( ( n ) => `seq_000${n}.vdb` );
+		const usda = `#usda 1.0
+( upAxis = "Y"\n startTimeCode = 1\n endTimeCode = 5 )
+def Volume "smoke" { rel field:density = </smoke/density>
+	def OpenVDBAsset "density" { token fieldName = "density"\nasset filePath.timeSamples = { ${run.map( ( f, i ) => `${i + 1}: @${f}@` ).join( ', ' )} } } }
+def Cube "box" { double size = 0.2\ndouble3 xformOp:translate.timeSamples = { 1: (3, 0, 0), 5: (3, 4, 0) }\nuniform token[] xformOpOrder = ["xformOp:translate"] }`;
+		await app.loadFile( { files: [ file( usda, 's/s.usda' ), ...run.map( ( f ) => file( readFileSync( new URL( `../unit/loaders/fixtures/vdb/${f}`, import.meta.url ) ), `s/${f}` ) ) ] } );
+		const [ { sequence } ] = app.stages.pathTracer.volumes;
+		const box = app.sceneMeshes.find( ( m ) => ! m.userData.isVolumeAnchor && m.matrixWorld.elements[ 12 ] === 3 );
+		const now = () => [ sequence.current, Math.round( box.matrixWorld.elements[ 13 ] ) ];
+		expect( app.animationManager.clips ).toHaveLength( 1 );
+		// The clip is 4 frames long: past its end it starts again, the smoke with it.
+		for ( const [ step, at ] of [[ 2, 2 ], [ 3, 3 ], [ 5, 1 ]] ) {
+
+			app.animationManager.seekTo( step / 24 + 1e-4 );
+			await app.timeline.settled();
+			expect( now() ).toEqual( [ at, at ] );
+
+		}
+
+		const shown = [];
+		await new VideoRenderManager( app ).renderAnimation( { fps: 24, samplesPerFrame: 1, enableOIDN: false, captureFrame: false, onFrame: async () => void shown.push( now() ) } );
+		expect( shown ).toEqual( [[ 0, 0 ], [ 1, 1 ], [ 2, 2 ], [ 3, 3 ]] );
+		app.animationManager.seekTo( 2 / 24 + 1e-4 );
+		app.animationManager.stop();
+		await app.timeline.settled();
+		expect( now() ).toEqual( [ 0, 0 ] );
+
+	}, 120000 );
+
 	it( 'draws a USD volume, as Blender exports one, as its .vdb placed there by hand', async () => {
 
 		const vdb = readFileSync( new URL( '../unit/loaders/fixtures/vdb/mantaflow.vdb', import.meta.url ) );

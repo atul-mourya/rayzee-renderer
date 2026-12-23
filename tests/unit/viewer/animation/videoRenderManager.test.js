@@ -459,6 +459,17 @@ describe( 'VideoRenderManager', () => {
 			await manager.renderAnimation( { fps: 10, timeline, totalFrames: 2 } );
 
 			expect( order ).toEqual( [ 'clip', 'timeline', 'clip', 'timeline' ] );
+			// The scene's sequences went with the clip.
+			expect( timeline.seek.mock.calls.map( ( [ , sequences ] ) => sequences ) ).toEqual( [ false, false ] );
+
+		} );
+
+		it( 'waits for the frames a clip took the sequences to, with no timeline asked for', async () => {
+
+			app.timeline = withTimeline();
+			await manager.renderAnimation( { fps: 10, totalFrames: 2 } );
+			expect( app.timeline.settled ).toHaveBeenCalledTimes( 2 );
+			expect( app.timeline.seek ).not.toHaveBeenCalled();
 
 		} );
 

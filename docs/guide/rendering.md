@@ -156,7 +156,7 @@ const grid = new VolumeGrid( { width, height, depth, data /* Float32Array */, tr
 - **Sequences.** A run of numbered `.vdb` or `.nvdb` files (`fire_0001.vdb`, `fire_0002.vdb`, …) opened together — the files
   selected at once, their folder, or a zip — loads as one volume that changes over time: `engine.sequences` lists it,
   `engine.seekSequences( seconds )` shows the frame at that time (resolving once it is on the GPU), and the viewer's
-  timeline plays it and exports it as video. Frames are read in a worker, two ahead, and written into the volume's
+  timeline plays it and exports it as video (or the model's clip does, in a scene that has one). Frames are read in a worker, two ahead, and written into the volume's
   place on the GPU without rebuilding shaders; a frame larger than any before it grows that place once. Frame rate:
   `sequence.fps` (24 by default). A run may start empty (a fire not yet lit): it opens on its first frame holding
   anything. Five of its frames are read at load for the space the whole run takes, so the camera frames all of it and

@@ -203,6 +203,7 @@ describe( 'USD skeletons', () => {
 
 		const curve = await load( rig( { type: 'BasisCurves' } ).replace( 'int[] faceVertexCounts = [4, 4]', 'int[] curveVertexCounts = [6]\nuniform token type = "linear"\nfloat[] widths = [0.1] ( interpolation = "constant" )' ) );
 		expect( curve.warnings.join() ).toMatch( /only meshes bend/ );
+		expect( ( await load( rig( { type: 'Points' } ) ) ).warnings.join() ).toMatch( /only meshes bend/ );
 
 		const copies = await load( rig().replace( 'def Xform "W" {', 'def Xform "W" { def PointInstancer "P" { rel prototypes = </W/P/R>\nint[] protoIndices = [0, 0]\npoint3f[] positions = [(0, 0, 0), (0, 0, 5)]' ).replaceAll( '/W/R', '/W/P/R' ) + '}' );
 		expect( copies.warnings.join() ).toMatch( /stand as modelled/ );
