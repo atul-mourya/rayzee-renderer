@@ -443,6 +443,11 @@ the material or its `vertexColors`, call `rebuildMaterials()`. An `InstancedMesh
 that spills to disk has no room for them: its surfaces show their material's colour and the engine reports
 `geometry.vertex_colors_dropped`.
 
+A mesh is textured on one set of texture coordinates (`uv`, `uv1`, …): the one its colour map's `channel` names (glTF's
+`texCoord`), else its emission map's, else its first other map's. A map on another set is read on that one, reported as
+`asset.parameters_ignored` where the two differ. The set is taken when the scene is built, so give a texture added later
+the same `channel`: `rebuildMaterials()` does not change it.
+
 Node materials from `three/webgpu` (`MeshStandardNodeMaterial` and the rest) are read as the material each stands for;
 their node graphs (`colorNode` and the like) are not. As in three.js, a `flatShading` material shows each face's own
 normal (read when the scene is built), an `alphaHash` one is see-through as a blended one is, a Phong material's

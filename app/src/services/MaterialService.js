@@ -239,14 +239,24 @@ export class MaterialService {
 
 	}
 
+	/** The set of texture coordinates (`texture.channel`) the triangles of `material` hold, as the engine picks it. */
+	static textureSetOf( material ) {
+
+		return ( material?.map ?? material?.emissiveMap ?? Object.values( material ?? {} ).find( ( v ) => v?.isTexture ) )?.channel ?? 0;
+
+	}
+
 	/**
 	 * Puts `newMaterial` wherever `oldMaterial` is used under `root`, so every part that shared it changes together.
 	 * A new material on one part only would sit beside the old one and shift every later material's index, which the
-	 * triangles keep through rebuildMaterials(): the scene would draw each part with its neighbour's material.
+	 * triangles keep through rebuildMaterials(): the scene would draw each part with its neighbour's material. Its
+	 * textures take the old one's set of texture coordinates, the one the triangles hold.
 	 * @returns {number} how many objects now use the new material
 	 */
 	static replaceMaterial( root, oldMaterial, newMaterial ) {
 
+		const channel = MaterialService.textureSetOf( oldMaterial );
+		for ( const texture of Object.values( newMaterial ) ) if ( texture?.isTexture ) texture.channel = channel;
 		let replaced = 0;
 		const swap = ( m ) => {
 

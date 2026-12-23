@@ -477,6 +477,8 @@ export const useMaterialStore = create( ( set, get ) => ( {
 				? SRGBColorSpace
 				: LinearSRGBColorSpace;
 
+			newTexture.channel = MaterialService.textureSetOf( obj.material );
+
 			// Preserve existing transform if replacing
 			const existing = obj.material[ textureName ];
 			if ( existing?.isTexture ) {

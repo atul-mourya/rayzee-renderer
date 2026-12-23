@@ -67,8 +67,8 @@ export const usePolyHavenMaterialApplicator = () => {
 
 			// Every part sharing the target's material takes the new one (MaterialService.replaceMaterial).
 			const oldMaterial = target.material;
-			PolyHavenMaterialLoader.fitDisplacement( target, threeMaterial );
 			MaterialService.replaceMaterial( getApp()?.meshScene, oldMaterial, threeMaterial );
+			PolyHavenMaterialLoader.fitDisplacement( target, threeMaterial );
 			target.material = threeMaterial;
 
 			// Dispose old material and its textures

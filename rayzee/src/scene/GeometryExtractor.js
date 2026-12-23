@@ -385,6 +385,18 @@ export function usesTextureCoordinates( object ) {
 
 }
 
+// three.js's attribute for a texture's `channel`.
+const uvAttribute = ( channel ) => ( channel > 0 ? `uv${channel}` : 'uv' );
+
+function sameValues( a, b ) {
+
+	if ( a === b ) return true;
+	if ( a.count !== b.count ) return false;
+	for ( let i = 0; i < a.count; i ++ ) if ( Math.abs( a.getX( i ) - b.getX( i ) ) > 1e-5 || Math.abs( a.getY( i ) - b.getY( i ) ) > 1e-5 ) return false;
+	return true;
+
+}
+
 /**
  * Stores a geometry's float attribute in [−1, 1] as normalized 16-bit integers, which three.js reads back as floats.
  * Left as floats when out of that range (or NaN) rather than silently clamped, or when morph targets use it.
@@ -431,6 +443,7 @@ export class GeometryExtractor {
 		this._issues = issues;
 		this._droppedTextures = 0;
 		this._alphaMapsNoted = new WeakSet();
+		this._uvSetsNoted = new WeakSet();
 
 		// Object pools for reusing objects
 		this._vectorPool = {
@@ -1597,6 +1610,45 @@ export class GeometryExtractor {
 
 	}
 
+	/**
+	 * The texture coordinates a mesh's triangles keep. A record has room for one set: the colour map's, else the emission
+	 * map's, else the first other map's. A map on another set is read on this one, which is said where the two differ.
+	 * @private
+	 */
+	_uvOf( geometry, material ) {
+
+		const { attributes } = geometry;
+		let sets = material && this._uvSets.get( material );
+		if ( material && ! sets ) {
+
+			const textures = resolveMaterialTextures( material );
+			const maps = Object.entries( textures ).filter( ( [ , map ] ) => map );
+			const channel = ( textures.map ?? textures.emissiveMap ?? maps[ 0 ]?.[ 1 ] )?.channel ?? 0;
+			sets = { channel, others: maps.filter( ( [ , map ] ) => ( map.channel ?? 0 ) !== channel ) };
+			this._uvSets.set( material, sets );
+
+		}
+
+		const uvs = attributes[ uvAttribute( sets?.channel ) ] ?? attributes.uv;
+		const moved = ! this._uvSetsNoted.has( material ) && sets?.others.filter( ( [ , map ] ) => {
+
+			const own = attributes[ uvAttribute( map.channel ) ];
+			return own && uvs && ! sameValues( own, uvs );
+
+		} );
+		if ( moved?.length ) {
+
+			this._uvSetsNoted.add( material );
+			const name = material.name || 'material', names = moved.map( ( [ key ] ) => key );
+			this._issues?.warn( ISSUE_CODES.ASSET_PARAMETERS_IGNORED, `"${name}": ${names.join( ', ' )} on other texture coordinates than the rest, read on the same`,
+				{ entry: name, unused: {}, approximated: Object.fromEntries( names.map( ( key ) => [ key, 1 ] ) ) } );
+
+		}
+
+		return uvs;
+
+	}
+
 	getTextureMatrix( texture ) {
 
 		if ( ! texture ) return new Matrix3().elements;
@@ -1665,7 +1717,7 @@ export class GeometryExtractor {
 		if ( ! positions ) return [];
 		if ( ! geometry.attributes.normal ) geometry.computeVertexNormals();
 		const normals = geometry.attributes.normal;
-		const uvs = geometry.attributes.uv;
+		const uvs = this._uvOf( geometry, mesh.material );
 		const box = uvs ? null : missingUV( geometry, positions );
 		const indices = geometry.index ? geometry.index.array : null;
 		const flat = mesh.material?.flatShading === true;
@@ -2130,6 +2182,7 @@ export class GeometryExtractor {
 		this.meshTriangleRanges = []; // Per-mesh { start, count } for TLAS/BLAS
 		this.vertexColors = []; // meshes whose geometry has colours (VertexColors.js)
 		this._geometryRanges = new Map(); // geometry+material -> the range that already holds it
+		this._uvSets = new WeakMap(); // material -> which texture coordinates its maps read (_uvOf)
 		this.expandedTriangleCount = 0; // triangles as a per-mesh walk would count them
 		this._allocatePlacements( 0 ); // SoA placements: sourceMesh column + 16 floats each
 		this.maps = [];

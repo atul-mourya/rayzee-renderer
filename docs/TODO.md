@@ -100,7 +100,7 @@
   8-bounce limit (32 bounces: 1.000). A fix is the "Light through glass" trade (noise-free coloured shadows behind
   panes against this bias), not a bug fix; the same cause as the thick-block line above. Experiments:
   `~/RayzeeScratch/night/2026-11-04/rough-glass-furnace/`.
-- [ ] Extension maps (transmission, clearcoat, sheen, …) are read on the base-colour map's UV transform (the coat's normal map on the base normal map's, or its own when there is none) and the first UV set; glTF gives each its own `texCoord` and `KHR_texture_transform`.
+- [ ] Extension maps (transmission, clearcoat, sheen, …) are read on the base-colour map's UV transform (the coat's normal map on the base normal map's, or its own when there is none), and a material's maps on one UV set, the base colour's or else the emission's (another set is said, not read); glTF gives each its own `texCoord` and `KHR_texture_transform`.
 - [ ] Fluted glass (24233846.glb): firefly threshold, bounce counts and LED brightness change nothing — don't retry. The leftover noise is the LED-lit cabinet seen through the glass; it needs ReSTIR DI or a radiance cache (neither built).
 - [ ] Safari decodes every image premultiplied whatever `premultiplyAlpha` says, so a map's colour under low alpha is
   rounded (black under alpha 0) there, as main always did; Chrome and Firefox now pack it exact

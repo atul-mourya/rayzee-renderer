@@ -297,8 +297,9 @@ export class PolyHavenMaterialLoader {
 
 		const geometry = object.geometry;
 		const position = geometry?.attributes.position;
-		const uv = geometry?.attributes.uv;
 		if ( ! material.displacementMap || ! position ) return;
+		const { channel } = material.displacementMap;
+		const uv = ( channel > 0 && geometry.attributes[ `uv${channel}` ] ) || geometry.attributes.uv;
 
 		object.updateWorldMatrix( true, false );
 		const { repeat } = material.displacementMap;
