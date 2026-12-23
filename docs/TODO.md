@@ -258,7 +258,7 @@
   edge colours default to black), while the importer keeps the engine's default specular on. No `PxrSurface.args` here
   to confirm; Moana's one PxrSurface (the ocean) authors its specular, so nothing local changes.
 - [ ] Meshes whose faces change over time, curves whose points are animated, characters in a point instancer's prototypes,
-  point instancers whose copies move on their own, NURBS and points prims, and `.usdz` through this importer.
+  point instancers whose copies move on their own, NURBS prims, and `.usdz` through this importer.
 
 ## Scene scale (after grouped placements and buffer parts, 2026-10-08)
 

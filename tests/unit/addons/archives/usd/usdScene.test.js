@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { Vector3, Matrix4, Texture, DataTexture, SRGBColorSpace, LinearSRGBColorSpace, MirroredRepeatWrapping, ClampToEdgeWrapping, RepeatWrapping, RGBFormat, FloatType } from 'three';
+import { Box3, Vector3, Matrix4, Texture, DataTexture, SRGBColorSpace, LinearSRGBColorSpace, MirroredRepeatWrapping, ClampToEdgeWrapping, RepeatWrapping, RGBFormat, FloatType } from 'three';
 import { USDFiles, loadUSDScene } from '@/core/addons/archives/usd/index.js';
 import { setImageReader } from '@/core/materials/TextureCreator.js';
 import { blackbodyToLinearRGB } from '@/core/color/WhiteBalance.js';
@@ -189,6 +189,86 @@ def Xform "thing"
 		// The second: scaled 2, turned 90° about Y (+X → -Z), then moved to (0, 0, 10): the prototype's (1, 0, 0) → (0, 0, 8).
 		expect( sorted ).toContainEqual( [ 11, 0, 0 ] );
 		expect( sorted ).toContainEqual( [ 0, 0, 8 ] );
+
+	} );
+
+	describe( 'point clouds', () => {
+
+		const cloud = ( points, extra = '' ) => `def Points "cloud"\n{\npoint3f[] points = [${points.map( ( p ) => `(${p.join( ', ' )})` ).join( ', ' )}]\n${extra}\n}`;
+		const own = ( name, type, values ) => `${type} ${name} = [${values.map( ( v ) => ( Array.isArray( v ) ? `(${v.join( ', ' )})` : v ) ).join( ', ' )}] (\ninterpolation = "vertex"\n)`;
+		/** Every sphere drawn: its middle, its size across and its colour. */
+		const spheres = ( group ) => meshes( group ).flatMap( ( mesh ) => worldCorners( mesh ).map( ( corners ) => {
+
+			const box = new Box3().setFromPoints( corners ), round = ( v ) => Math.round( v * 1e4 ) / 1e4 + 0;
+			return [ box.getCenter( new Vector3() ).toArray().map( round ), round( box.max.z - box.min.z ), mesh.material.color.toArray().map( ( v ) => Math.round( v * 100 ) / 100 ) ];
+
+		} ) ).sort( ( a, b ) => a[ 0 ][ 0 ] - b[ 0 ][ 0 ] );
+		const GREY = [ 0.18, 0.18, 0.18 ];
+
+		it( 'are a sphere a point, as wide as the file says', async () => {
+
+			const P = [[ 0, 0, 0 ], [ 1, 2, 3 ], [ 4, 0, - 1 ]];
+			const of = async ( extra ) => spheres( ( await load( { 'root.usda': usda( cloud( P, extra ) ) } ) ).group );
+			expect( await of( own( 'widths', 'float[]', [ 0.1, 0.4, 0.2 ] ) ) ).toEqual( P.map( ( p, i ) => [ p, [ 0.1, 0.4, 0.2 ][ i ], GREY ] ) );
+			expect( await of( 'float[] widths = [0.5] (\ninterpolation = "constant"\n)' ) ).toEqual( P.map( ( p ) => [ p, 0.5, GREY ] ) );
+			expect( await of( 'float[] widths = [0.5]\nfloat[] primvars:widths = [0.25]' ) ).toEqual( P.map( ( p ) => [ p, 0.25, GREY ] ) );
+			expect( await of( '' ) ).toEqual( P.map( ( p ) => [ p, 1, GREY ] ) );
+
+		} );
+
+		it( 'leave out points of no size and those that are nowhere', async () => {
+
+			const { group } = await load( { 'root.usda': usda( cloud( [[ 0, 0, 0 ], [ 1, 0, 0 ], [ 2, 'nan', 0 ], [ 3, 0, 0 ], [ 4, 0, 0 ]], own( 'widths', 'float[]', [ 1, 0, 1, - 1, 2 ] ) ) ) } );
+			expect( spheres( group ) ).toEqual( [[[ 0, 0, 0 ], 1, GREY ], [[ 4, 0, 0 ], 2, GREY ]] );
+
+		} );
+
+		it( 'have a colour each, indexed or not, over a material that asks for it', async () => {
+
+			const P = [[ 0, 0, 0 ], [ 3, 0, 0 ], [ 6, 0, 0 ]], RED = [ 1, 0, 0 ], BLUE = [ 0, 0, 0.5 ];
+			const colors = async ( extra ) => {
+
+				const { group } = await load( { 'root.usda': usda( cloud( P, extra ) ) } );
+				expect( meshes( group ) ).toHaveLength( 2 );
+				return spheres( group ).map( ( [ , , color ] ) => color );
+
+			};
+
+			expect( await colors( own( 'primvars:displayColor', 'color3f[]', [ RED, BLUE, RED ] ) ) ).toEqual( [ RED, BLUE, RED ] );
+			expect( await colors( `${own( 'primvars:displayColor', 'color3f[]', [ RED, BLUE ] )}\nint[] primvars:displayColor:indices = [1, 0, 1]` ) ).toEqual( [ BLUE, RED, BLUE ] );
+			// One for all, or a count that fits nothing: their mean.
+			expect( spheres( ( await load( { 'root.usda': usda( cloud( P, 'color3f[] primvars:displayColor = [(1, 0, 0)]' ) ) } ) ).group ).map( ( s ) => s[ 2 ] ) ).toEqual( [ RED, RED, RED ] );
+			expect( spheres( ( await load( { 'root.usda': usda( cloud( P, own( 'primvars:displayColor', 'color3f[]', [ RED, BLUE ] ) ) ) } ) ).group ).map( ( s ) => s[ 2 ] ) ).toEqual( Array( 3 ).fill( [ 0.5, 0, 0.25 ] ) );
+
+		} );
+
+		it( 'take the nearest of 256 colours where they have more', async () => {
+
+			const count = 4096, P = Array.from( { length: count }, ( _, i ) => [ i * 3, 0, 0 ] ), rgb = P.map( ( _, i ) => [ i % 16, ( i >> 4 ) % 16, i >> 8 ].map( ( v ) => ( v / 15 ) ** 2 ) );
+			const { group } = await load( { 'root.usda': usda( cloud( P, own( 'primvars:displayColor', 'color3f[]', rgb ) ) ) } );
+			const drawn = meshes( group ).flatMap( ( mesh ) => worldCorners( mesh ).map( ( corners ) => [ Math.round( new Box3().setFromPoints( corners ).getCenter( new Vector3() ).x / 3 ), mesh.material.color.toArray() ] ) );
+			expect( drawn ).toHaveLength( count );
+			const kinds = meshes( group ).length;
+			expect( kinds ).toBeLessThanOrEqual( 256 );
+			expect( kinds ).toBeGreaterThan( 100 );
+			// Never further than a step of the grid, as the eye sees it.
+			expect( Math.max( ...drawn.flatMap( ( [ i, color ] ) => color.map( ( v, c ) => Math.abs( Math.sqrt( v ) - Math.sqrt( rgb[ i ][ c ] ) ) ) ) ) ).toBeLessThan( 1 / 6 );
+
+		} );
+
+		it( 'are thinned past the placement budget, and placed with the instances they are in', async () => {
+
+			const P = Array.from( { length: 1000 }, ( _, i ) => [ i * 3, 0, 0 ] );
+			const { group, fitNote } = await load( { 'root.usda': usda( cloud( P ) ) }, 'root.usda', { maxPlacements: 300 } );
+			expect( fitNote ).toMatch( /scattered copies kept/ );
+			expect( spheres( group ).length ).toBeGreaterThan( 250 );
+			expect( spheres( group ).length ).toBeLessThanOrEqual( 300 );
+
+			const copy = ( name, x ) => `def Xform "${name}" ( instanceable = true\nprepend inherits = </C> )\n{\ndouble3 xformOp:translate = (${x}, 0, 0)\nuniform token[] xformOpOrder = ["xformOp:translate"]\n}`;
+			const two = await load( { 'root.usda': usda( `class Xform "C"\n{\n${cloud( [[ 0, 0, 0 ], [ 2, 0, 0 ]] )}\n}\n${copy( 'A', 0 )}\n${copy( 'B', 10 )}` ) } );
+			expect( spheres( two.group ).map( ( [ p ] ) => p[ 0 ] ) ).toEqual( [ 0, 2, 10, 12 ] );
+
+		} );
 
 	} );
 

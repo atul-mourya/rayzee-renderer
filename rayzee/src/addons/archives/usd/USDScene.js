@@ -28,6 +28,7 @@ const GRID = 1 / 255;
 // Past this many triangles a mesh takes its points' mean colour: a scene that spills to disk has no room for vertex colours
 // (PathTracerStage), and would show them white.
 const VERTEX_COLOR_TRIANGLES = 20e6;
+const POINT_COLORS = 256; // the colours the points of one prim have at most, each a material
 const LIGHT_TYPES = new Set( [ 'RectLight', 'DiskLight', 'SphereLight', 'DistantLight', 'DomeLight', 'DomeLight_1', 'CylinderLight' ] );
 // The _1 versions (OpenUSD 24.05) give a cylinder or capsule a radius at each end.
 const GPRIMS = new Set( [ 'Sphere', 'Cube', 'Cylinder', 'Cone', 'Capsule', 'Plane', 'Cylinder_1', 'Capsule_1' ] );
@@ -905,6 +906,46 @@ function quantize( rgb ) {
 
 }
 
+/**
+ * The colour of each of `count` points as one of at most `most`: its own where the prim has so few, else the mean of
+ * those near it, on the finest grid with no more.
+ *
+ * @returns {{ colors: number[][], of: Uint16Array }} `of`: each point's index in `colors`
+ */
+function pointPalette( { values, indices }, count, most ) {
+
+	for ( let levels = 256; ; levels = Math.floor( levels * 0.8 ) ) {
+
+		const cells = new Map(), sums = [], of = new Uint16Array( count );
+		let i = 0;
+		for ( ; i < count; i ++ ) {
+
+			const e = ( indices ? indices[ i ] : i ) * 3, rgb = [ 0, 1, 2 ].map( ( c ) => ( values[ e + c ] > 0 ? values[ e + c ] : 0 ) );
+			let key = 0;
+			// Steps as the eye sees them: finer in the dark.
+			for ( let c = 0; c < 3; c ++ ) key = key * levels + Math.min( levels - 1, Math.floor( Math.sqrt( rgb[ c ] ) * levels ) );
+			let cell = cells.get( key );
+			if ( cell === undefined ) {
+
+				if ( cells.size === most ) break;
+				cells.set( key, cell = cells.size );
+				sums.push( [ 0, 0, 0, 0 ] );
+
+			}
+
+			of[ i ] = cell;
+			const sum = sums[ cell ];
+			for ( let c = 0; c < 3; c ++ ) sum[ c ] += rgb[ c ];
+			sum[ 3 ] ++;
+
+		}
+
+		if ( i === count ) return { colors: sums.map( ( [ r, g, b, n ] ) => [ r / n, g / n, b / n ] ), of };
+
+	}
+
+}
+
 /** A fixed pseudo-random number in [0, 1) for item `i` of the set `salt`: what thinning keeps is the same every load. */
 function hash01( i, salt ) {
 
@@ -1301,6 +1342,7 @@ export class USDSceneReader {
 		} else if ( type === 'Mesh' ) await this.mesh( prim, matrix, out, binding, bindings, { moving, skel: ctx.still || ! isBound( skel ) ? null : skel } );
 		else if ( type === 'BasisCurves' ) await this.curves( prim, matrix, out, binding );
 		else if ( GPRIMS.has( type ) ) await this.gprim( prim, matrix, out, binding );
+		else if ( type === 'Points' ) await this.points( prim, matrix, out, binding );
 		else if ( type === 'PointInstancer' ) {
 
 			await this.pointInstancer( prim, matrix, out );
@@ -1328,7 +1370,7 @@ export class USDSceneReader {
 
 			await this.volume( prim, matrix, out, binding );
 
-		} else if ( type === 'NurbsPatch' || type === 'NurbsCurves' || type === 'Points' || type === 'HermiteCurves' ) {
+		} else if ( type === 'NurbsPatch' || type === 'NurbsCurves' || type === 'HermiteCurves' ) {
 
 			this.warnOnce( `type:${type}`, `USD ${type} prims are not supported — skipped` );
 
@@ -2149,7 +2191,76 @@ export class USDSceneReader {
 
 	}
 
+	/** A Points prim: a small sphere a point, `widths` across, placed and thinned as a point instancer's copies are. */
+	async points( prim, matrix, out, binding ) {
+
+		const positions = prim.value( 'points' ), count = Math.floor( ( positions?.length ?? 0 ) / 3 );
+		if ( ! count ) return;
+		if ( this.dry ) {
+
+			this.countGeometry( `points|${prim.path}`, 'mesh', 528 );
+			out.instancer( { protos: [ { shapes: [ '' ], nested: [] } ], histogram: [ count ], path: prim.path } );
+			return;
+
+		}
+
+		const widths = prim.value( prim.property( 'primvars:widths' ) ? 'primvars:widths' : 'widths' );
+		const own = count > 1 && widths?.length === count;
+		// Without any, one across, as OpenUSD draws them.
+		const width = own ? 1 : widths?.[ 0 ] ?? 1;
+		const { materials, of } = await this.pointMaterials( binding, prim, count );
+		const protoIndices = of ?? new Uint16Array( count );
+		const scales = own ? new Float32Array( count * 3 ) : null;
+		for ( let i = 0; i < count; i ++ ) {
+
+			const w = own ? widths[ i ] : width;
+			// One of no size, or nowhere, is of no prototype: not drawn.
+			if ( ! ( w > 0 ) || ! Number.isFinite( w + positions[ i * 3 ] + positions[ i * 3 + 1 ] + positions[ i * 3 + 2 ] ) ) protoIndices[ i ] = materials.length;
+			else if ( own ) scales.fill( w, i * 3, i * 3 + 3 );
+
+		}
+
+		const { P, N, uv, index } = geometryArrays( new SphereGeometry( width / 2, 24, 12 ), 'Z' );
+		const params = { P: param( P, 'point3' ), indices: param( index, 'integer' ), N: param( N, 'normal' ), uv: param( uv, 'point2' ) };
+		// Its own each time it is read: under another binding it is read again, with arrays of its own.
+		const key = `points|${this._protoCount}`, protos = [], shapes = [];
+		for ( const material of materials ) {
+
+			const proto = this.newPrototype(), shape = this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) );
+			this.collector( proto ).shape( shape, new Matrix4() );
+			shapes.push( shape );
+			protos.push( this.register( proto ) );
+
+		}
+
+		this._geometries.set( key, { params, shapes } );
+
+		out.instancer( { protos, protoIndices, positions, scales, salt: saltOf( prim.path ), rate: this.placementRates.get( prim.path ) ?? 1 }, matrix );
+
+	}
+
+	/** What a Points prim's points are drawn with: a material a colour where each has its own, `of` naming each one's. */
+	async pointMaterials( path, prim, count ) {
+
+		const surface = path ? await this.surface( path ) : null;
+		const { primvar: name, exponent } = surface?.material ? surface.perMesh ?? {} : { primvar: 'displayColor' };
+		const pv = name ? primvar( prim, name ) : null;
+		if ( count < 2 || ! pv || pv.interpolation === 'constant' || ( pv.indices?.length ?? pv.values.length / 3 ) !== count ) return { materials: [ ( await this.materialFor( path, prim ) ).material ], of: null };
+		const { colors, of } = pointPalette( pv, count, POINT_COLORS );
+		return { materials: colors.map( ( rgb ) => this.wrapped( this.colored( surface?.material ?? null, rgb.map( ( v, c ) => v ** ( exponent?.[ c ] ?? 1 ) ) ) ) ), of };
+
+	}
+
 	// ── materials ────────────────────────────────────────────────
+
+	/** A material as a shape carries it. */
+	wrapped( material ) {
+
+		let wrapper = this._wrappers.get( material );
+		if ( ! wrapper ) this._wrappers.set( material, wrapper = { type: 'usd', material } );
+		return wrapper;
+
+	}
 
 	/**
 	 * A prim's material, and what its geometry is read with: the uv set, whether Ptex numbers its faces, the primvar its
@@ -2188,9 +2299,7 @@ export class USDSceneReader {
 
 		}
 
-		let wrapper = this._wrappers.get( material );
-		if ( ! wrapper ) this._wrappers.set( material, wrapper = { type: 'usd', material } );
-		return { material: wrapper, uvSet: surface?.uvSet ?? 'st', ptex, colors, udim: surface?.udim ?? null };
+		return { material: this.wrapped( material ), uvSet: surface?.uvSet ?? 'st', ptex, colors, udim: surface?.udim ?? null };
 
 	}
 
