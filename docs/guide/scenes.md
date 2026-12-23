@@ -94,7 +94,7 @@ translucency; billboard maps are left out. FBX loads in metres, from the unit th
 
 A USD scene — a folder or archive whose main model is a `.usd` / `.usda` / `.usdc` layer, or a loose layer — loads
 through the engine's own USD importer, part of the archives add-on: composition (sublayers, references, payloads,
-inherits, specializes, variants), meshes, curves, point instancers, PxrDisneyBsdf / PxrSurface / UsdPreviewSurface
+inherits, specializes, variants; a scene restyles every asset of a class by writing the class), meshes, curves, point instancers, PxrDisneyBsdf / PxrSurface / UsdPreviewSurface
 materials, cameras, lights and the dome light as the environment. Each layer is read only when composition reaches it. A
 `.usdz` stays with three.js's loader (`usdFormat`). Ptex colour maps (`PxrPtexture`, and pbrt's `ptex` texture) are
 read when their `.ptx` files are in the folder or archive, within `ptexMemory` (see the options below); without them a

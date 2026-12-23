@@ -45,6 +45,12 @@ const LIFT = over( 'point3f[] points', { 0: sheet( 0 ), 12: sheet( 1 ), 24: shee
 const mesh = ( { points = LIFT, faces = FACES, more = '', kind = 'def', name = 'M' } = {} ) => `${kind} Mesh "${name}" { ${faces}\n${points}\n${more} }`;
 const every = ( n, count ) => `[${Array( count ).fill( `(${n})` ).join()}]`;
 
+// A material whose picture is in UDIM tiles.
+const TILED = `def Material "L" { token outputs:surface.connect = </L/S.outputs:surface>
+	def Shader "S" { uniform token info:id = "UsdPreviewSurface"\ncolor3f inputs:diffuseColor.connect = </L/T.outputs:rgb>\ntoken outputs:surface }
+	def Shader "T" { uniform token info:id = "UsdUVTexture"\nasset inputs:file = @t.<UDIM>.png@\nfloat3 outputs:rgb } }`;
+const TILES = { layers: { 't.1001.png': null, 't.1002.png': null }, resolveImage: async () => new DataTexture( new Uint8Array( 4 ), 1, 1 ) };
+
 describe( 'USD meshes whose points move', () => {
 
 	it( 'open at the first frame and go from sample to sample, as OpenUSD blends them', async () => {
@@ -471,15 +477,19 @@ describe( 'USD meshes whose points move', () => {
 
 	} );
 
+	it( 'keep a copy in a UDIM tile apart from one whose picture has none', async () => {
+
+		const more = 'texCoord2f[] primvars:st = [(1, 0), (1.5, 0), (2, 0), (1, 1), (1.5, 1), (2, 1)] ( interpolation = "vertex" )';
+		const copy = ( name, binding ) => `def "${name}" ( references = </M> ) { ${binding} }`;
+		const built = await load( `${TILED}\n${mesh( { more, kind: 'class' } )}\n${copy( 'A', 'rel material:binding = </L>' )}\n${copy( 'B', '' )}`, TILES );
+		expect( meshes( built ).map( ( { geometry } ) => Math.max( ...geometry.attributes.uv.array ) ) ).toEqual( [ 1, 2 ] );
+
+	} );
+
 	it( 'play a mesh a UDIM tile, smooth from one to the next', async () => {
 
-		const material = `def Material "L" { token outputs:surface.connect = </L/S.outputs:surface>
-			def Shader "S" { uniform token info:id = "UsdPreviewSurface"\ncolor3f inputs:diffuseColor.connect = </L/T.outputs:rgb>\ntoken outputs:surface }
-			def Shader "T" { uniform token info:id = "UsdUVTexture"\nasset inputs:file = @t.<UDIM>.png@\nfloat3 outputs:rgb } }`;
 		const more = 'texCoord2f[] primvars:st = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] ( interpolation = "vertex" )\nrel material:binding = </L>';
-		const built = await load( `${material}\n${mesh( { more } )}`, {
-			layers: { 't.1001.png': null, 't.1002.png': null }, resolveImage: async () => new DataTexture( new Uint8Array( 4 ), 1, 1 ),
-		} );
+		const built = await load( `${TILED}\n${mesh( { more } )}`, TILES );
 		const parts = meshes( built );
 		expect( parts ).toHaveLength( 2 );
 		for ( const part of parts ) expect( Math.max( ...part.geometry.attributes.uv.array ) ).toBe( 1 );

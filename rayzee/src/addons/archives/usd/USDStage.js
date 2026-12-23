@@ -12,6 +12,9 @@ import { materialXToUSDA, materialXIncludes } from './MaterialX.js';
 
 const RANK = { local: 0, inherit: 1, variant: 2, reference: 3, payload: 4, specialize: 5 };
 const MAX_CONNECTION_HOPS = 32;
+// Arcs followed for one prim, past which its classes are followed no further out, and at twice as many nothing more is
+// composed. Sixteen assets in one another, each of a class, take under 200; files full of loops never end.
+const MAX_ARCS = 4096;
 
 const MATERIALX_INCLUDE_DEPTH = 8;
 
@@ -114,10 +117,18 @@ function prefixMap( src, dst, next ) {
 
 const childPath = ( parent, name ) => ( parent === '/' ? `/${name}` : `${parent}/${name}` );
 
+/** Whether a path is another or lies below it. */
+const nestedIn = ( path, above ) => path === above || path.startsWith( above === '/' ? above : `${above}/` );
+
+const NONE = [];
+
 class Node {
 
-	/** `time`: from the stack's time codes to the stage's. */
-	constructor( stack, path, map, arc, depth, time = SAME_TIME ) {
+	/**
+	 * `parent`: the node it is under, or the one whose arc it is being composed for; `time`: from the stack's time codes to
+	 * the stage's.
+	 */
+	constructor( stack, path, map, arc, depth, parent = null, time = SAME_TIME ) {
 
 		this.stack = stack;
 		this.path = path;
@@ -125,6 +136,10 @@ class Node {
 		this.arc = arc;
 		this.depth = depth;
 		this.time = time;
+		this.parent = parent;
+		this.target = null; // the path its arc names, and the one it hangs from
+		this.site = null;
+		this.classes = NONE; // the paths of the classes it follows, with specs or without: `[ path, arc, depth ]`
 		this.specs = [];
 		this.layers = [];
 		this.children = [];
@@ -148,6 +163,23 @@ class Node {
 		}
 
 		this.children.splice( i, 0, child );
+		child.parent = this;
+
+	}
+
+	/** Whether it is there for a class the prim `depth` down inherits itself, not one above it. */
+	inherited( depth ) {
+
+		for ( let node = this; node; node = node.parent ) if ( node.arc === 'inherit' && node.depth >= depth ) return true;
+		return false;
+
+	}
+
+	/** Whether an arc from here to `path` comes back to itself: a site it is composed for lies on that path, as OpenUSD has it. */
+	cycles( stack, path ) {
+
+		for ( let node = this; node; node = node.parent ) if ( node.stack.id === stack.id && ( nestedIn( node.path, path ) || nestedIn( path, node.path ) ) ) return true;
+		return false;
 
 	}
 
@@ -180,7 +212,10 @@ function siteNode( parent, name ) {
 	for ( const sub of parent.children ) {
 
 		const child = siteNode( sub, name );
-		if ( child ) ( node ??= nodeUnder( parent, name ) ).children.push( child );
+		if ( ! child ) continue;
+		node ??= nodeUnder( parent, name );
+		node.children.push( child );
+		child.parent = node;
 
 	}
 
@@ -188,19 +223,64 @@ function siteNode( parent, name ) {
 
 }
 
+/** Takes out of a tree the sites the one `node` is in has already: an asset's own opinions are no stronger for a class. */
+function dropKnown( sub, node ) {
+
+	const known = new Map();
+	for ( const { stack, path, choice } of strength( node ) ) {
+
+		if ( ! known.has( stack.id ) ) known.set( stack.id, new Set() );
+		known.get( stack.id ).add( `${path}{${choice}` );
+
+	}
+
+	for ( const at of strength( sub ) ) if ( known.get( at.stack.id )?.has( `${at.path}{${at.choice}` ) ) at.specs = at.layers = [];
+
+}
+
 function nodeUnder( parent, name ) {
 
-	const node = new Node( parent.stack, childPath( parent.path, name ), parent.map, parent.arc, parent.depth, parent.time );
+	const node = new Node( parent.stack, childPath( parent.path, name ), parent.map, parent.arc, parent.depth, parent.parent, parent.time );
 	node.choice = parent.choice;
+	node.target = parent.target;
+	node.site = parent.site;
+	if ( parent.classes.length ) node.classes = parent.classes.map( ( [ path, arc, depth ] ) => [ childPath( path, name ), arc, depth ] );
 	return node;
 
 }
 
-/** A node and everything under it, strongest first. */
-function strength( node, out = [] ) {
+/**
+ * A node and everything under it, strongest first. What anything in it specializes is weaker than all the rest, the
+ * scene's own before that of the assets it brings in.
+ */
+function strength( root ) {
 
-	out.push( node );
-	for ( const child of node.children ) strength( child, out );
+	const out = [], last = [ root ];
+	let special;
+	const visit = ( node ) => {
+
+		out.push( node );
+		for ( const child of node.children ) if ( child.arc === 'specialize' ) special = true; else visit( child );
+
+	};
+
+	// A variant's own ahead of the prim's it is of, as its other opinions' are not: it is the more particular choice.
+	const queue = ( node ) => {
+
+		for ( const child of node.children ) if ( child.arc === 'variant' ) queue( child );
+		for ( const child of node.children ) if ( child.arc === 'specialize' ) last.push( child );
+		for ( const child of node.children ) if ( child.arc !== 'variant' && child.arc !== 'specialize' ) queue( child );
+
+	};
+
+	for ( let i = 0; i < last.length; i ++ ) {
+
+		special = false;
+		visit( last[ i ] );
+		if ( special ) queue( last[ i ] );
+
+	}
+
 	return out;
 
 }
@@ -208,16 +288,9 @@ function strength( node, out = [] ) {
 /** The strongest variant selection for `set` in a node's tree. */
 function selectionIn( node, set ) {
 
-	for ( const spec of node.specs ) {
+	for ( const { specs } of strength( node ) ) for ( const spec of specs ) {
 
 		const choice = spec.variantSelection?.[ set ];
-		if ( choice ) return choice;
-
-	}
-
-	for ( const child of node.children ) {
-
-		const choice = selectionIn( child, set );
 		if ( choice ) return choice;
 
 	}
@@ -267,13 +340,15 @@ class Prim {
 
 	}
 
-	/** Defined by some `def` or `class`, and not abstract (its strongest one a `class`). */
+	/** Defined by some `def` or `class`, and not abstract: its strongest one a `class`, those it inherits itself aside. */
 	get isDefined() {
 
-		for ( const [ , spec ] of this.sites ) {
+		const depth = this.path.split( '/' ).length - 1;
+
+		for ( const [ node, spec ] of this.sites ) {
 
 			if ( spec.specifier === 'def' ) return true;
-			if ( spec.specifier === 'class' ) return false;
+			if ( spec.specifier === 'class' && ! node.inherited( depth ) ) return false;
 
 		}
 
@@ -447,7 +522,7 @@ class Prim {
 		const parts = [];
 		const visit = node => {
 
-			if ( node.arc !== 'local' && node.depth >= depth ) parts.push( `${node.arc}|${node.stack.id}|${node.path}|${node.choice ?? ''}|${node.time}` );
+			if ( node.arc !== 'local' && node.depth >= depth && node.specs.length ) parts.push( `${node.arc}|${node.stack.id}|${node.path}|${node.choice ?? ''}|${node.time}` );
 			for ( const child of node.children ) visit( child );
 
 		};
@@ -471,6 +546,7 @@ export class USDStage {
 		this._stacks = new Map();
 		this._prims = new Map();
 		this._warned = new Set();
+		this._arcs = 0; // followed for the prim being composed
 		this.omittedArcs = 0;
 		this.root = null;
 		this.pseudoRoot = null;
@@ -622,9 +698,9 @@ export class USDStage {
 
 	}
 
-	rootNode( stack, map, arc, depth, time ) {
+	rootNode( stack, map, arc, depth, parent = null, time = SAME_TIME ) {
 
-		const node = new Node( stack, '/', map, arc, depth, time );
+		const node = new Node( stack, '/', map, arc, depth, parent, time );
 		node.layers = stack.layers.slice();
 		node.specs = stack.layers.map( layer => layer.root );
 		return node;
@@ -637,9 +713,10 @@ export class USDStage {
 		const cached = this._prims.get( path );
 		if ( cached ) return cached;
 		const depth = path.split( '/' ).length - 1;
-		const root = await this.childNode( prim.root, name, depth, new Set() );
+		this._arcs = 0;
+		const root = await this.childNode( prim.root, name, depth );
 		if ( ! root ) return null;
-		await this.addVariants( root, depth, new Set() );
+		await this.addVariants( root, depth );
 		const child = new Prim( this, path, root );
 		this._prims.set( path, child );
 		return child;
@@ -674,40 +751,81 @@ export class USDStage {
 
 	}
 
-	async childNode( parent, name, depth, chain ) {
+	async childNode( parent, name, depth ) {
 
 		const node = siteNode( parent, name );
-		if ( node ) await this.addArcsBelow( node, depth, chain );
+		if ( node ) await this.addArcsBelow( node, depth );
 		return node;
 
 	}
 
 	/** Each node's arcs after its children's, as a walk composing each child in turn would add them. */
-	async addArcsBelow( node, depth, chain ) {
+	async addArcsBelow( node, depth ) {
 
-		for ( const child of node.children ) if ( child.children.length || hasArcs( child ) ) await this.addArcsBelow( child, depth, chain );
-		if ( hasArcs( node ) ) await this.addArcs( node, depth, chain );
+		// A copy: a class a child follows is added beside it.
+		for ( const child of [ ...node.children ] ) if ( child.children.length || hasArcs( child ) ) await this.addArcsBelow( child, depth );
+		if ( hasArcs( node ) ) await this.addArcs( node, depth );
 
 	}
 
-	async addArcs( node, depth, chain ) {
+	async addArcs( node, depth ) {
 
 		const arcs = key => composeListOps( node.specs.map( spec => spec.arcs?.[ key ] ?? null ), node.layers );
-		for ( const { value } of arcs( 'inherits' ) ) await this.addClass( node, value, 'inherit', depth, chain );
-		for ( const { value, source } of arcs( 'references' ) ) await this.addReference( node, value, source, 'reference', depth, chain );
-		for ( const { value, source } of arcs( 'payload' ) ) await this.addReference( node, value, source, 'payload', depth, chain );
-		for ( const { value } of arcs( 'specializes' ) ) await this.addClass( node, value, 'specialize', depth, chain );
+		for ( const { value } of arcs( 'inherits' ) ) await this.addClass( node, value, 'inherit', depth );
+		for ( const { value, source } of arcs( 'references' ) ) await this.addReference( node, value, source, 'reference', depth );
+		for ( const { value, source } of arcs( 'payload' ) ) await this.addReference( node, value, source, 'payload', depth );
+		for ( const { value } of arcs( 'specializes' ) ) await this.addClass( node, value, 'specialize', depth );
 
 	}
 
-	async addClass( node, path, arc, depth, chain ) {
+	async addClass( node, path, arc, depth, implied = false ) {
 
-		const sub = await this.subtree( node.stack, path, prefixMap( path, node.path, node.map ), arc, depth, chain, node.time );
-		if ( sub ) node.add( sub );
+		node.classes = [ ...node.classes, [ path, arc, depth ]];
+		const sub = await this.subtree( node, node.stack, path, arc, depth );
+		if ( sub && implied ) dropKnown( sub, node );
+		await this.addSub( node, sub );
+		if ( node.parent?.children.includes( node ) ) await this.imply( node );
 
 	}
 
-	async addReference( node, ref, layer, arc, depth, chain ) {
+	async addSub( node, sub ) {
+
+		if ( ! sub ) return;
+		node.add( sub );
+		await this.imply( sub );
+
+	}
+
+	/**
+	 * A class an asset follows is followed where the asset is brought in too, by the path it has there (one outside what
+	 * is brought in keeps its own): so a scene restyles every asset of a class by writing that class itself.
+	 */
+	async imply( from ) {
+
+		const { parent: to, target, site } = from;
+		for ( const [ path, arc, depth ] of from.classes ) {
+
+			const there = nestedIn( path, target ) ? site + path.slice( target.length ) : path;
+			if ( this._arcs > MAX_ARCS ) {
+
+				this.warnOnce( 'arcs', 'USD classes lead to one another too many times for one object — some of what the scene writes over them is left out' );
+				return;
+
+			}
+
+			if ( to.cycles( to.stack, there ) || to.classes.some( ( known ) => known[ 0 ] === there && known[ 1 ] === arc ) ) continue;
+			if ( to.stack.id === from.stack.id && there === path ) {
+
+				to.classes = [ ...to.classes, [ there, arc, depth ]];
+				if ( to.parent?.children.includes( to ) ) await this.imply( to );
+
+			} else await this.addClass( to, there, arc, depth, true );
+
+		}
+
+	}
+
+	async addReference( node, ref, layer, arc, depth ) {
 
 		let stack = node.stack;
 		if ( ref.asset ) {
@@ -737,33 +855,39 @@ export class USDStage {
 		// The arc's own offset, in the time of the layer that authored it, the seconds kept where the target's rate differs.
 		const own = composeTimes( node.stack.times.get( layer ) ?? SAME_TIME, ref.time ?? SAME_TIME );
 		const time = composeTimes( node.time, composeTimes( own, rateChange( layer ?? node.stack.layers[ 0 ], stack.layers[ 0 ] ) ) );
-		const sub = await this.subtree( stack, target, prefixMap( target, node.path, node.map ), arc, depth, chain, time );
-		if ( sub ) node.add( sub );
+		await this.addSub( node, await this.subtree( node, stack, target, arc, depth, time ) );
 
 	}
 
 	/**
-	 * The sites of `path` in a layer stack, composed from its root down with the arcs and variants of its ancestors,
-	 * as the target of an arc. Its own variant sets are left for the prim it is composed into, where a stronger site
-	 * may select them.
+	 * The sites of `path` in a layer stack, composed from its root down with the arcs and variants of its ancestors, as
+	 * the target of an arc from `from`, in its `time`. Its own variant sets are left for the prim it is composed into,
+	 * where a stronger site may select them.
 	 */
-	async subtree( stack, path, map, arc, depth, chain, time ) {
+	async subtree( from, stack, path, arc, depth, time = from.time ) {
 
-		const key = `${stack.id}\u0000${path}`;
-		if ( chain.has( key ) ) {
+		if ( from.cycles( stack, path ) ) {
 
-			this.warnOnce( `cycle:${key}`, `USD composition cycle through "${path}" in "${stack.id}" — skipped` );
+			this.warnOnce( `cycle:${stack.id}|${path}`, `USD composition cycle through "${path}" in "${stack.id}" — skipped` );
 			return null;
 
 		}
 
-		const inner = new Set( chain ).add( key );
-		let node = this.rootNode( stack, map, arc, depth, time );
+		if ( ++ this._arcs > 2 * MAX_ARCS ) {
+
+			this.warnOnce( 'arcs:all', `USD arcs lead to one another too many times for one object (at "${path}" in "${stack.id}") — the rest are left out` );
+			return null;
+
+		}
+
+		let node = this.rootNode( stack, prefixMap( path, from.path, from.map ), arc, depth, from, time );
+		node.target = path;
+		node.site = from.path;
 		const names = path.split( '/' ).filter( Boolean );
 		for ( let i = 0; i < names.length; i ++ ) {
 
-			if ( i > 0 ) await this.addVariants( node, depth, inner );
-			node = await this.childNode( node, names[ i ], depth, inner );
+			if ( i > 0 ) await this.addVariants( node, depth );
+			node = await this.childNode( node, names[ i ], depth );
 			if ( ! node ) return null;
 
 		}
@@ -776,7 +900,7 @@ export class USDStage {
 	 * Variant sets, evaluated once the other arcs are in: a selection may be authored by any site, the strongest wins,
 	 * and a selected variant can bring arcs and variant sets of its own.
 	 */
-	async addVariants( root, depth, chain ) {
+	async addVariants( root, depth ) {
 
 		for ( let changed = true; changed; ) {
 
@@ -794,7 +918,7 @@ export class USDStage {
 					const choice = this.selection( root, set );
 					if ( ! choice ) continue;
 
-					const variant = new Node( node.stack, node.path, node.map, 'variant', depth, node.time );
+					const variant = new Node( node.stack, node.path, node.map, 'variant', depth, node, node.time );
 					variant.choice = `${set}=${choice}`;
 					for ( let k = 0; k < node.specs.length; k ++ ) {
 
@@ -810,7 +934,7 @@ export class USDStage {
 
 					if ( variant.specs.length === 0 ) continue;
 					node.add( variant );
-					if ( hasArcs( variant ) ) await this.addArcs( variant, depth, chain );
+					if ( hasArcs( variant ) ) await this.addArcs( variant, depth );
 					changed = true;
 
 				}

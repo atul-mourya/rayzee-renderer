@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { AnimationMixer, BufferGeometry, Vector3 } from 'three';
+import { AnimationMixer, BufferGeometry, Vector3, DataTexture } from 'three';
 import { USDFiles, loadUSDScene } from '@/core/addons/archives/usd/index.js';
 import { posedAttributes } from '@/core/scene/MeshPose.js';
 import { encodeSceneGraph } from '@/core/addons/archives/SceneGraphCodec.js';
@@ -397,6 +397,39 @@ describe( 'USD blend shapes', () => {
 		expect( given.N[ 6 ] ).toBeCloseTo( Math.SQRT1_2, 5 );
 		const silent = await normals( 'uniform vector3f[] offsets = [(0, 2, 0)]\nuniform int[] pointIndices = [2]', UP );
 		expect( Array.from( silent.N ) ).toEqual( FLAT.flatMap( () => [ 0, 1, 0 ] ) );
+
+	} );
+
+	it( 'bends a mesh over UDIM tiles as one surface, joints and shapes alike', async () => {
+
+		const tiled = `texCoord2f[] primvars:st = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] ( interpolation = "vertex" )
+			rel material:binding = </W/L>
+			int[] primvars:skel:jointIndices = [0, 0, 1, 0, 0, 1] ( elementSize = 1\ninterpolation = "vertex" )
+			float[] primvars:skel:jointWeights = [1, 1, 1, 1, 1, 1] ( elementSize = 1\ninterpolation = "vertex" )`;
+		const material = `def Material "L" { token outputs:surface.connect = </W/L/S.outputs:surface>
+			def Shader "S" { uniform token info:id = "UsdPreviewSurface"\ncolor3f inputs:diffuseColor.connect = </W/L/T.outputs:rgb>\ntoken outputs:surface }
+			def Shader "T" { uniform token info:id = "UsdUVTexture"\nasset inputs:file = @t.<UDIM>.png@\nfloat3 outputs:rgb } }`;
+		const source = ( mesh ) => rig( { between: material, mesh: `${mesh}
+			uniform token[] skel:blendShapes = ["up"]\nrel skel:blendShapeTargets = </W/R/M/Up>
+			def BlendShape "Up" { uniform vector3f[] offsets = [(0, 0, 0), (0, 0, 0), (0, 2, 0), (0, 0, 0), (0, 0, 0), (0, 1, 0)] }`,
+		anim: `uniform token[] joints = ["a/b"]\nfloat3[] translations.timeSamples = { 0: [(1, 0, 0)], 24: [(1, 0, 3)] }
+			half3[] scales = [(1, 1, 1)]\nquatf[] rotations = [(1, 0, 0, 0)]
+			uniform token[] blendShapes = ["up"]\nfloat[] blendShapeWeights.timeSamples = { 0: [0], 24: [1] }` } );
+		const options = { others: [ 't.1001.png', 't.1002.png' ], resolveImage: async () => new DataTexture( new Uint8Array( 4 ), 1, 1 ) };
+		const whole = await load( source( tiled.replace( 'rel material:binding = </W/L>', '' ) ), options );
+		const split = await load( source( tiled ), options );
+		expect( meshes( split ) ).toHaveLength( 2 );
+		const vertices = ( mesh ) => points( mesh ).map( ( p, i ) => [ ...p.toArray(), ...posedAttributes( mesh ).normal.array.slice( i * 3, i * 3 + 3 ) ].map( ( v ) => ( Math.round( v * 1e4 ) / 1e4 + 0 ).toFixed( 4 ) ).join() );
+		for ( const time of [ 0.5, 0.999 ] ) {
+
+			pose( whole, time );
+			pose( split, time );
+			const once = meshes( whole ).flatMap( vertices ), parts = meshes( split ).map( vertices );
+			expect( new Set( once ).size ).toBe( 6 );
+			for ( const part of parts ) expect( part.length ).toBe( 4 );
+			expect( new Set( parts.flat() ) ).toEqual( new Set( once ) );
+
+		}
 
 	} );
 

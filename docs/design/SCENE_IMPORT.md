@@ -436,6 +436,16 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   demand, as a tree of nodes in strength order (a prim index). Variants are evaluated after the other arcs, so a stronger
   site selects a set a referenced layer defines (Moana's `over "geometry" ( variants = … )` per copy). Each node maps the
   paths its layer authors into the stage's namespace, so bindings and connections land on composed prims.
+  A class an asset inherits or specializes is followed where the asset is brought in too, level by level (`imply`), so a
+  scene restyles every asset of a class by writing the class; what the asset itself says is not counted again there
+  (`dropKnown`). Whatever is specialized is weaker than all the rest of the prim, the scene's before the assets'
+  (`strength`). An arc whose target is, holds or lies in a prim it is composed for is dropped with a warning
+  (`Node.cycles`, OpenUSD's rule): followed, it never ended; and one prim follows `MAX_ARCS` arcs at most, as files full of
+  loops, or assets seven or more deep that each keep a class inside themselves, multiply them. Checked on 1,499 random
+  three-layer scenes against OpenUSD, values and which prims are drawn: 1,490 compose alike, 8 of the other 9 with loops
+  (1,376 before classes went up), and 929 of 978 with variants too. ⚠️ Layer stacks are compared by `id`: `release()`
+  drops them, and the same file read again is another object. ⚠️ A class kept inside each asset costs: 160,000 parts, three
+  levels deep, compose in 3.8 s (0.6 s without following classes; 0.8 s where the class is a global one).
   `instanceKey()` leaves out the sites that only hold a copy's own opinions — with them every Moana tree was its own
   prototype. `release()` drops composed prims and non-root layers after each child of a top prim (one Moana element).
 - **Time** (`USDMotion.js`): `prim.timeline( name )` is the strongest layer's samples in the stage's own time codes: a

@@ -1792,6 +1792,25 @@ export class USDSceneReader {
 
 	}
 
+	/** How the points' normals `N` turn where offsets move the points, by point; each asked for once a UDIM tile. */
+	turnsOf( prim, { N, whole, ...look } ) {
+
+		const mesh = this.meshData( prim, look ), known = new Map();
+		return ( offsets ) => {
+
+			if ( ! known.has( offsets ) ) {
+
+				const points = Float32Array.from( mesh.points, ( v, i ) => v + offsets[ i ] );
+				known.set( offsets, pointNormals( triangulate( { ...mesh, points }, whole ) ).map( ( v, i ) => v - N[ i ] ) );
+
+			}
+
+			return known.get( offsets );
+
+		};
+
+	}
+
 	triangleParams( built ) {
 
 		if ( built.index.length === 0 ) return null;
@@ -1955,6 +1974,7 @@ export class USDSceneReader {
 		const parts = [];
 		for ( const group of groups ) {
 
+			let turns = null;
 			for ( const look of await this.materialTiles( group.binding, prim, group.faces, skin || moving ? 'bent' : true ) ) {
 
 				const { material, tile, faces } = look, from = skin ? [] : null;
@@ -1964,7 +1984,7 @@ export class USDSceneReader {
 				if ( skin ) {
 
 					if ( from.length ) this._points.set( shape.params, from );
-					Object.assign( shape, this.skeletons.mesh( skin, { from: this._points.get( shape.params ), smooth: ! shape.params.N || !! look.N } ) );
+					Object.assign( shape, this.skeletons.mesh( skin, { from: this._points.get( shape.params ), smooth: look.N ? turns ??= this.turnsOf( prim, look ) : ! shape.params.N } ) );
 
 				}
 

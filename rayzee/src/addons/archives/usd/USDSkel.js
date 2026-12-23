@@ -302,8 +302,8 @@ export class Skeletons {
 
 	/**
 	 * The mesh `skin` bends, its geometry still to come: `dress( geometry )` adds what bends it. `from` names the point
-	 * each vertex is (null: vertices are points); `smooth`, that the geometry's normals are its own surface's; `keys`, what
-	 * meshes with the same keys share.
+	 * each vertex is (null: vertices are points); `smooth`, that the geometry's normals are its own surface's, or what
+	 * gives each point's turn under a shape where it is part of a larger one; `keys`, what meshes with the same keys share.
 	 */
 	mesh( skin, { from = null, smooth, keys: id = skin.shapes } ) {
 
@@ -345,7 +345,12 @@ export class Skeletons {
 
 				geometry.morphTargetsRelative = true;
 				geometry.morphAttributes.position = targets.map( ( { offsets } ) => vertices( offsets, 3 ) );
-				const normals = targets.map( ( { normals: own }, i ) => ( own ? vertices( own, 3 ) : smooth ? bentNormals( geometry, i ) : null ) );
+				const normals = targets.map( ( { offsets, normals: own }, i ) => {
+
+					if ( own || typeof smooth === 'function' ) return vertices( own ?? smooth( offsets ), 3 );
+					return smooth ? bentNormals( geometry, i ) : null;
+
+				} );
 				if ( normals.some( Boolean ) ) geometry.morphAttributes.normal = normals.map( ( own ) => own ?? new BufferAttribute( new Float32Array( n * 3 ), 3 ) );
 				geometry.boundingBox = reach( geometry, shapes.map( ( { knots } ) => knots.filter( ( { offsets } ) => offsets ).length ) );
 				geometry.boundingSphere = geometry.boundingBox.getBoundingSphere( new Sphere() );
