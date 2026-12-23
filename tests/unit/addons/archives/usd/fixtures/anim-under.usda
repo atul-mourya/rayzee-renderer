@@ -1,0 +1,30 @@
+#usda 1.0
+(
+    timeCodesPerSecond = 12
+    subLayers = [
+        @anim-deep.usda@ (offset = 3)
+    ]
+)
+
+def Xform "layered"
+{
+    float xformOp:rotateX.timeSamples = {
+        0: 0,
+        6: 90,
+    }
+    double3 xformOp:translate = (0, 0, -8)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+
+    def Mesh "tri"
+    {
+        point3f[] points = [(0, 0, 0), (0.37, 0, 0), (0, 0.37, 0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+    }
+
+    def "lent" (
+        prepend references = @anim-part.usda@ (offset = 1)
+    )
+    {
+    }
+}

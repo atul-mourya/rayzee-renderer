@@ -438,6 +438,54 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   paths its layer authors into the stage's namespace, so bindings and connections land on composed prims.
   `instanceKey()` leaves out the sites that only hold a copy's own opinions — with them every Moana tree was its own
   prototype. `release()` drops composed prims and non-root layers after each child of a top prim (one Moana element).
+- **Time** (`USDMotion.js`): `prim.timeline( name )` is the strongest layer's samples in the stage's own time codes: a
+  layer offset (`[ offset, scale ]`) is composed down sublayers and arcs, and where a layer's `timeCodesPerSecond`
+  differs its seconds are kept, counted from the layer that brings it in. `value()` is the value at the stage's start;
+  within one layer samples beat a default. Numbers and matrices blend element by element, `orient` along the arc, tokens
+  and integers hold (`typeBlend`); a blocked sample leaves the attribute as if unauthored. Samples decode when read (`LazySamples`): a film shot (270 MB, 8,120 meshes) went 3.1 → 2.3 s to read.
+  A prim whose transform or visibility changes is a real node (`Pose` → a Group), its shapes, cameras, lights and copies
+  hung below it, so a rig plays as the file nests it and copies under a moving object stay one InstancedMesh. Small
+  shapes merge per moving node. An instanceable asset with something moving inside is read copy by copy; `original()`
+  maps a copy's paths onto the first one's, so its geometry and materials are still built and stored once.
+  Keys are the samples plus what the player's own blend (position and scale straight, rotation along the arc) needs
+  to stay within `TOLERANCE` of USD's at the points between (`subdivide`, never finer than `FINEST_STEP`). A visibility
+  change keys the value before it `BLINK` of a frame early. Track values are capped at 2^26 numbers; objects past it stand
+  still, with a warning, and a scene too large to hold in memory opens still (`_tooLargeToPlay`; `animation: true` plays
+  it anyway): only a still one is built through disk. Against OpenUSD: the film shot's 343,577 points within 1e-5 at 6 times, a Blender robot 1.2e-6
+  on and between frames, 17 times of a fixture holding every case (`usdAnimation.test.js`).
+  A skew that changes over time (a turn below an uneven scale) is dropped, with a warning: the player holds none.
+  ⚠️ An object flattened to a point at the first frame is kept in object space (`hasNoArea`, GeometryExtractor): baked,
+  it could never grow back. One flattened to a plane is still baked, and stays flat.
+  ⚠️ World-space tracks per mesh, tried first, bent arcs into chords and lost a parent's shear.
+- **Skeletons** (`USDSkel.js`): bindings (`skel:skeleton`, `skel:animationSource`, joint lists, influences) are gathered
+  on the way down from the SkelRoot (`skelBindings`). A Skeleton becomes `Bone`s hung where the file has it
+  (`Motions.hang`), at its rest pose or the animation's first; a SkelAnimation's three lists become a track a joint and
+  channel that changes, skeletons playing the same one sharing the arrays. A bound mesh is a `SkinnedMesh`, or a `Mesh`
+  where only blend shapes move it, made by the reader and handed to the builder (`shape.mesh`, `shape.dress( geometry )`
+  adds the influences and morph targets, each vertex's from the USD point it came from). Each in-between is a morph
+  target of its own: the two either side of a weight share it, with keys where the weight passes one. Blend shapes
+  without `normalOffsets` bend the normals only where the mesh authors none, as those are computed ones. Points that
+  follow more than 4 joints keep the 4 strongest; shares are scaled to add up to 1; dual quaternions play as linear blending.
+  A skeleton in an instanced asset is read copy by copy, geometry shared. Such scenes are not stored as a graph.
+  Against OpenUSD: every point within 1.1e-6 for a Blender export and a scene of 9 meshes at 7 times (`usdSkel.test.js`
+  holds a smaller one). ⚠️ Between two frames a Blender export differs by up to 7e-4: `scales` are half floats, and
+  OpenUSD rounds the value between them to one too.
+  ⚠️ three's `Matrix4.decompose` says scale 1 for a matrix of determinant 0, so an object scaled to nothing showed full
+  size: place through `placeBy` (`PBRTSceneBuilder.js`). A sheared matrix is split in two nodes (`splitSkew`).
+- **Animated points** (`movingTriangles`, `USDScene.js`): a mesh whose `points` change while its faces do not is a `Mesh`
+  with a morph target a sample, the samples the in-betweens of one shape whose weight is the sample's number: the
+  skeleton reader's code plays both. Authored normals over time become normal targets (their samples join the points',
+  indices expanded at each), and a file gives them a corner (Blender does), four vertices a quad, so corners alike in
+  every sample are welded first: a 62-face-wide flag, 9,024 → 2,257 vertices. Without authored normals, or where their
+  count changes, each target's are computed. The normals blend between samples: exact on each, up to 20° off halfway
+  between two far apart. Shapes past 2^27 floats (512 MB) are not built and their mesh stands still, all its parts,
+  with a warning; meshes with the same sample times share one list of weights (samples²: 1,000 frames are 4 MB).
+  `Skeletons.reach` sets the bounding box from what the shapes reach (three.js adds every target up: 300 frames of a
+  4 m sheet read 230 m), and `OutlineHelper` draws a mesh of over 64 targets from a posed copy (three.js puts targets
+  in a texture array, 2,048 layers at most). A crate file writes equal values once, and `timeSamples` (`USDLayer.js`)
+  decodes them once: faces sampled every frame, never changing, went 22.4 → 2.4 s (50k points, 200 frames, 10 copies).
+  Against OpenUSD: every point within 9e-7 for a Blender flag and jelly cube, and ten hand-made sheets (few samples off
+  the frames, left-handed, two materials, a layer offset and scale, instances, under a turning parent) at 7 times.
 - **Translation** (`USDScene.js`) writes the pbrt builder's IR, so USD gets its instancing, budgets, merging and curves:
   meshes (fan triangulation, `leftHanded` reversed, faceVarying primvars per corner, GeomSubset materials), BasisCurves
   (`curves` shape → `tessellateCurves`, per-vertex widths, ribbons oriented by normals), gprims (a Plane's `axis` is its

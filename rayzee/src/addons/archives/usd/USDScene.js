@@ -7,7 +7,7 @@
 
 import {
 	Matrix4, Quaternion, Vector3, Euler, Color, MeshPhysicalMaterial, DoubleSide, PerspectiveCamera, OrthographicCamera,
-	RectAreaLight, DirectionalLight, PointLight, SpotLight, SRGBColorSpace, NoColorSpace, RepeatWrapping,
+	RectAreaLight, DirectionalLight, PointLight, SpotLight, NumberKeyframeTrack, ColorKeyframeTrack, SRGBColorSpace, NoColorSpace, RepeatWrapping,
 	ClampToEdgeWrapping, MirroredRepeatWrapping, BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry,
 	CapsuleGeometry, PlaneGeometry, LatheGeometry, Vector2, DataTexture, RGBAFormat, Matrix3, BufferGeometry,
 	BufferAttribute,
@@ -20,6 +20,8 @@ import { compileGraph, nodeInputs, imageSampler, bakeGraphRows, bakeMeshRows, pa
 import { timeSlicer } from '../../../Platform.js';
 import { VOLUME_LAYOUT } from '../../../scene/BufferLayout.js';
 import { MAX_VOLUME_VOXELS } from '../../../scene/Volumes.js';
+import { Motions, Pose, opBlend, refineValues, timesOf } from './USDMotion.js';
+import { Skeletons, isBound, over, skelBindings } from './USDSkel.js';
 
 const DEG = Math.PI / 180;
 const GRID = 1 / 255;
@@ -29,6 +31,10 @@ const VERTEX_COLOR_TRIANGLES = 20e6;
 const LIGHT_TYPES = new Set( [ 'RectLight', 'DiskLight', 'SphereLight', 'DistantLight', 'DomeLight', 'DomeLight_1', 'CylinderLight' ] );
 // The _1 versions (OpenUSD 24.05) give a cylinder or capsule a radius at each end.
 const GPRIMS = new Set( [ 'Sphere', 'Cube', 'Cylinder', 'Cone', 'Capsule', 'Plane', 'Cylinder_1', 'Capsule_1' ] );
+// What gives a prim its shape, animated in a simulation or by a modifier.
+const SHAPE_VALUES = [ 'points', 'widths', 'radius', 'height', 'size' ];
+const MAX_POINT_FLOATS = 2 ** 27; // half a gigabyte of shapes meshes take over time
+
 const SKIPPED = new Set( [ 'Material', 'Shader', 'NodeGraph', 'GeomSubset', 'OpenVDBAsset', 'Field3DAsset', 'SkelAnimation', 'BlendShape' ] );
 const PTEX = /\.(ptx|ptex)$/i;
 // A file name with a tile in it: UDIM's number (1001 + u + 10 v) or MaterialX's u and v counted from 1.
@@ -329,7 +335,7 @@ function emptyIR() {
 
 	return {
 		film: null, camera: null, namedMaterials: new Map(), namedTextures: new Map(), shapes: [], lights: [],
-		instances: new Map(), instanceCount: 0, skippedInstances: 0, objects: new Map(), media: new Map(),
+		instances: new Map(), movingInstances: [], movingNodes: [], animatedObjects: [], instanceCount: 0, skippedInstances: 0, objects: new Map(), media: new Map(),
 		transformTimes: { start: 0, end: 1 }, hasMotion: false, warnings: [],
 	};
 
@@ -365,30 +371,44 @@ function opMatrix( name, value ) {
 
 }
 
-function localTransform( prim ) {
+/** A prim's own transform at the stage's start and, where samples change it before the end, `at( time )`. */
+function localTransform( prim, { start, end } ) {
 
-	const matrix = new Matrix4();
-	let reset = false;
+	let ops = [], reset = false;
 	for ( const raw of prim.value( 'xformOpOrder' ) ?? [] ) {
 
 		if ( raw === '!resetXformStack!' ) {
 
 			reset = true;
-			matrix.identity();
+			ops = [];
 			continue;
 
 		}
 
 		const invert = raw.startsWith( '!invert!' );
 		const name = invert ? raw.slice( 8 ) : raw;
-		const op = opMatrix( name, prim.value( name ) );
-		if ( ! op ) continue;
-		if ( invert ) op.invert();
-		matrix.multiply( op );
+		const blend = opBlend( name.split( ':' )[ 1 ] );
+		const timeline = prim.timeline( name );
+		const moving = timeline?.varies( start, end ) ? timeline : null;
+		const at = ( time ) => {
+
+			const op = opMatrix( name, moving ? moving.at( time, blend ) : timeline ? timeline.at( start, blend ) : prim.value( name ) );
+			return op && invert ? op.invert() : op;
+
+		};
+
+		ops.push( { moving, at, still: moving ? null : at( start ) } );
 
 	}
 
-	return { matrix, reset };
+	const at = ( time ) => ops.reduce( ( m, op ) => {
+
+		const own = op.moving ? op.at( time ) : op.still;
+		return own ? m.multiply( own ) : m;
+
+	}, new Matrix4() );
+	const timelines = ops.map( ( op ) => op.moving ).filter( Boolean );
+	return { matrix: at( start ), reset, at, timelines };
 
 }
 
@@ -408,6 +428,21 @@ function primvar( prim, name ) {
 	if ( values === undefined || values === null || values.length === 0 ) return null;
 	const indices = prim.value( `${attr}:indices` );
 	return { values, interpolation: prim.propertyMeta( attr, 'interpolation' ) ?? 'constant', indices: indices?.length ? indices : null };
+
+}
+
+/** An array attribute at a time, blended between its samples. */
+const valuesOver = ( prim, name ) => over( prim, name, null ).at;
+
+/** Normals at a time, one for each of their indices where they have any. */
+function expanded( prim, name, time ) {
+
+	const values = valuesOver( prim, name )( time ), timeline = prim.timeline( `${name}:indices` );
+	const indices = timeline ? timeline.held( time ) : prim.value( `${name}:indices` );
+	if ( ! indices?.length || ! values ) return values;
+	const out = new Float32Array( indices.length * 3 );
+	for ( let i = 0; i < indices.length; i ++ ) for ( let c = 0; c < 3; c ++ ) out[ i * 3 + c ] = values[ indices[ i ] * 3 + c ];
+	return out;
 
 }
 
@@ -450,7 +485,8 @@ const bindingKey = b => b?.full ? `F|${b.full.target}|${b.full.strong}` : b?.all
 const perCorner = pv => pv && ( pv.indices || pv.interpolation === 'faceVarying' || pv.interpolation === 'uniform' || pv.interpolation === 'constant' );
 
 /** Fan triangles; a primvar that varies per face corner makes each corner a vertex of its own. */
-function triangulate( mesh, faces ) {
+/** `from`, where given, is filled with each vertex's point; it stays empty where vertices are points. */
+function triangulate( mesh, faces, from = null ) {
 
 	const { points, counts, offsets, fvi, leftHanded, normals, uv, colors } = mesh;
 	const corners = perCorner( normals ) || perCorner( uv ) || perCorner( colors?.pv );
@@ -519,6 +555,7 @@ function triangulate( mesh, faces ) {
 			P[ v * 3 ] = points[ p * 3 ];
 			P[ v * 3 + 1 ] = points[ p * 3 + 1 ];
 			P[ v * 3 + 2 ] = points[ p * 3 + 2 ];
+			if ( from ) from.push( p );
 			if ( N ) {
 
 				const e = elementAt( normals, f, c, p ) * 3;
@@ -560,8 +597,11 @@ function pointNormals( { P, index } ) {
 
 }
 
-/** `built` (triangulate) with a UDIM tile's corner as its uvs' origin; `some` of a mesh's faces keep only their vertices. */
-function atTile( built, [ u, v ], some ) {
+/**
+ * `built` (triangulate) with a UDIM tile's corner as its uvs' origin; `some` of a mesh's faces keep only their vertices,
+ * and `from` (triangulate) follows.
+ */
+function atTile( built, [ u, v ], some, from = null ) {
 
 	const { P, N, C, index } = built;
 	let count = P.length / 3, old = null;
@@ -572,6 +612,12 @@ function atTile( built, [ u, v ], some ) {
 		for ( const i of index ) if ( at[ i ] < 0 ) at[ i ] = old.push( i ) - 1;
 		count = old.length;
 		for ( let t = 0; t < index.length; t ++ ) index[ t ] = at[ index[ t ] ];
+		if ( from ) {
+
+			const was = from.splice( 0 );
+			for ( const i of old ) from.push( was.length ? was[ i ] : i );
+
+		}
 
 	}
 
@@ -593,6 +639,134 @@ function atTile( built, [ u, v ], some ) {
 	}
 
 	return { P: pick( P, 3 ), N: pick( N, 3 ), C: pick( C, 3 ), uv, index };
+
+}
+
+/**
+ * A mesh's triangles where its points move. Corners alike all along are one vertex where the file gives normals; without,
+ * they stay apart, which is what makes such a surface flat. Past `most` vertices they are left as they are, `size`
+ * Infinity.
+ *
+ * @param {Object} mesh
+ * @param {ArrayLike<number>} faces
+ * @param {{ at: function(number): Float32Array, times: number[], normalsAt: ?function(number): Float32Array }} moving
+ * @param {number} most
+ * @returns {Promise<Object>} as `triangulate`'s, and `size`, its vertices, and `knots()`, how far each is from there at
+ *   every one of `times`
+ */
+async function movingTriangles( mesh, faces, { at, times, normalsAt }, most ) {
+
+	const slice = timeSlicer();
+	const built = async ( t ) => {
+
+		const wait = slice();
+		if ( wait ) await wait;
+		return triangulate( { ...mesh, points: at( t ), normals: normalsAt ? { ...mesh.normals, values: normalsAt( t ), indices: null } : mesh.normals }, faces );
+
+	};
+
+	const first = await built( times[ 0 ] ), count = first.P.length / 3, index = first.index.slice();
+	const alike = first.N && count !== mesh.points.length / 3 ? new Hashes( count ) : null;
+	if ( alike ) {
+
+		if ( first.uv ) alike.add( first.uv, 2 );
+		if ( first.C ) alike.add( first.C, 3 );
+		for ( const t of times ) {
+
+			const { P, N } = await built( t );
+			alike.add( P, 3 );
+			alike.add( N, 3 );
+
+		}
+
+	}
+
+	const slot = new Int32Array( count ).fill( - 1 ), keep = [], known = new Map();
+	for ( let i = 0; i < index.length; i ++ ) {
+
+		const v = index[ i ];
+		if ( slot[ v ] < 0 ) {
+
+			const key = alike?.key( v );
+			const twin = alike ? known.get( key ) : undefined;
+			if ( twin === undefined && keep.length >= most ) return { ...first, size: Infinity };
+			slot[ v ] = twin ?? keep.push( v ) - 1;
+			if ( alike && twin === undefined ) known.set( key, slot[ v ] );
+
+		}
+
+		index[ i ] = slot[ v ];
+
+	}
+
+	const pick = ( values, size, base ) => {
+
+		if ( ! values ) return null;
+		const out = new Float32Array( keep.length * size );
+		for ( let i = 0; i < keep.length; i ++ ) for ( let c = 0; c < size; c ++ ) out[ i * size + c ] = values[ keep[ i ] * size + c ] - ( base?.[ i * size + c ] ?? 0 );
+		return out;
+
+	};
+
+	const P = pick( first.P, 3 ), N = pick( first.N, 3 );
+	const knots = async () => {
+
+		const out = [ { weight: 0 } ];
+		for ( let weight = 1; weight < times.length; weight ++ ) {
+
+			const then = await built( times[ weight ] );
+			out.push( { weight, offsets: pick( then.P, 3, P ), normals: normalsAt ? pick( then.N, 3, N ) : null } );
+
+		}
+
+		return out;
+
+	};
+
+	return { P, N, C: pick( first.C, 3 ), uv: pick( first.uv, 2 ), index, size: keep.length, knots };
+
+}
+
+/** Which of `times` it is at `time`, and how far to the next. */
+function frameAt( times, time ) {
+
+	const next = times.findIndex( ( t ) => t > time );
+	return next < 0 ? times.length - 1 : next === 0 ? 0 : next - 1 + ( time - times[ next - 1 ] ) / ( times[ next ] - times[ next - 1 ] );
+
+}
+
+/** A hash of what each of `count` things has been given. */
+class Hashes {
+
+	constructor( count ) {
+
+		this.a = new Uint32Array( count );
+		this.b = new Uint32Array( count ).fill( 0x9747b28c );
+
+	}
+
+	/** `size` floats each. */
+	add( values, size ) {
+
+		const { a, b } = this, bits = new Uint32Array( values.buffer, values.byteOffset, values.length );
+		for ( let i = 0; i < bits.length; i ++ ) {
+
+			const v = ( i / size ) | 0;
+			let k = Math.imul( bits[ i ], 0xcc9e2d51 );
+			k = Math.imul( k << 15 | k >>> 17, 0x1b873593 );
+			const x = a[ v ] ^ k, y = b[ v ] ^ k;
+			a[ v ] = Math.imul( x << 13 | x >>> 19, 5 ) + 0xe6546b64;
+			b[ v ] = Math.imul( y << 11 | y >>> 21, 0x38b34ae5 ) + 0xa1e38b93;
+
+		}
+
+	}
+
+	key( i ) {
+
+		return this.a[ i ] * 2 ** 21 + ( this.b[ i ] >>> 11 );
+
+	}
 
 }
 
@@ -845,7 +1019,7 @@ function thinCurves( curve, rate, salt ) {
 export class USDSceneReader {
 
 	/** `pause( prims, counting )` is awaited every 256 prims, `counting` during the counting pass. */
-	constructor( stage, { maxTriangles = Infinity, maxPlacements = Infinity, curveSteps = 2, resolveImage = async () => null, warn = () => {}, pause = null, bakes = null, keepMaterialX = false, vertexColors = true } = {} ) {
+	constructor( stage, { maxTriangles = Infinity, maxPlacements = Infinity, curveSteps = 2, resolveImage = async () => null, warn = () => {}, pause = null, bakes = null, keepMaterialX = false, vertexColors = true, animation = true } = {} ) {
 
 		this.stage = stage;
 		this.vertexColors = vertexColors;
@@ -884,6 +1058,8 @@ export class USDSceneReader {
 		this._volumes = new Map(); // by their files and fields: null where one could not be read
 		this.domes = [];
 		this.prototypes = new Map();
+		this._firstCopies = new Map(); // of instances read prim by prim: the first of each kind
+		this.copies = null; // those the prim being read lies in, innermost first
 		this._surfaces = new Map();
 		this._colored = new Map();
 		this._wrappers = new WeakMap();
@@ -900,6 +1076,18 @@ export class USDSceneReader {
 		this.dry = false;
 		this.cost = null;
 		this.volumeCount = 1;
+		this.clock = { start: stage.startTime ?? - Infinity, end: Math.max( stage.endTime ?? Infinity, stage.startTime ?? - Infinity ), rate: stage.timeCodesPerSecond };
+		// One time, wherever the samples are, plays nothing.
+		if ( ! animation ) this.clock.end = this.clock.start;
+		this.motions = new Motions( this.clock );
+		this._movers = []; // cameras, lights and what is bent: { object, motion, tracks }
+		this.skeletons = new Skeletons( this );
+		this._points = new WeakMap(); // the point each vertex of a bent mesh is, by its params
+		this._bends = new WeakMap(); // what a mesh whose points move is at each sample, by its params
+		this._tables = new Set(); // the sample times whose weights are counted already
+		this._moves = new Map(); // movingPoints' findings, by path
+		this._bent = new Set(); // the meshes given their shapes: another copy takes no room
+		this._pointFloats = 0;
 		this.placementRates = new Map();
 		this.curveRates = new Map();
 		this.fitNote = null;
@@ -923,6 +1111,7 @@ export class USDSceneReader {
 		const walked = performance.now();
 		this.shareGeometry();
 		const render = this.renderRequest();
+		this.finishMotion();
 		// A lens as pbrt's: radius focal / 2N (focal in tenths of a unit), once the render's framing is set.
 		for ( const { camera, focal, fStop, focusDistance } of this._cameraPrims.values() ) {
 
@@ -939,7 +1128,7 @@ export class USDSceneReader {
 
 		this._visited = 0;
 		const root = this.stage.pseudoRoot;
-		const top = this.stage.upAxis === 'Z' ? new Matrix4().makeRotationX( - Math.PI / 2 ) : new Matrix4();
+		const top = this.top = this.stage.upAxis === 'Z' ? new Matrix4().makeRotationX( - Math.PI / 2 ) : new Matrix4();
 		for ( const name of root.childNames() ) {
 
 			const prim = await this.stage.child( root, name );
@@ -1001,7 +1190,8 @@ export class USDSceneReader {
 
 	}
 
-	world() {
+	/** What is placed in the scene itself; `motion` (`{ pose, rel }`) moves it, or is null. */
+	world( motion = null ) {
 
 		if ( this.dry ) return { isWorld: true, shape: () => this.cost.placements ++, place: proto => this.countPrototype( proto, 1, false ), instancer: spec => this.countInstancer( spec, 1 ) };
 		return {
@@ -1009,21 +1199,24 @@ export class USDSceneReader {
 			shape: ( shape, matrix ) => {
 
 				shape.ctm = Array.from( matrix.elements );
+				if ( motion ) Object.assign( shape, { node: this.motions.node( motion.pose ), relativeCTM: Array.from( motion.rel.elements ) } );
 				this.ir.shapes.push( shape );
 
 			},
-			place: ( proto, matrix ) => this.placePrototype( proto, matrix ),
-			volume: ( volume, matrix ) => this.placeVolume( volume, matrix ),
-			instancer: ( spec, matrix ) => this.placeInstancer( spec, matrix ),
+			place: ( proto, matrix ) => this.placePrototype( proto, matrix, motion ),
+			volume: ( volume, matrix ) => this.placeVolume( volume, matrix, motion ),
+			instancer: ( spec, matrix ) => this.placeInstancer( spec, matrix, motion ),
 		};
 
 	}
 
 	collector( proto ) {
 
-		if ( this.dry ) return { isWorld: false, shape: ( _, matrix ) => proto.shapes.push( matrix ? matrix.elements.join( ',' ) : '' ), place: inner => proto.nested.push( { proto: inner } ), instancer: spec => proto.nested.push( { instancer: spec } ) };
+		const moves = () => proto.moves = true;
+		if ( this.dry ) return { isWorld: false, moves, shape: ( _, matrix ) => proto.shapes.push( matrix ? matrix.elements.join( ',' ) : '' ), place: inner => proto.nested.push( { proto: inner } ), instancer: spec => proto.nested.push( { instancer: spec } ) };
 		return {
 			isWorld: false,
+			moves,
 			shape: ( shape, matrix ) => {
 
 				shape.ctm = Array.from( matrix.elements );
@@ -1037,32 +1230,75 @@ export class USDSceneReader {
 
 	}
 
+	/** Where `prim` is, `{ matrix, motion }`, from where its parent is; `moves`, whether it does on its own. `top` stands above a reset. */
+	below( { matrix: parent, motion }, prim, top, blinks = null ) {
+
+		const { matrix: local, reset, at, timelines } = localTransform( prim, this.clock );
+		// A reset leaves every parent's transform, not the stage's turn upright.
+		const above = reset ? top : parent;
+		const matrix = new Matrix4().multiplyMatrices( above, local );
+		const moves = !! blinks || timelines.length > 0;
+		if ( moves || ( motion && reset ) ) return { matrix, moves, motion: { pose: new Pose( this.clock, { name: prim.name, above: motion, base: ! motion || reset ? above.clone() : null, local: at, timelines, visibility: blinks } ), rel: new Matrix4() } };
+		return { matrix, moves, motion: motion && { pose: motion.pose, rel: new Matrix4().multiplyMatrices( motion.rel, local ) } };
+
+	}
+
 	async visit( prim, parent, out, ctx ) {
 
 		if ( this.pause && ( ++ this._visited & 255 ) === 0 ) await this.pause( this._visited, this.dry );
 		if ( ! prim.isDefined || prim.meta( 'active' ) === false ) return;
-		if ( prim.value( 'visibility' ) === 'invisible' ) return;
+		const { start, end } = this.clock;
+		const shown = prim.timeline( 'visibility' );
+		const blinks = shown?.varies( start, end ) && ! ctx.still ? shown : null;
+		if ( ! blinks && prim.value( 'visibility' ) === 'invisible' ) return;
 		const purpose = prim.value( 'purpose' );
 		if ( purpose === 'guide' || purpose === 'proxy' ) return;
 
 		const type = prim.typeName;
 		if ( SKIPPED.has( type ) ) return;
 
-		const { matrix: local, reset } = localTransform( prim );
-		const matrix = reset ? local : new Matrix4().multiplyMatrices( parent, local );
+		const skel = ctx.skel || type === 'SkelRoot' ? skelBindings( prim, ctx.skel ) : null;
+		const moving = type === 'Mesh' && ! ctx.still && ! isBound( skel ) ? this.movingPoints( prim ) : null;
+		if ( ! this.dry && moving === null && SHAPE_VALUES.some( ( name ) => this.changes( prim, name ) ) ) this.warnOnce( 'motion:shape', 'USD objects that change shape over time are held at the first frame, unless they are meshes that keep their faces, outside a skeleton and a point instancer\'s prototypes' );
+		const bent = isBound( skel ) || moving;
+		const { matrix, motion: moved, moves } = this.below( { matrix: parent, motion: ctx.motion ?? null }, prim, out.isWorld ? this.top : new Matrix4(), blinks );
+		if ( ctx.still ) {
+
+			if ( bent && type === 'Mesh' ) this.warnOnce( 'skel:proto', 'USD characters inside a point instancer\'s prototypes stand as modelled' );
+			if ( moves || shown?.varies( start, end ) ) this.warnOnce( 'motion:proto', 'USD animation inside a point instancer\'s prototypes is held at the first frame' );
+
+		} else if ( ( moves || bent ) && ! out.isWorld ) {
+
+			// Copies that move inside are placed one by one instead (see below).
+			out.moves();
+			return;
+
+		}
+
+		if ( bent && ( GPRIMS.has( type ) || type === 'BasisCurves' ) ) this.warnOnce( 'skel:other', 'USD curves and simple shapes that follow a skeleton stand as modelled — only meshes bend' );
+		const motion = ctx.still ? null : moved;
+		if ( motion ) out = this.world( motion );
+		let copies = this.copies = ctx.copies ?? null;
 		const bindings = this.bindingsOf( prim, ctx.bindings );
 		const binding = boundMaterial( bindings );
 
 		// A Volume's children are its fields: nothing to share a prototype of (`volume` shares the voxels).
 		if ( prim.meta( 'instanceable' ) === true && type !== 'Volume' && prim.childNames().length ) {
 
-			const proto = await this.instancePrototype( prim, bindings );
-			if ( proto ) out.place( proto, matrix );
-			return;
+			const proto = await this.instancePrototype( prim, bindings, { still: ctx.still, skel } );
+			if ( proto && ! proto.moves ) out.place( proto, matrix );
+			if ( ! proto?.moves ) return;
+			// Something in it moves: read as if it were no instance, each copy's parts moving on their own.
+			if ( ! out.isWorld ) {
 
-		}
+				out.moves();
+				return;
 
-		if ( type === 'Mesh' ) await this.mesh( prim, matrix, out, binding, bindings );
+			}
+
+			copies = this.copyOf( prim, bindings, copies );
+
+		} else if ( type === 'Mesh' ) await this.mesh( prim, matrix, out, binding, bindings, { moving, skel: ctx.still || ! isBound( skel ) ? null : skel } );
 		else if ( type === 'BasisCurves' ) await this.curves( prim, matrix, out, binding );
 		else if ( GPRIMS.has( type ) ) await this.gprim( prim, matrix, out, binding );
 		else if ( type === 'PointInstancer' ) {
@@ -1072,7 +1308,7 @@ export class USDSceneReader {
 
 		} else if ( type === 'Camera' ) {
 
-			if ( out.isWorld && ! this.dry ) this.camera( prim, matrix );
+			if ( out.isWorld && ! this.dry ) this.camera( prim, matrix, motion );
 
 		} else if ( type === 'RenderSettings' ) {
 
@@ -1085,7 +1321,7 @@ export class USDSceneReader {
 		} else if ( LIGHT_TYPES.has( type ) ) {
 
 			if ( this.dry ) return;
-			if ( out.isWorld ) this.light( prim, type, matrix );
+			if ( out.isWorld ) this.light( prim, type, matrix, motion );
 			else this.warnOnce( 'protoLight', 'USD lights inside instanced prims are not placed — skipped' );
 
 		} else if ( type === 'Volume' ) {
@@ -1101,7 +1337,7 @@ export class USDSceneReader {
 		for ( const name of prim.childNames() ) {
 
 			const child = await this.stage.child( prim, name );
-			if ( child ) await this.visit( child, matrix, out, { bindings, depth: ctx.depth + 1 } );
+			if ( child ) await this.visit( child, matrix, out, { bindings, depth: ctx.depth + 1, motion, still: ctx.still, copies, skel } );
 			// A top prim's children are usually whole assets (Moana's elements): what one read is let go before the next.
 			if ( ctx.depth === 0 && out.isWorld ) this.stage.release();
 
@@ -1127,6 +1363,36 @@ export class USDSceneReader {
 
 	// ── instancing ───────────────────────────────────────────────
 
+	/** `above` with an instance read prim by prim: what lies in it is the first such copy's, by path. */
+	copyOf( prim, bindings, above ) {
+
+		const key = `${prim.instanceKey()}|${bindingKey( bindings )}`;
+		if ( ! this._firstCopies.has( key ) ) this._firstCopies.set( key, prim.path );
+		return { from: prim.path, to: this._firstCopies.get( key ), above };
+
+	}
+
+	/** A path in a copy as the first copy has it: what they share is read, built and stored once. */
+	original( path ) {
+
+		for ( let copy = this.copies; copy; copy = copy.above ) if ( path.startsWith( `${copy.from}/` ) ) path = copy.to + path.slice( copy.from.length );
+		return path;
+
+	}
+
+	/** A shape of `prim` from `make`'s params, its geometry shared with the same one of the other copies. */
+	async sharedShape( prim, type, key, make, material, share = this.copies ) {
+
+		const known = share ? this._geometries.get( key ) : null;
+		const params = known?.params ?? await make();
+		if ( ! params ) return null;
+		const shape = this.shape( prim, type, params, type === 'trianglemesh' ? await this.mtlxMeshMaterial( material, params, key ) : material );
+		if ( known ) known.shapes.push( shape );
+		else if ( share ) this._geometries.set( key, { params, shapes: [ shape ] } );
+		return shape;
+
+	}
+
 	newPrototype() {
 
 		return { name: `usd_proto_${this._protoCount ++}`, shapes: [], nested: [], registered: false };
@@ -1135,6 +1401,7 @@ export class USDSceneReader {
 
 	register( proto ) {
 
+		if ( proto.moves ) return proto;
 		if ( proto.shapes.length && ! proto.registered && ! this.dry ) {
 
 			this.ir.objects.set( proto.name, proto.shapes );
@@ -1146,19 +1413,24 @@ export class USDSceneReader {
 
 	}
 
-	async instancePrototype( prim, bindings ) {
+	async instancePrototype( prim, bindings, { still = false, skel = null } = {} ) {
 
-		const key = `instance|${prim.instanceKey()}|${bindingKey( bindings )}`;
+		const bent = skel ? `skel|${Object.entries( skel ).map( ( [ name, { path } ] ) => name + this.original( path ) )}|` : '';
+		const key = `instance|${still ? 'still|' : ''}${bent}${prim.instanceKey()}|${bindingKey( bindings )}`;
 		if ( this.prototypes.has( key ) ) return this.prototypes.get( key );
+		const { copies } = this;
 		const proto = this.newPrototype();
 		this.prototypes.set( key, proto );
 		const out = this.collector( proto );
 		for ( const name of prim.childNames() ) {
 
 			const child = await this.stage.child( prim, name );
-			if ( child ) await this.visit( child, new Matrix4(), out, { bindings, depth: Infinity } );
+			if ( child ) await this.visit( child, new Matrix4(), out, { bindings, depth: Infinity, still, skel } );
+			if ( proto.moves ) break;
 
 		}
+
+		this.copies = copies;
 
 		const result = this.register( proto );
 		this.prototypes.set( key, result );
@@ -1172,8 +1444,9 @@ export class USDSceneReader {
 	 */
 	async instancerPrototype( prim ) {
 
-		const key = `proto|${prim.path}`;
+		const key = `proto|${this.original( prim.path )}`;
 		if ( this.prototypes.has( key ) ) return this.prototypes.get( key );
+		const { copies } = this;
 		const proto = this.newPrototype();
 		this.prototypes.set( key, proto );
 		let bindings = null;
@@ -1185,14 +1458,15 @@ export class USDSceneReader {
 
 		}
 
-		await this.visit( prim, new Matrix4(), this.collector( proto ), { bindings, depth: Infinity } );
+		await this.visit( prim, new Matrix4(), this.collector( proto ), { bindings, depth: Infinity, still: true } );
+		this.copies = copies;
 		const result = this.register( proto );
 		this.prototypes.set( key, result );
 		return result;
 
 	}
 
-	addInstance( name, matrix ) {
+	addInstance( name, matrix, motion = null ) {
 
 		const ir = this.ir;
 		if ( ir.instanceCount >= this.maxPlacements ) {
@@ -1202,8 +1476,19 @@ export class USDSceneReader {
 
 		}
 
-		let list = ir.instances.get( name );
-		if ( ! list ) ir.instances.set( name, list = { name, count: 0, matrices: new Float32Array( 16 * 32 ), matricesEnd: null } );
+		// Below a moving object they are placed in its space, and move as one with it.
+		let lists = ir.instances;
+		if ( motion ) {
+
+			const { pose } = motion;
+			if ( ! pose.instances ) ir.movingInstances.push( { node: this.motions.node( pose ), instances: pose.instances = new Map() } );
+			lists = pose.instances;
+			matrix = motion.rel;
+
+		}
+
+		let list = lists.get( name );
+		if ( ! list ) lists.set( name, list = { name, count: 0, matrices: new Float32Array( 16 * 32 ), matricesEnd: null } );
 		const need = ( list.count + 1 ) * 16;
 		if ( need > list.matrices.length ) {
 
@@ -1252,21 +1537,24 @@ export class USDSceneReader {
 
 	}
 
-	placePrototype( proto, matrix ) {
+	placePrototype( proto, matrix, motion = null ) {
 
-		if ( proto.shapes.length ) this.addInstance( proto.name, matrix );
+		if ( proto.shapes.length ) this.addInstance( proto.name, matrix, motion );
 		for ( const nested of proto.nested ) {
 
 			const m = new Matrix4().multiplyMatrices( matrix, nested.matrix );
-			if ( nested.proto ) this.placePrototype( nested.proto, m );
-			else if ( nested.volume ) this.placeVolume( nested.volume, m );
-			else this.placeInstancer( nested.instancer, m );
+			const inner = motion && { pose: motion.pose, rel: new Matrix4().multiplyMatrices( motion.rel, nested.matrix ) };
+			if ( nested.proto ) this.placePrototype( nested.proto, m, inner );
+			else if ( nested.volume ) this.placeVolume( nested.volume, m, inner );
+			else this.placeInstancer( nested.instancer, m, inner );
 
 		}
 
 	}
 
-	placeVolume( volume, matrix ) {
+	placeVolume( volume, matrix, motion ) {
+
+		if ( motion ) this.warnOnce( 'motion:volume', 'USD volumes that move, or stand in something that does, are held at the first frame' );
 
 		if ( this.volumes.length >= VOLUME_LAYOUT.MAX ) {
 
@@ -1281,7 +1569,7 @@ export class USDSceneReader {
 
 	}
 
-	placeInstancer( spec, world ) {
+	placeInstancer( spec, world, motion = null ) {
 
 		const { protos, protoIndices, positions, orientations, scales, hidden, salt } = spec;
 		const rate = spec.rate;
@@ -1306,7 +1594,7 @@ export class USDSceneReader {
 			if ( scales ) s.set( scales[ i * 3 ], scales[ i * 3 + 1 ], scales[ i * 3 + 2 ] );
 			else s.set( 1, 1, 1 );
 			instance.compose( p, q, s );
-			this.placePrototype( proto, m.multiplyMatrices( world, instance ) );
+			this.placePrototype( proto, m.multiplyMatrices( world, instance ), motion && { pose: motion.pose, rel: new Matrix4().multiplyMatrices( motion.rel, instance ) } );
 
 		}
 
@@ -1346,6 +1634,7 @@ export class USDSceneReader {
 
 		}
 
+		if ( [ 'positions', 'orientations', 'scales' ].some( ( name ) => this.changes( prim, name ) ) ) this.warnOnce( 'motion:copies', 'USD point instancers whose copies move on their own are held at the first frame' );
 		const orientations = prim.value( 'orientations' );
 		const scales = prim.value( 'scales' );
 		out.instancer( {
@@ -1387,10 +1676,14 @@ export class USDSceneReader {
 	/** The same specs give the same triangles: a mesh read again under another prim shares its geometry. */
 	geometryKey( prim, { uvSet = null, ptex = false, colors = null } = {} ) {
 
-		const id = name => this.specId( prim.property( name ) );
 		const uv = ptex ? 'ptex' : uvSet ?? 'st';
-		return [ id( 'points' ), id( 'faceVertexIndices' ), id( 'faceVertexCounts' ), id( 'holeIndices' ), id( 'primvars:normals' ),
-			id( 'normals' ), uv, id( `primvars:${uv}` ), id( `primvars:${uv}:indices` ), prim.value( 'orientation' ) ?? '',
+		// Specs are read anew once the stage lets a layer go, so copies go by path.
+		if ( this.copies ) return `copy|${this.original( prim.path )}|${uv}${colors ? `|${colors.primvar}|${colors.exponent ?? ''}` : ''}`;
+		const id = name => this.specId( prim.property( name ) );
+		// Copies whose layers are offset in time stand at other samples of the same specs.
+		const at = prim.property( 'points' )?.timeSamples ? prim.timeline( 'points' ).times.slice( 0, 2 ).join() : '';
+		return [ id( 'points' ) + at, id( 'faceVertexIndices' ), id( 'faceVertexCounts' ), id( 'holeIndices' ), id( 'primvars:normals' ),
+			id( 'primvars:normals:indices' ), id( 'normals' ), uv, id( `primvars:${uv}` ), id( `primvars:${uv}:indices` ), prim.value( 'orientation' ) ?? '',
 			...( colors ? [ id( `primvars:${colors.primvar}` ), id( `primvars:${colors.primvar}:indices` ), colors.exponent ] : [] ) ].join( '|' );
 
 	}
@@ -1465,22 +1758,43 @@ export class USDSceneReader {
 		if ( tiles.size === 1 ) return [ { tile: tiles.keys().next().value, faces } ];
 		// Smooth across the tiles' borders where the builder would smooth each part alone.
 		const N = mesh.normals || perCorner( uv ) || perCorner( mesh.colors?.pv ) ? null : pointNormals( triangulate( mesh, every ) );
-		return [ ...tiles ].sort( ( a, b ) => a[ 0 ] - b[ 0 ] ).map( ( [ tile, own ] ) => ( { tile, faces: own, N } ) );
+		return [ ...tiles ].sort( ( a, b ) => a[ 0 ] - b[ 0 ] ).map( ( [ tile, own ] ) => ( { tile, faces: own, N, whole: every } ) );
 
 	}
 
 	/**
 	 * The triangles of a mesh (its `faces`, or every one) as its `look` reads them (materialFor); at a UDIM `tile`, with
-	 * that tile as their unit uv square and, where the mesh has none, the normals `N` of its points.
+	 * that tile as their unit uv square and, where the mesh has none, the normals `N` its points have among the `whole` of
+	 * its faces. `from` is filled as triangulate has it; `moving` (movingPoints) makes it a promise.
 	 */
-	meshParams( prim, { faces = null, tile = null, N = null, ...look } ) {
+	meshParams( prim, { faces = null, tile = null, N = null, whole = null, ...look }, { from = null, moving = null } = {} ) {
 
 		const mesh = this.meshData( prim, look );
 		if ( ! mesh ) return null;
 		const every = faces ?? this.meshFaces( prim, mesh.counts.length );
-		let built = look.ptex ? ptexTriangulate( mesh, every ) : triangulate( mesh, every );
+		const at = ( built, some ) => ( tile && built.uv && built.index.length ? { ...built, ...atTile( built, tileOf( tile ), some, from ) } : built );
+		if ( ! moving ) {
+
+			const built = look.ptex ? ptexTriangulate( mesh, every ) : triangulate( mesh, every, from );
+			return this.triangleParams( at( { ...built, N: built.N ?? N }, faces !== null ) );
+
+		}
+
+		const normals = N ? { values: N, interpolation: 'vertex', indices: null } : moving.bare ? null : mesh.normals;
+		const normalsAt = N ? ( t ) => pointNormals( triangulate( { ...mesh, points: moving.at( t ) }, whole ) ) : moving.normalsAt;
+		return movingTriangles( { ...mesh, normals }, every, { ...moving, normalsAt }, moving.most ).then( ( built ) => {
+
+			const params = this.triangleParams( at( built, false ) );
+			if ( params ) this._bends.set( params, built );
+			return params;
+
+		} );
+
+	}
+
+	triangleParams( built ) {
+
 		if ( built.index.length === 0 ) return null;
-		if ( tile && built.uv ) built = atTile( { ...built, N: built.N ?? N }, tileOf( tile ), faces !== null );
 		const params = { P: param( this.own( built.P ), 'point3' ), indices: param( built.index, 'integer' ) };
 		if ( built.N ) params.N = param( this.own( built.N ), 'normal' );
 		if ( built.uv ) params.uv = param( this.own( built.uv ), 'point2' );
@@ -1496,7 +1810,72 @@ export class USDSceneReader {
 
 	}
 
-	async mesh( prim, matrix, out, binding, bindings ) {
+	/** Whether that much more still fits of the shapes meshes take over time, and takes it. */
+	pointRoom( floats ) {
+
+		const fits = this._pointFloats + floats <= MAX_POINT_FLOATS;
+		if ( fits ) this._pointFloats += floats;
+		return fits;
+
+	}
+
+	/**
+	 * A mesh's points over the clip, and its normals, where it keeps its faces: see movingTriangles. Null where it cannot
+	 * be played, false where nothing moves. `bare`: its normals do not match from one time to the next, so it goes without.
+	 */
+	movingPoints( prim ) {
+
+		const path = this.original( prim.path );
+		if ( ! this._moves.has( path ) ) this._moves.set( path, this.findMoving( prim ) );
+		const found = this._moves.get( path );
+		if ( ! found ) return found;
+		const { name, turning } = found;
+		return { ...found, at: valuesOver( prim, 'points' ), normalsAt: turning ? ( t ) => expanded( prim, name, t ) : null };
+
+	}
+
+	findMoving( prim ) {
+
+		const { clock } = this, times = ( name ) => over( prim, name, clock ).times;
+		const own = times( 'points' );
+		if ( own.length < 2 ) return false;
+		if ( [ 'faceVertexCounts', 'faceVertexIndices' ].some( ( name ) => times( name ).length ) ) return null;
+		const name = prim.value( 'primvars:normals' )?.length ? 'primvars:normals' : 'normals';
+		const turns = [ ...times( name ), ...times( `${name}:indices` ) ];
+		const all = [ ...new Set( [ ...own, ...turns ] ) ].sort( ( a, b ) => a - b );
+		const at = valuesOver( prim, 'points' ), size = at( all[ 0 ] )?.length;
+		if ( ! size || all.some( ( t ) => at( t )?.length !== size ) ) return null;
+		const normals = turns.length ? expanded( prim, name, all[ 0 ] )?.length : 0;
+		const bare = turns.length > 0 && ( ! normals || all.some( ( t ) => expanded( prim, name, t )?.length !== normals ) );
+		return { times: all, points: size / 3, name, turning: turns.length > 0 && ! bare, bare };
+
+	}
+
+	/** Gives the parts of a mesh whose points move their shapes: all of them, or none (false) where they do not fit. */
+	async bend( shapes, { times } ) {
+
+		const bends = shapes.map( ( { params } ) => this._bends.get( params ) );
+		const fresh = [ ...new Set( bends ) ].filter( ( bend ) => bend && bend.shapes === undefined );
+		if ( fresh.length ) {
+
+			const floats = fresh.reduce( ( sum, { size } ) => sum + size, 0 ) * times.length * 6 + ( this._tables.has( String( times ) ) ? 0 : times.length ** 2 );
+			const fits = this.pointRoom( floats );
+			if ( fits ) this._tables.add( String( times ) );
+			else this.motions.left ++;
+			for ( const bend of fresh ) bend.shapes = fits ? [ { knots: await bend.knots(), times, at: ( t ) => frameAt( times, t ) } ] : null;
+
+		}
+
+		bends.forEach( ( bend, i ) => {
+
+			if ( bend?.shapes ) Object.assign( shapes[ i ], this.skeletons.mesh( bend, { smooth: ! shapes[ i ].params.N, keys: String( times ) } ) );
+
+		} );
+		return bends.every( ( bend ) => bend?.shapes );
+
+	}
+
+	async mesh( prim, matrix, out, binding, bindings, { skel = null, moving = null } = {} ) {
 
 		const subsets = [];
 		for ( const name of prim.childNames() ) {
@@ -1516,13 +1895,27 @@ export class USDSceneReader {
 			const holes = new Set( prim.value( 'holeIndices' ) ?? [] );
 			let triangles = 0;
 			for ( let f = 0; f < counts.length; f ++ ) if ( counts[ f ] > 2 && ! holes.has( f ) ) triangles += counts[ f ] - 2;
-			this.countGeometry( this.geometryKey( prim ), 'mesh', triangles );
+			// Every copy of a mesh that bends has triangles of its own.
+			this.countGeometry( skel || moving ? prim.path : this.geometryKey( prim ), 'mesh', triangles );
 			out.shape( null, matrix );
 			return;
 
 		}
 
-		if ( subsets.length === 0 ) {
+		if ( moving ) {
+
+			moving.most = Math.floor( ( MAX_POINT_FLOATS - this._pointFloats ) / ( moving.times.length * 6 ) );
+			if ( moving.points > moving.most && ! this._bent.has( this.geometryKey( prim ) ) ) {
+
+				this.motions.left ++;
+				moving = null;
+
+			}
+
+		}
+
+		const skin = skel && await this.skeletons.of( prim, skel, ( prim.value( 'points' )?.length ?? 0 ) / 3 );
+		if ( subsets.length === 0 && ! skin && ! moving ) {
 
 			for ( const look of await this.materialTiles( binding, prim, null ) ) {
 
@@ -1559,27 +1952,40 @@ export class USDSceneReader {
 		for ( let f = 0; f < counts.length; f ++ ) if ( ! holes.has( f ) && ! claimed.has( f ) ) rest.push( f );
 		if ( rest.length ) groups.unshift( { faces: rest, binding } );
 
+		const parts = [];
 		for ( const group of groups ) {
 
-			for ( const look of await this.materialTiles( group.binding, prim, group.faces ) ) {
+			for ( const look of await this.materialTiles( group.binding, prim, group.faces, skin || moving ? 'bent' : true ) ) {
 
-				const params = this.meshParams( prim, look );
-				const key = `${this.geometryKey( prim, look )}|${look.faces[ 0 ]}|${look.faces.length}`;
-				if ( params ) out.shape( this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( look.material, params, key ) ), matrix );
+				const { material, tile, faces } = look, from = skin ? [] : null;
+				const key = `${this.geometryKey( prim, look )}|${faces[ 0 ]}|${faces.length}${tile ? `|${tile}` : ''}${skin ? `|${skin.key}` : ''}`;
+				const shape = await this.sharedShape( prim, 'trianglemesh', key, () => this.meshParams( prim, look, { from, moving } ), material, this.copies || moving );
+				if ( ! shape ) continue;
+				if ( skin ) {
+
+					if ( from.length ) this._points.set( shape.params, from );
+					Object.assign( shape, this.skeletons.mesh( skin, { from: this._points.get( shape.params ), smooth: ! shape.params.N || !! look.N } ) );
+
+				}
+
+				parts.push( shape );
 
 			}
 
 		}
 
+		if ( moving && await this.bend( parts, moving ) ) this._bent.add( this.geometryKey( prim ) );
+		for ( const shape of parts ) out.shape( shape, matrix );
+
 	}
 
 	/** What a mesh's `faces` (null: every one) are drawn with: one material, or one a UDIM tile they lie on. */
-	async materialTiles( path, prim, faces ) {
+	async materialTiles( path, prim, faces, kind = true ) {
 
-		const one = await this.materialFor( path, prim, true );
+		const one = await this.materialFor( path, prim, kind );
 		if ( ! one.udim ) return [ { ...one, tile: null, faces } ];
 		const parts = [];
-		for ( const part of this.meshTiles( prim, faces, one ) ) parts.push( { ...await this.materialFor( path, prim, true, part.tile ), ...part } );
+		for ( const part of this.meshTiles( prim, faces, one ) ) parts.push( { ...await this.materialFor( path, prim, kind, part.tile ), ...part } );
 		return parts;
 
 	}
@@ -1604,6 +2010,14 @@ export class USDSceneReader {
 
 		}
 
+		const { material } = await this.materialFor( binding, prim );
+		const shape = await this.sharedShape( prim, 'curves', `curves|${this.original( prim.path )}`, () => this.curveParams( prim, { counts, type, basis, wrap } ), material );
+		if ( shape ) out.shape( shape, matrix );
+
+	}
+
+	curveParams( prim, { counts, type, basis, wrap } ) {
+
 		const widthName = prim.property( 'widths' ) ? 'widths' : 'primvars:widths';
 		const normalName = prim.property( 'normals' ) ? 'normals' : 'primvars:normals';
 		let curve = {
@@ -1616,7 +2030,7 @@ export class USDSceneReader {
 		if ( curve.widths?.length ) curve.widthMode ??= curve.widths.length === 1 ? 'constant' : 'vertex';
 		const rate = this.curveRates.get( prim.path ) ?? 1;
 		if ( rate < 1 ) curve = thinCurves( curve, rate, saltOf( prim.path ) );
-		if ( ! curve ) return;
+		if ( ! curve ) return null;
 
 		const params = {
 			P: param( this.own( curve.points ), 'point3' ),
@@ -1638,8 +2052,7 @@ export class USDSceneReader {
 
 		}
 
-		const { material } = await this.materialFor( binding, prim );
-		out.shape( this.shape( prim, 'curves', params, material ), matrix );
+		return params;
 
 	}
 
@@ -1702,7 +2115,7 @@ export class USDSceneReader {
 		geometry.dispose();
 		if ( this.dry ) {
 
-			this.countGeometry( `gprim|${prim.path}`, 'mesh', arrays.index.length / 3 );
+			this.countGeometry( `gprim|${this.original( prim.path )}`, 'mesh', arrays.index.length / 3 );
 			out.shape( null, matrix );
 			return;
 
@@ -1712,7 +2125,7 @@ export class USDSceneReader {
 		if ( arrays.N ) params.N = param( arrays.N, 'normal' );
 		if ( arrays.uv ) params.uv = param( arrays.uv, 'point2' );
 		const { material } = await this.materialFor( binding, prim );
-		out.shape( this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, `gprim|${prim.path}` ) ), matrix );
+		out.shape( await this.sharedShape( prim, 'trianglemesh', `gprim|${this.original( prim.path )}`, () => params, material ), matrix );
 
 	}
 
@@ -1721,10 +2134,11 @@ export class USDSceneReader {
 	/**
 	 * A prim's material, and what its geometry is read with: the uv set, whether Ptex numbers its faces, the primvar its
 	 * points take their colours from and the UDIM tiles its textures have. `faces` when the prim is a polygon mesh, which
-	 * can have all of these.
+	 * can have all of these; 'bent' for one that bends, which cannot have Ptex.
 	 */
 	async materialFor( path, prim, faces = false, tile = null ) {
 
+		if ( path ) path = this.original( path );
 		const surface = path ? await this.surface( path, tile ) : null;
 		let material = surface?.material ?? null;
 		let ptex = false, colors = null;
@@ -1742,13 +2156,14 @@ export class USDSceneReader {
 
 			if ( ! own( 'displayColor', null ) ) material = this.colored( null, [ 0.18, 0.18, 0.18 ] );
 
-		} else if ( surface.ptex && faces ) {
+		} else if ( surface.ptex && faces === true ) {
 
 			material = this.ptexMaterial( material, surface.ptex );
 			ptex = true;
 
 		} else if ( surface.perMesh ) {
 
+			if ( surface.ptex && faces === 'bent' ) this.warnOnce( 'ptex:bent', 'USD meshes that bend are not textured with Ptex — they take the colour the file gives them' );
 			if ( ! own( surface.perMesh.primvar, surface.perMesh.exponent ) ) this.warnOnce( 'nodisplay', `USD material "${path}" takes its colour from "${surface.perMesh.primvar}", which a mesh lacks — its fallback used` );
 
 		}
@@ -1918,6 +2333,7 @@ export class USDSceneReader {
 
 		}
 
+		if ( this.changes( prim, attr ) ) this.warnOnce( 'motion:material', 'USD materials that change over time are held at the first frame' );
 		const value = prim.value( attr );
 		return value === undefined ? null : { value };
 
@@ -4474,7 +4890,7 @@ export class USDSceneReader {
 
 	// ── cameras and lights ───────────────────────────────────────
 
-	camera( prim, matrix ) {
+	camera( prim, matrix, motion ) {
 
 		const authored = [ prim.value( 'horizontalAperture' ), prim.value( 'verticalAperture' ) ];
 		const [ h, v ] = [ authored[ 0 ] ?? 20.955, authored[ 1 ] ?? 15.2908 ];
@@ -4494,6 +4910,87 @@ export class USDSceneReader {
 		camera.updateMatrixWorld( true );
 		this.cameras.push( camera );
 		this._cameraPrims.set( prim.path, { camera, h, v, focal, fStop: prim.value( 'fStop' ) ?? 0, focusDistance: prim.value( 'focusDistance' ) ?? 0 } );
+		const zoom = this.changing( prim, 'focalLength' );
+		if ( [ 'focusDistance', 'fStop' ].some( ( name ) => this.changing( prim, name ) ) ) this.warnOnce( 'motion:focus', 'USD animation: a camera\'s focus and aperture are held at the first frame' );
+		if ( motion || zoom ) this._movers.push( { object: camera, motion, tracks: () => ( zoom && camera.isPerspectiveCamera ? [ this.zoomTrack( camera, zoom, focal ) ] : [] ) } );
+
+	}
+
+	/** Whether an array has samples to play: told from their times, as comparing them would read every one. */
+	changes( prim, name ) {
+
+		const { start, end } = this.clock;
+		return end > start && ( prim.timeline( name )?.times.filter( ( t ) => t >= start && t <= end ).length ?? 0 ) > 1;
+
+	}
+
+	/** An attribute's samples where they change something between the stage's start and end, else null. */
+	changing( prim, ...names ) {
+
+		for ( const name of names ) {
+
+			const timeline = prim.timeline( name );
+			if ( timeline ) return timeline.varies( this.clock.start, this.clock.end ) ? timeline : null;
+
+		}
+
+		return null;
+
+	}
+
+	// The view's angle through the aperture it was framed with, whichever way the picture's shape cut it.
+	zoomTrack( camera, zoom, focal ) {
+
+		const half = Math.tan( camera.fov * DEG / 2 ) * focal;
+		return this.track( NumberKeyframeTrack, `${camera.uuid}.fov`, [ zoom ], ( t ) => [ 2 * Math.atan( half / ( zoom.at( t ) ?? 50 ) ) / DEG ] );
+
+	}
+
+	/** A keyframe track of `values( time )` at the samples of `timelines`, its times made seconds with the motions'. */
+	track( Track, name, timelines, values ) {
+
+		const keys = this.keys( timelines, values );
+		return () => new Track( name, ...keys() );
+
+	}
+
+	/** What `track` plays, made once: `() => [ times in seconds, values ]`. */
+	keys( timelines, values ) {
+
+		const { start, end, rate } = this.clock;
+		const times = refineValues( [ ...new Set( timesOf( timelines ).map( ( t ) => Math.min( Math.max( t, start ), end ) ) ) ], values, rate );
+		const keyed = this.motions.add( { times } );
+		let made = null;
+		return () => {
+
+			if ( made ) return made;
+			const first = values( times[ 0 ] ), all = new Float32Array( times.length * first.length );
+			times.forEach( ( t, i ) => all.set( values( t ), i * first.length ) );
+			return ( made = [ Array.from( keyed.times ), all ] );
+
+		};
+
+	}
+
+	/** `object` plays the tracks `tracks()` makes, once the clip's times are known. */
+	mover( object, tracks, motion = null ) {
+
+		this._movers.push( { object, motion, tracks } );
+
+	}
+
+	/** Every motion's times as seconds, and the scene's clip where anything moves. */
+	finishMotion() {
+
+		const movers = this._movers.map( ( { object, motion, tracks } ) => ( { object, motion: motion && this.motions.of( motion ), tracks: tracks() } ) );
+		for ( const pose of this.motions.poses ) movers.push( { object: pose.mover, motion: this.motions.of( { pose } ), tracks: [] } );
+		if ( this.motions.slants ) this.warn( 'USD animation: an object is slanted by a turn that changes over time — it plays without the slant' );
+		this.ir.movingNodes = this.motions.nodes;
+		if ( this.motions.left ) this.warn( `USD animation: ${this.motions.left.toLocaleString()} moving object(s) past what fits in memory held at the first frame` );
+		const clip = this.motions.finish( this.stage.defaultPrim || 'Animation' );
+		if ( ! clip ) return;
+		this.ir.animation = clip;
+		this.ir.animatedObjects = movers.map( ( { object, motion, tracks } ) => ( { object, motion, tracks: tracks.map( ( make ) => make() ) } ) );
 
 	}
 
@@ -4626,7 +5123,7 @@ export class USDSceneReader {
 			for ( let i = shared; i < path.length; i ++ ) {
 
 				const prim = await this.stage.primAt( `/${path.slice( 0, i + 1 ).join( '/' )}` );
-				const { matrix: local, reset } = prim ? localTransform( prim ) : { matrix: new Matrix4() };
+				const { matrix: local, reset } = prim ? localTransform( prim, this.clock ) : { matrix: new Matrix4() };
 				matrix = reset ? local : matrix.multiply( local );
 
 			}
@@ -4698,11 +5195,19 @@ export class USDSceneReader {
 
 	}
 
-	light( prim, type, matrix ) {
+	light( prim, type, matrix, motion ) {
 
 		const read = ( name, fallback ) => prim.value( `inputs:${name}` ) ?? prim.value( name ) ?? fallback;
 		const color = read( 'color', [ 1, 1, 1 ] );
-		const radiance = read( 'intensity', type === 'DistantLight' ? 50000 : 1 ) * 2 ** read( 'exposure', 0 );
+		const [ hue, dimmer, stops ] = [ 'color', 'intensity', 'exposure' ].map( ( name ) => this.changing( prim, `inputs:${name}`, name ) );
+		const [ intensity, exposure ] = [ read( 'intensity', type === 'DistantLight' ? 50000 : 1 ), read( 'exposure', 0 ) ];
+		const level = ( t ) => ( dimmer?.at( t ) ?? intensity ) * 2 ** ( stops?.at( t ) ?? exposure );
+		const colorAt = ( t ) => hue?.at( t ) ?? color;
+		const { start, end } = this.clock;
+		const over = [ hue, dimmer, stops ].filter( Boolean );
+		// Built at its brightest: a light may start dark.
+		const times = [ start, ...timesOf( over ).map( ( t ) => Math.min( Math.max( t, start ), end ) ) ];
+		const radiance = type.startsWith( 'DomeLight' ) ? level( start ) : Math.max( ...times.map( level ) );
 		// UsdLux: the colour times a blackbody's of luminance 1, 1000–10000 K.
 		const temperature = read( 'enableColorTemperature', false ) ? Math.min( Math.max( read( 'colorTemperature', 6500 ), 1000 ), 10000 ) : null;
 		if ( prim.propertyNames().some( name => name.startsWith( 'collection:lightLink' ) || name.startsWith( 'collection:shadowLink' ) ) && ! type.startsWith( 'DomeLight' ) ) {
@@ -4787,10 +5292,13 @@ export class USDSceneReader {
 
 		}
 
-		const peak = Math.max( color[ 0 ], color[ 1 ], color[ 2 ] );
-		if ( ! ( peak > 0 ) || ! ( radiance > 0 ) ) return;
-		light.color.setRGB( color[ 0 ] / peak, color[ 1 ] / peak, color[ 2 ] / peak );
-		light.intensity *= peak;
+		const peakAt = ( t ) => Math.max( ...colorAt( t ) );
+		if ( ! times.some( ( t ) => peakAt( t ) * level( t ) > 0 ) ) return;
+		const unit = light.intensity / radiance;
+		const strength = ( t ) => unit * level( t ) * peakAt( t );
+		const tint = ( t ) => Array.from( colorAt( t ), ( c ) => ( peakAt( t ) > 0 ? c / peakAt( t ) : 1 ) );
+		light.color.setRGB( ...tint( start ) );
+		light.intensity = strength( start );
 		light.name = prim.name;
 		// The engine's own light temperature (LightSerializer), so it stays apart from the colour and editable.
 		if ( temperature !== null ) Object.assign( light.userData, { useTemperature: true, temperature } );
@@ -4804,6 +5312,10 @@ export class USDSceneReader {
 		}
 
 		this.lights.push( light );
+		if ( motion || over.length ) this._movers.push( { object: light, motion, tracks: () => [
+			...( over.length ? [ this.track( NumberKeyframeTrack, `${light.uuid}.intensity`, over, ( t ) => [ strength( t ) ] ) ] : [] ),
+			...( hue ? [ this.track( ColorKeyframeTrack, `${light.uuid}.color`, [ hue ], tint ) ] : [] ),
+		] } );
 
 	}
 

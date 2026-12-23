@@ -3,7 +3,7 @@
  * variant sets and properties. Values stay as authored; numeric arrays become typed arrays.
  */
 
-import { Layer, Ref } from './USDLayer.js';
+import { Layer, Ref, SAME_TIME } from './USDLayer.js';
 
 const LIST_OPS = new Set( [ 'prepend', 'append', 'add', 'delete', 'reorder' ] );
 const SPECIFIERS = new Set( [ 'def', 'over', 'class' ] );
@@ -87,19 +87,23 @@ class Reader {
 
 	}
 
-	/** A layer offset after a reference or sublayer, `( offset = 10; scale = 2 )`, which nothing here applies. */
-	skipLayerOffset() {
+	/** A layer offset after a reference or sublayer, `( offset = 10; scale = 2 )`, as `[ offset, scale ]`. */
+	layerOffset() {
 
 		const save = this.i;
-		if ( this.peek() !== 40 ) return;
+		if ( this.peek() !== 40 ) return SAME_TIME;
 		this.i ++;
 		const word = this.peekIdent();
 		this.i = save;
-		if ( word !== 'offset' && word !== 'scale' ) return;
+		if ( word !== 'offset' && word !== 'scale' ) return SAME_TIME;
 		this.skip();
+		const from = this.i;
 		const end = this.s.indexOf( ')', this.i );
 		if ( end < 0 ) this.fail( 'unterminated layer offset' );
 		this.i = end + 1;
+		const text = this.s.slice( from, end );
+		const number = ( key, fallback ) => Number( new RegExp( `\\b${key}\\s*=\\s*([^;\\s]+)` ).exec( text )?.[ 1 ] ?? fallback );
+		return [ number( 'offset', 0 ), number( 'scale', 1 ) ];
 
 	}
 
@@ -285,7 +289,7 @@ class Reader {
 
 			const asset = this.asset();
 			const value = this.peek() === 60 ? new Ref( asset, this.path() ) : new Asset( asset );
-			this.skipLayerOffset();
+			value.time = this.layerOffset();
 			return value;
 
 		}
@@ -293,7 +297,7 @@ class Reader {
 		if ( c === 60 ) {
 
 			const value = new Path( this.path() );
-			this.skipLayerOffset();
+			value.time = this.layerOffset();
 			return value;
 
 		}
@@ -373,8 +377,8 @@ function refsOf( value ) {
 	for ( const item of items ) {
 
 		if ( item instanceof Ref ) out.push( item );
-		else if ( item instanceof Asset ) out.push( new Ref( item.asset, '' ) );
-		else if ( item instanceof Path ) out.push( new Ref( '', item.path ) );
+		else if ( item instanceof Asset ) out.push( new Ref( item.asset, '', item.time ) );
+		else if ( item instanceof Path ) out.push( new Ref( '', item.path, item.time ) );
 
 	}
 
@@ -480,8 +484,13 @@ class TextParser extends Reader {
 
 		if ( this.peek() === 40 ) this.metadata( ( key, op, value ) => {
 
-			if ( key === 'subLayers' ) layer.meta.subLayers = refsOf( value ).map( r => r.asset );
-			else layer.meta[ key ] = plain( value );
+			if ( key === 'subLayers' ) {
+
+				const refs = refsOf( value );
+				layer.meta.subLayers = refs.map( r => r.asset );
+				layer.meta.subLayerOffsets = refs.map( r => r.time );
+
+			} else layer.meta[ key ] = plain( value );
 
 		}, doc => {
 

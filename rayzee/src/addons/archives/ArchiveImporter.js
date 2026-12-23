@@ -30,6 +30,7 @@ import { withHostWorker, getPlatform, nextTask, timeSlicer } from '../../Platfor
 import { platformImageFromBytes, platformImagePlaceholder, imageHeaderSize, IMAGE_HEADER_BYTES } from '../../loaders/PlatformImageLoader.js';
 import { setImageReader } from '../../materials/TextureCreator.js';
 import { straightBitmap } from '../../materials/UnpremultipliedPixels.js';
+import { SAFE_SCENE_BYTES, estimateSceneBytes } from '../../memory/HostMemory.js';
 import { updateLoading } from '../../EngineEvents.js';
 import { createLogger } from '../../Logger.js';
 import { frameRuns } from '../../loaders/FrameSequence.js';
@@ -598,6 +599,21 @@ export class ArchiveImporter {
 	_replayImageFailures( stored ) {
 
 		for ( const { where, message } of stored?.imageFailures ?? [] ) this.loader._reportImageFailure( where, new Error( message ) );
+
+	}
+
+	/** Past the in-memory line a scene is built through disk, which only a still one can be. @private */
+	_tooLargeToPlay( group, { triangleCount, placementCount } ) {
+
+		const arrays = new Set();
+		group.traverse( ( { geometry } ) => {
+
+			if ( geometry?.index ) arrays.add( geometry.index.array );
+			for ( const name in geometry?.attributes ) arrays.add( geometry.attributes[ name ].array );
+
+		} );
+		const geometryBytes = [ ...arrays ].reduce( ( sum, array ) => sum + ( array?.byteLength ?? 0 ), 0 );
+		return estimateSceneBytes( { triangles: triangleCount, placements: placementCount, geometryBytes } ).total > SAFE_SCENE_BYTES;
 
 	}
 
@@ -1238,7 +1254,7 @@ export class ArchiveImporter {
 		const shape = {
 			maxTriangles: options.maxTriangles, maxPlacements: options.maxPlacements, mergeShapesAbove: options.mergeShapesAbove,
 			curveSteps: options.curveSteps, curveSides: options.curveSides, curveTolerance: options.curveTolerance, ptexMemory: options.ptexMemory,
-			vertexColors: options.vertexColors,
+			vertexColors: options.vertexColors, animation: options.animation,
 		};
 		const graphKey = source?.archiveId
 			? this.loader._keyed( `usd:${SCENE_GRAPH_FORMAT}.${PBRT_BUILD_REVISION}.${USD_BUILD_REVISION}:${VERSION}`, `${source.archiveId}|${entryPath}|${[ ...chosen ].sort().join( ',' )}|${JSON.stringify( shape )}` )
@@ -1285,7 +1301,7 @@ export class ArchiveImporter {
 
 			},
 			curveSteps: options.curveSteps, curveSides: options.curveSides, curveTolerance: options.curveTolerance,
-			ptexMemory: options.ptexMemory,
+			ptexMemory: options.ptexMemory, animation: options.animation,
 		} );
 		if ( ! stored ) built.imageFailures = failures;
 		this.loader._throwDeferred();
@@ -1330,7 +1346,14 @@ export class ArchiveImporter {
 		}
 
 		this.loader.targetModel = group;
-		this.loader.animations = [];
+		this.loader.animations = built.animations ?? [];
+		if ( this.loader.animations.length && options.animation !== true && this._tooLargeToPlay( group, built ) ) {
+
+			this.loader.animations = [];
+			this.loader._issues?.record( ISSUE_CODES.SCENE_MEMORY_BUDGET, 'the USD scene is too large to play: it opens still at its first frame', { triangleCount, placementCount }, ISSUE_SEVERITY.WARNING );
+
+		}
+
 		// Without a dome light the current environment stays: USD assets are usually lit by whatever views them.
 		this.loader.sceneMetadata = environment?.texture || render ? {
 			...( environment?.texture ? { environment: { rotation: environment.rotation, intensity: environment.intensity } } : {} ),

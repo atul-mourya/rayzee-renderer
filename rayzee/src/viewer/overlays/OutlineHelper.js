@@ -1,7 +1,12 @@
 import { outline } from 'three/addons/tsl/display/OutlineNode.js';
 import { MeshBasicNodeMaterial, QuadMesh } from 'three/webgpu';
-import { AddEquation, Color, CustomBlending, OneFactor } from 'three';
+import { AddEquation, BufferAttribute, BufferGeometry, Color, CustomBlending, OneFactor } from 'three';
 import { uniform, vec4 } from 'three/tsl';
+import { posedAttributes } from '../../scene/MeshPose.js';
+
+// three.js puts every morph target of a mesh it draws in a texture layer (2048 at most), selected or not. Past this many (a
+// cloth's clip has one a frame) the mesh is drawn from a copy posed on the CPU.
+const MAX_MORPH_TARGETS = 64;
 
 /**
  * OutlineHelper — Renders selection outlines as a post-pipeline overlay.
@@ -30,6 +35,7 @@ export class OutlineHelper {
 		this._enabled = true;
 		this._scene = scene;
 		this._camera = camera;
+		this._posed = new Map(); // mesh → { geometry, weights }: what it is drawn from
 		this._build( [] );
 
 	}
@@ -87,6 +93,42 @@ export class OutlineHelper {
 	setSelectedObjects( objects ) {
 
 		this._outlineNode.selectedObjects = objects;
+		const known = this._posed;
+		this._posed = new Map();
+		if ( objects.length ) this._scene.traverse( ( mesh ) => {
+
+			if ( ! mesh.isMesh || mesh.isSkinnedMesh || ! ( mesh.geometry.morphAttributes.position?.length > MAX_MORPH_TARGETS ) ) return;
+			this._posed.set( mesh, known.get( mesh ) ?? { geometry: null, weights: null } );
+			known.delete( mesh );
+
+		} );
+		for ( const { geometry } of known.values() ) geometry?.dispose();
+
+	}
+
+	/** `mesh`'s geometry as it is posed now, without its morph targets. @private */
+	_poseOf( mesh, copy ) {
+
+		const { geometry, morphTargetInfluences: weights } = mesh;
+		if ( ! copy.geometry ) {
+
+			copy.geometry = new BufferGeometry().setIndex( geometry.index );
+			copy.geometry.groups = geometry.groups;
+			copy.geometry.boundingSphere = geometry.boundingSphere;
+			copy.geometry.setAttribute( 'position', new BufferAttribute( new Float32Array( geometry.attributes.position.count * 3 ), 3 ) );
+
+		}
+
+		if ( ! copy.weights || weights.some( ( w, i ) => w !== copy.weights[ i ] ) ) {
+
+			const { position } = copy.geometry.attributes, from = posedAttributes( mesh, false )?.position ?? geometry.attributes.position;
+			for ( let i = 0; i < position.count; i ++ ) position.setXYZ( i, from.getX( i ), from.getY( i ), from.getZ( i ) );
+			position.needsUpdate = true;
+			copy.weights = weights.slice();
+
+		}
+
+		return copy.geometry;
 
 	}
 
@@ -121,7 +163,18 @@ export class OutlineHelper {
 		const prevAutoClear = renderer.autoClear;
 		renderer.autoClear = false;
 		renderer.setRenderTarget( null );
-		this._quad.render( renderer );
+		const own = [ ...this._posed.keys() ].map( ( mesh ) => mesh.geometry );
+		for ( const [ mesh, copy ] of this._posed ) mesh.geometry = this._poseOf( mesh, copy );
+		try {
+
+			this._quad.render( renderer );
+
+		} finally {
+
+			[ ...this._posed.keys() ].forEach( ( mesh, i ) => ( mesh.geometry = own[ i ] ) );
+
+		}
+
 		renderer.autoClear = prevAutoClear;
 
 	}
@@ -141,6 +194,8 @@ export class OutlineHelper {
 	dispose() {
 
 		this._enabled = false;
+		for ( const { geometry } of this._posed.values() ) geometry?.dispose();
+		this._posed.clear();
 		this._outlineNode?.dispose();
 		this._material?.dispose();
 		// QuadMesh extends Mesh — no dispose method on the mesh itself;

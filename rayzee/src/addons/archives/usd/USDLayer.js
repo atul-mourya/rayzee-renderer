@@ -5,12 +5,17 @@
  */
 
 /** A reference or payload: `@asset@<path>`; `asset` is empty for one inside the same layer stack. */
+/** A layer offset, `[ offset, scale ]`: the referring layer's time is offset + scale × the referred one's. */
+export const SAME_TIME = Object.freeze( [ 0, 1 ] );
+export const composeTimes = ( a, b ) => ( a === SAME_TIME ? b : b === SAME_TIME ? a : [ a[ 0 ] + a[ 1 ] * b[ 0 ], a[ 1 ] * b[ 1 ] ] );
+
 export class Ref {
 
-	constructor( asset, path ) {
+	constructor( asset, path, time = SAME_TIME ) {
 
 		this.asset = asset;
 		this.path = path;
+		this.time = time;
 
 	}
 
@@ -811,10 +816,9 @@ export class Crate {
 
 		const asset = this.string();
 		const path = this.path( this.u32() );
-		this.f64();
-		this.f64();
+		const time = [ this.f64(), this.f64() ];
 		this.dictionary();
-		return new Ref( asset, path === '/' ? '' : path );
+		return new Ref( asset, path === '/' ? '' : path, time );
 
 	}
 
@@ -822,14 +826,8 @@ export class Crate {
 
 		const asset = this.string();
 		const path = this.path( this.u32() );
-		if ( ! this.older( 0, 8 ) ) {
-
-			this.f64();
-			this.f64();
-
-		}
-
-		return new Ref( asset, path === '/' ? '' : path );
+		const time = this.older( 0, 8 ) ? SAME_TIME : [ this.f64(), this.f64() ];
+		return new Ref( asset, path === '/' ? '' : path, time );
 
 	}
 
@@ -1010,8 +1008,56 @@ export class Crate {
 		const reps = [];
 		for ( let n = this.u64(); n > 0; n -- ) reps.push( [ this.u32(), this.u32() ] );
 		this.pos = save;
-		const values = reps.map( ( [ lo, hi ] ) => this.value( lo, hi ) );
-		return new Map( Array.from( this.value( ...times ) ?? [], ( t, i ) => [ t, values[ i ] ] ) );
+		// A file writes equal values once: a topology sampled every frame is one array, not one a frame.
+		let last = [], value;
+		return new LazySamples( this.value( ...times ) ?? [], i => {
+
+			const rep = reps[ i ];
+			if ( rep[ 0 ] !== last[ 0 ] || rep[ 1 ] !== last[ 1 ] ) [ last, value ] = [ rep, this.value( ...rep ) ];
+			return value;
+
+		} );
+
+	}
+
+}
+
+/** Time samples by time, each decoded when read: a mesh cache's hundreds of frames are mostly never asked for. */
+class LazySamples extends Map {
+
+	constructor( times, read ) {
+
+		super();
+		Array.from( times ).forEach( ( t, i ) => super.set( t, i ) );
+		this._read = read;
+		this._last = - 1;
+		this._value = undefined;
+
+	}
+
+	get( time ) {
+
+		const i = super.get( time );
+		if ( i !== undefined && i !== this._last ) [ this._last, this._value ] = [ i, this._read( i ) ];
+		return i === undefined ? undefined : this._value;
+
+	}
+
+	* entries() {
+
+		for ( const time of this.keys() ) yield [ time, this.get( time ) ];
+
+	}
+
+	* values() {
+
+		for ( const time of this.keys() ) yield this.get( time );
+
+	}
+
+	[ Symbol.iterator ]() {
+
+		return this.entries();
 
 	}
 

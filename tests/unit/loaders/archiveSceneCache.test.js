@@ -172,7 +172,7 @@ function engineFor( loader ) {
 
 }
 
-const loadInto = ( app, folder ) => app._loadWithSceneRebuild( () => app.assetLoader.loadFolder( folder ), {} );
+const loadInto = ( app, folder, options ) => app._loadWithSceneRebuild( () => app.assetLoader.loadFolder( folder, options ), {} );
 
 describe( 'the archive scene cache across a load', () => {
 
@@ -251,6 +251,40 @@ describe( 'the archive scene cache across a load', () => {
 		await loadInto( app, scene() );
 		expect( writes ).toHaveLength( 1 );
 		expect( recorded.filter( ( r ) => r.code === 'texture.build_failed' ) ).toEqual( cold );
+
+	} );
+
+	it( 'opens an animated USD scene still where it is too large to play, unless told to play it', async () => {
+
+		loader.registerFormat( usdFormat );
+		const recorded = [];
+		loader._issues = { record: ( code, message, detail, severity ) => recorded.push( [ code, severity ] ), warn() {} };
+		const app = engineFor( loader );
+		const moving = `#usda 1.0\n( startTimeCode = 0\nendTimeCode = 24 )\ndef Mesh "m" { point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]
+			double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 24: (6, 0, 0) }\nuniform token[] xformOpOrder = ["xformOp:translate"] }`;
+		const open = options => loadInto( app, localFolder( { files: [ { path: 'Moving/a.usda', file: new File( [ moving ], 'a.usda', { lastModified: 1 } ) } ] } ), options );
+
+		await open();
+		expect( loader.animations ).toHaveLength( 1 );
+		const importer = new ArchiveImporter( loader );
+		const mesh = { geometry: { index: null, attributes: { position: { array: new Float32Array( 9 ) } } } };
+		const size = millions => importer._tooLargeToPlay( { traverse: visit => visit( mesh ) }, { triangleCount: millions * 1e6, placementCount: 1 } );
+		expect( [ size( 6 ), size( 60 ) ] ).toEqual( [ false, true ] );
+
+		const large = vi.spyOn( ArchiveImporter.prototype, '_tooLargeToPlay' ).mockReturnValue( true );
+		try {
+
+			await open();
+			expect( loader.animations ).toEqual( [] );
+			expect( recorded ).toEqual( [[ 'scene.memory_budget', 'warning' ]] );
+			await open( { animation: true } );
+			expect( loader.animations ).toHaveLength( 1 );
+
+		} finally {
+
+			large.mockRestore();
+
+		}
 
 	} );
 

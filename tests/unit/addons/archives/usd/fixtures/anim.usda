@@ -1,0 +1,268 @@
+#usda 1.0
+(
+    upAxis = "Z"
+    metersPerUnit = 1
+    timeCodesPerSecond = 24
+    startTimeCode = 1
+    endTimeCode = 25
+    subLayers = [
+        @anim-under.usda@ (offset = 2; scale = 1.5)
+    ]
+)
+
+def Xform "spinner"
+{
+    float xformOp:rotateY.timeSamples = {
+        1: 0,
+        25: 720,
+    }
+    uniform token[] xformOpOrder = ["xformOp:rotateY"]
+
+    def Xform "arm"
+    {
+        double3 xformOp:translate = (3, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Mesh "tri"
+        {
+            point3f[] points = [(0, 0, 0), (0.11, 0, 0), (0, 0.11, 0)]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+        }
+
+        def Xform "slider"
+        {
+            double3 xformOp:translate.timeSamples = {
+                4.5: (0, 0, 0),
+                9: (0, 1, 0),
+                20: (0, 1, 2),
+            }
+            float3 xformOp:rotateXYZ.timeSamples = {
+                1: (0, 0, 0),
+                25: (90, 45, 200),
+            }
+            float3 xformOp:scale.timeSamples = {
+                1: (1, 1, 1),
+                25: (2, 2, 2),
+            }
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+
+            def Mesh "tri"
+            {
+                point3f[] points = [(0, 0, 0), (0.13, 0, 0), (0, 0.13, 0)]
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+            }
+        }
+
+        def Xform "free"
+        {
+            double3 xformOp:translate = (0, 9, 0)
+            uniform token[] xformOpOrder = ["!resetXformStack!", "xformOp:translate"]
+
+            def Mesh "tri"
+            {
+                point3f[] points = [(0, 0, 0), (0.17, 0, 0), (0, 0.17, 0)]
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+            }
+        }
+    }
+}
+
+def Xform "blinker"
+{
+    token visibility.timeSamples = {
+        1: "inherited",
+        10: "invisible",
+        18: "inherited",
+    }
+    double3 xformOp:translate = (0, 0, 5)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "tri"
+    {
+        point3f[] points = [(0, 0, 0), (0.19, 0, 0), (0, 0.19, 0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+    }
+
+    def Xform "late"
+    {
+        token visibility.timeSamples = {
+            1: "invisible",
+            7: "inherited",
+        }
+
+        def Mesh "tri"
+        {
+            point3f[] points = [(0, 0, 0), (0.23, 0, 0), (0, 0.23, 0)]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+        }
+    }
+}
+
+def Xform "keyed"
+{
+    matrix4d xformOp:transform.timeSamples = {
+        1: ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, -4, 1) ),
+        25: ( (0, 1, 0, 0), (-1, 0, 0, 0), (0, 0, 1, 0), (2, 0, -4, 1) ),
+    }
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+
+    def Mesh "tri"
+    {
+        point3f[] points = [(0, 0, 0), (0.29, 0, 0), (0, 0.29, 0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+    }
+}
+
+def Xform "turned"
+{
+    quatf xformOp:orient.timeSamples = {
+        1: (1, 0, 0, 0),
+        13: (0.7071068, 0.7071068, 0, 0),
+        25: (0.5, 0.5, 0.5, 0.5),
+    }
+    double3 xformOp:translate = (-6, 0, 0)
+    double3 xformOp:translate:pivot.timeSamples = {
+        1: (0, 0, 0),
+        25: (0, 1, 0),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:translate:pivot", "xformOp:orient", "!invert!xformOp:translate:pivot"]
+
+    def Mesh "tri"
+    {
+        point3f[] points = [(0, 0, 0), (0.43, 0, 0), (0, 0.43, 0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+    }
+}
+
+class Xform "still"
+{
+    def Mesh "tri"
+    {
+        point3f[] points = [(0, 0, 0), (0.47, 0, 0), (0, 0.47, 0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+    }
+
+    def Xform "inner"
+    {
+        double3 xformOp:translate = (0.5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Mesh "tri"
+        {
+            point3f[] points = [(0, 0, 0), (0.53, 0, 0), (0, 0.53, 0)]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+        }
+    }
+}
+
+class Xform "moving"
+{
+    def Xform "bob"
+    {
+        double3 xformOp:translate.timeSamples = {
+            1: (0, 0, 0),
+            13: (0, 0, 1),
+            25: (0, 0, 0),
+        }
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Mesh "tri"
+        {
+            point3f[] points = [(0, 0, 0), (0.59, 0, 0), (0, 0.59, 0)]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+        }
+
+        def "copy" (
+            instanceable = true
+            prepend inherits = </still>
+        )
+        {
+        }
+    }
+}
+
+def Xform "copy0" (
+    instanceable = true
+    prepend inherits = </still>
+)
+{
+    double3 xformOp:translate.timeSamples = {
+        1: (10, 0, 0),
+        25: (10, 5, 0),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "copy1" (
+    instanceable = true
+    prepend inherits = </still>
+)
+{
+    double3 xformOp:translate = (12, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "copy2" (
+    instanceable = true
+    prepend inherits = </moving>
+)
+{
+    double3 xformOp:translate.timeSamples = {
+        1: (14, 0, 0),
+        25: (14, 5, 0),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "copy3" (
+    instanceable = true
+    prepend inherits = </moving>
+)
+{
+    double3 xformOp:translate = (16, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "rig"
+{
+    double3 xformOp:translate.timeSamples = {
+        1: (0, -10, 2),
+        25: (4, -10, 2),
+    }
+    float3 xformOp:rotateXYZ = (90, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+    def Camera "cam"
+    {
+        float focalLength.timeSamples = {
+            1: 35,
+            25: 70,
+        }
+        float horizontalAperture = 36
+        float verticalAperture = 24
+    }
+
+    def SphereLight "lamp"
+    {
+        float inputs:intensity.timeSamples = {
+            1: 0,
+            13: 10,
+            25: 5,
+        }
+        color3f inputs:color.timeSamples = {
+            1: (1, 1, 1),
+            25: (1, 0.5, 0.25),
+        }
+        float inputs:radius = 0.5
+    }
+}

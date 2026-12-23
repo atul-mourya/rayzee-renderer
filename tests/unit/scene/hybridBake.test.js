@@ -93,4 +93,27 @@ describe( 'hybrid geometry storage', () => {
 
 	} );
 
+	it( 'keeps in object space what is scaled to nothing, so it can grow, and bakes what is only flat', () => {
+
+		const at = ( ...scale ) => {
+
+			const mesh = new Mesh( new BoxGeometry( 1, 1, 1 ), new MeshStandardMaterial() );
+			mesh.scale.set( ...scale );
+			mesh.rotation.set( 0.3, 0.7, 0.2 );
+			return mesh;
+
+		};
+
+		const meshes = [ at( 0, 0, 0 ), at( 0, 2, 0 ), at( 1, 0, 1 ), at( 1e-3, 1e-3, 1e-3 ), at( 1, 1e-4, 1 ) ];
+		const glowing = at( 0, 0, 0 );
+		glowing.material.emissive.set( 0xffffff );
+		const group = new Group().add( ...meshes, glowing );
+		group.updateMatrixWorld( true );
+		const extractor = new GeometryExtractor();
+		const data = extractor.extract( group );
+		expect( [ 0, 1, 2, 3, 4, 5 ].map( m => data.bakeInverse.has( m ) ) ).toEqual( [ false, false, true, true, true, false ] );
+		near( firstStoredVertex( extractor, data, 0 ), firstVertex( meshes[ 0 ], false ) );
+
+	} );
+
 } );

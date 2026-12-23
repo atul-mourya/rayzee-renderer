@@ -333,6 +333,22 @@ function missingUV( geometry, positions ) {
 
 const meshTriangles = ( g ) => Math.ceil( ( g.index ? g.index.count : ( g.attributes.position?.count ?? 0 ) ) / 3 );
 
+const _x = new Vector3(), _y = new Vector3(), _z = new Vector3(), _cross = new Vector3();
+
+/** Whether a transform flattens everything to a point or a line. */
+function hasNoArea( matrix ) {
+
+	// Not extractBasis, which hands back unit axes for a singular matrix.
+	const axes = [ _x, _y, _z ].map( ( axis, i ) => axis.setFromMatrixColumn( matrix, i ) );
+	return axes.every( ( a, i ) => {
+
+		const b = axes[ ( i + 1 ) % 3 ];
+		return _cross.crossVectors( a, b ).lengthSq() <= 1e-12 * a.lengthSq() * b.lengthSq();
+
+	} );
+
+}
+
 /** An attribute read straight from its array, as `_vertexReader`'s fast case reads it. */
 function plainAttribute( attribute, itemSize, exact = 0 ) {
 
@@ -1096,7 +1112,8 @@ export class GeometryExtractor {
 		// Object space only pays when a second placement can reuse the copy. A geometry used
 		// once — or an emissive one, which never shares — is baked to world space instead, so
 		// a ray reaching it skips the per-instance transform entirely.
-		const bake = expand || ( ! mesh.isInstancedMesh && ! deformable && (
+		// Nor one scaled away to nothing, whose triangles could never grow back.
+		const bake = expand || ( ! mesh.isInstancedMesh && ! deformable && ! hasNoArea( mesh.matrixWorld ) && (
 			this._geometryUses.get( `${mesh.geometry.uuid}|${mesh.material?.uuid}` ) === 1
 			|| this._emissiveMaterial( materialIndex )
 		) );

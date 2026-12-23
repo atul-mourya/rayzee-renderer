@@ -101,7 +101,12 @@ read when their `.ptx` files are in the folder or archive, within `ptexMemory` (
 Ptex input takes the mesh's `displayColor`. A `displayColor` given per point, face or corner is kept as vertex colours
 (past 20M triangles a scene's meshes take their mean instead). Textures in UDIM tiles (`skin.<UDIM>.png`, and
 MaterialX's `skin.<UVTILE>.png`) are read tile by tile: a mesh over several becomes a mesh a tile, each with a material
-of its own.
+of its own. What moves over time becomes one clip, from the stage's `startTimeCode` to its `endTimeCode` at its
+`timeCodesPerSecond`: transforms, visibility, a camera's focal length, lights' intensity, exposure and colour, meshes
+whose points are animated (cloth, water, anything a modifier bends, as long as the faces stay the same), and characters:
+skeletons (`SkelRoot`, up to 4 joints a point) and blend shapes with their in-betweens. What it cannot play yet (meshes
+whose faces change, curves and simple shapes that change, a point instancer's own copies, characters inside its
+prototypes, materials) stands at the first frame and is named in a warning.
 `sceneSource` is `{ kind: 'local-folder', folder: { name, size, lastModified, sample, files }, key }`
 — `sample` hashes every file's path, size and date, so any change inside the folder changes it — and
 `sceneSourceFolder` hands the files back, as `{ name, files: [{ path, file }] }`.
@@ -201,6 +206,7 @@ Per-load options for pbrt and USD scenes:
 | `promptBytes` | 4 GB | moves the line past which a multi-element archive asks for elements |
 | `maxTriangles` | 45M (120M with storage, unless `memorySpill: false`) | past it, placements are skipped and the build reports itself truncated (a USD scene thins curve sets and point instancers first, and never cuts a mesh short unless meshes alone are over) |
 | `maxPlacements` | 6M (60M with storage, unless `memorySpill: false`) | the same, for placements |
+| `animation` | by size | whether a USD scene's animation is read as a clip. Unset, a scene too large to hold in memory opens still at its first frame (`scene.memory_budget`); `true` plays it whatever its size, `false` loads any scene still |
 | `curveTolerance` | 0.05 | how far a curve segment may stray, × the curve's half-width; curves become strips with adaptive segments. `0` gives the old uniform strips bit for bit |
 | `instanceIncludes` | `true` | a file included again under the same material, with no side effects, is placed as an instance of its first reading instead of being read and stored again |
 | `displacementTriangles` | 1M | the most triangles one displaced pbrt `plymesh` is refined to (its `displacement` texture and `edgelength`, diced and moved at load as pbrt does): past it the edge length grows until the mesh fits, reported in `asset.parameters_ignored` as approximated. pbrt has no limit (kroken's carpet: 54M) |
@@ -327,7 +333,7 @@ Light `intensity` follows Blender: radiant power in watts for point, spot and ar
 
 ## engine.animationManager
 
-Playback of a model's clips (glTF, pbrt frame sequences, `loadObject3D`'s `object3d.animations`).
+Playback of a model's clips (glTF, pbrt frame sequences, animated USD scenes, `loadObject3D`'s `object3d.animations`).
 
 ```js
 engine.animationManager.play(clipIndex)      // Play an animation clip

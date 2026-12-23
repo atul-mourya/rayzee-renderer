@@ -5,7 +5,8 @@
  * relationship targets through it, each node mapping the paths it authors into the stage's namespace.
  */
 
-import { composeListOps, parseUSDC } from './USDLayer.js';
+import { composeListOps, composeTimes, parseUSDC, SAME_TIME } from './USDLayer.js';
+import { Timeline, typeBlend } from './USDMotion.js';
 import { parseUSDA } from './USDText.js';
 import { materialXToUSDA, materialXIncludes } from './MaterialX.js';
 
@@ -115,13 +116,15 @@ const childPath = ( parent, name ) => ( parent === '/' ? `/${name}` : `${parent}
 
 class Node {
 
-	constructor( stack, path, map, arc, depth ) {
+	/** `time`: from the stack's time codes to the stage's. */
+	constructor( stack, path, map, arc, depth, time = SAME_TIME ) {
 
 		this.stack = stack;
 		this.path = path;
 		this.map = map;
 		this.arc = arc;
 		this.depth = depth;
+		this.time = time;
 		this.specs = [];
 		this.layers = [];
 		this.children = [];
@@ -149,6 +152,11 @@ class Node {
 	}
 
 }
+
+const rateOf = layer => layer.meta.timeCodesPerSecond ?? layer.meta.framesPerSecond ?? 24;
+
+/** Between two layers' time codes: OpenUSD keeps the seconds where their rates differ. */
+const rateChange = ( to, from ) => ( rateOf( to ) === rateOf( from ) ? SAME_TIME : [ 0, rateOf( to ) / rateOf( from ) ] );
 
 const hasArcs = node => node.specs.some( spec => spec.arcs );
 
@@ -182,7 +190,7 @@ function siteNode( parent, name ) {
 
 function nodeUnder( parent, name ) {
 
-	const node = new Node( parent.stack, childPath( parent.path, name ), parent.map, parent.arc, parent.depth );
+	const node = new Node( parent.stack, childPath( parent.path, name ), parent.map, parent.arc, parent.depth, parent.time );
 	node.choice = parent.choice;
 	return node;
 
@@ -301,14 +309,30 @@ class Prim {
 
 	}
 
-	/** The strongest value, or the earliest time sample where there is none; undefined when unauthored or blocked. */
+	/** The strongest value, a time sample's at the stage's start where it has any; undefined when unauthored or blocked. */
 	value( name ) {
 
 		const prop = this.property( name );
 		if ( ! prop ) return undefined;
-		if ( prop.hasValue ) return prop.value ?? undefined;
-		const first = prop.timeSamples?.values().next();
-		return first && ! first.done ? first.value ?? undefined : undefined;
+		// Samples beat the default beside them, as at any time in OpenUSD.
+		if ( prop.timeSamples?.size ) {
+
+			const start = this.stage.startTime ?? - Infinity, blend = typeBlend( prop.type );
+			return blend ? this.timeline( name ).at( start, blend ) : this.timeline( name ).held( start );
+
+		}
+
+		return prop.value ?? undefined;
+
+	}
+
+	/** An attribute's samples in the stage's time codes, or null where it has none. */
+	timeline( name ) {
+
+		const prop = this.property( name );
+		if ( ! prop?.timeSamples?.size ) return null;
+		const [ node, , layer ] = this.sites.find( ( [ , spec ] ) => spec.props?.get( name ) === prop );
+		return new Timeline( prop.timeSamples, composeTimes( node.time, node.stack.times.get( layer ) ?? SAME_TIME ) );
 
 	}
 
@@ -391,6 +415,13 @@ class Prim {
 
 	}
 
+	/** Whether a relationship says what it points to, if only that it is nothing (`= None`). */
+	aims( name ) {
+
+		return this.sites.some( ( [ , spec ] ) => spec.props?.get( name )?.targets );
+
+	}
+
 	connections( name ) {
 
 		return this._paths( name, 'connections' );
@@ -416,7 +447,7 @@ class Prim {
 		const parts = [];
 		const visit = node => {
 
-			if ( node.arc !== 'local' && node.depth >= depth ) parts.push( `${node.arc}|${node.stack.id}|${node.path}|${node.choice ?? ''}` );
+			if ( node.arc !== 'local' && node.depth >= depth ) parts.push( `${node.arc}|${node.stack.id}|${node.path}|${node.choice ?? ''}|${node.time}` );
 			for ( const child of node.children ) visit( child );
 
 		};
@@ -469,7 +500,7 @@ export class USDStage {
 		const meta = this.root.layers[ 0 ].meta;
 		this.upAxis = meta.upAxis ?? 'Y';
 		this.metersPerUnit = meta.metersPerUnit ?? 0.01;
-		this.timeCodesPerSecond = meta.timeCodesPerSecond ?? meta.framesPerSecond ?? 24;
+		this.timeCodesPerSecond = rateOf( this.root.layers[ 0 ] );
 		this.startTime = meta.startTimeCode ?? null;
 		this.endTime = meta.endTimeCode ?? null;
 		this.defaultPrim = meta.defaultPrim ?? '';
@@ -558,27 +589,29 @@ export class USDStage {
 
 			pending = ( async () => {
 
-				const layers = [];
-				const add = async ( p ) => {
+				const layers = [], times = new Map();
+				const add = async ( p, time, above ) => {
 
 					if ( seen.has( p ) ) return;
 					seen.add( p );
 					const layer = await this.layer( p );
 					if ( ! layer ) return;
 					layers.push( layer );
-					for ( const sub of layer.meta.subLayers ?? [] ) {
+					if ( above ) time = composeTimes( time, rateChange( above, layer ) );
+					times.set( layer, time );
+					for ( const [ i, sub ] of ( layer.meta.subLayers ?? [] ).entries() ) {
 
 						const resolved = this.files.resolve( sub, p );
-						if ( resolved ) await add( resolved );
+						if ( resolved ) await add( resolved, composeTimes( time, layer.meta.subLayerOffsets?.[ i ] ?? SAME_TIME ), layer );
 						else this.warnOnce( `missing:${sub}`, `USD sublayer "${sub}" of "${p}" not found` );
 
 					}
 
 				};
 
-				await add( path );
+				await add( path, SAME_TIME, null );
 				if ( layers.length === 0 ) return null;
-				return { id: path, layers, defaultPrim: layers[ 0 ].meta.defaultPrim ?? '' };
+				return { id: path, layers, times, defaultPrim: layers[ 0 ].meta.defaultPrim ?? '' };
 
 			} )();
 			this._stacks.set( path, pending );
@@ -589,9 +622,9 @@ export class USDStage {
 
 	}
 
-	rootNode( stack, map, arc, depth ) {
+	rootNode( stack, map, arc, depth, time ) {
 
-		const node = new Node( stack, '/', map, arc, depth );
+		const node = new Node( stack, '/', map, arc, depth, time );
 		node.layers = stack.layers.slice();
 		node.specs = stack.layers.map( layer => layer.root );
 		return node;
@@ -669,7 +702,7 @@ export class USDStage {
 
 	async addClass( node, path, arc, depth, chain ) {
 
-		const sub = await this.subtree( node.stack, path, prefixMap( path, node.path, node.map ), arc, depth, chain );
+		const sub = await this.subtree( node.stack, path, prefixMap( path, node.path, node.map ), arc, depth, chain, node.time );
 		if ( sub ) node.add( sub );
 
 	}
@@ -701,7 +734,10 @@ export class USDStage {
 
 		}
 
-		const sub = await this.subtree( stack, target, prefixMap( target, node.path, node.map ), arc, depth, chain );
+		// The arc's own offset, in the time of the layer that authored it, the seconds kept where the target's rate differs.
+		const own = composeTimes( node.stack.times.get( layer ) ?? SAME_TIME, ref.time ?? SAME_TIME );
+		const time = composeTimes( node.time, composeTimes( own, rateChange( layer ?? node.stack.layers[ 0 ], stack.layers[ 0 ] ) ) );
+		const sub = await this.subtree( stack, target, prefixMap( target, node.path, node.map ), arc, depth, chain, time );
 		if ( sub ) node.add( sub );
 
 	}
@@ -711,7 +747,7 @@ export class USDStage {
 	 * as the target of an arc. Its own variant sets are left for the prim it is composed into, where a stronger site
 	 * may select them.
 	 */
-	async subtree( stack, path, map, arc, depth, chain ) {
+	async subtree( stack, path, map, arc, depth, chain, time ) {
 
 		const key = `${stack.id}\u0000${path}`;
 		if ( chain.has( key ) ) {
@@ -722,7 +758,7 @@ export class USDStage {
 		}
 
 		const inner = new Set( chain ).add( key );
-		let node = this.rootNode( stack, map, arc, depth );
+		let node = this.rootNode( stack, map, arc, depth, time );
 		const names = path.split( '/' ).filter( Boolean );
 		for ( let i = 0; i < names.length; i ++ ) {
 
@@ -758,7 +794,7 @@ export class USDStage {
 					const choice = this.selection( root, set );
 					if ( ! choice ) continue;
 
-					const variant = new Node( node.stack, node.path, node.map, 'variant', depth );
+					const variant = new Node( node.stack, node.path, node.map, 'variant', depth, node.time );
 					variant.choice = `${set}=${choice}`;
 					for ( let k = 0; k < node.specs.length; k ++ ) {
 

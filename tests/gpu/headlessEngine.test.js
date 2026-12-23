@@ -575,6 +575,46 @@ describeGPU( 'the engine headless on Dawn', () => {
 
 	} );
 
+	it( 'grows a mesh that was loaded scaled to nothing', async () => {
+
+		const scene = new Scene();
+		const pop = new Mesh( new PlaneGeometry( 20, 20 ), new MeshPhysicalMaterial( { color: 0x000000, emissive: 0xff0000 } ) );
+		pop.name = 'pop';
+		pop.position.set( 0, 0, - 4 );
+		pop.scale.setScalar( 0 );
+		scene.add( pop, new Mesh( new BoxGeometry( 0.1, 0.1, 0.1 ), new MeshPhysicalMaterial() ) );
+		const other = await openHeadless( { width: SIZE, height: SIZE, strict: false } );
+		try {
+
+			await other.loadObject3D( scene, 'pop' );
+
+			const red = async () => {
+
+				await other.renderFrames( 2 );
+				const { data } = await other.renderToBuffer( { colorSpace: 'linear' } );
+				return data[ ( SIZE * 4 + 4 ) * 4 ] - data[ ( SIZE * 4 + 4 ) * 4 + 1 ];
+
+			};
+
+			const camera = other.cameraManager.camera;
+			camera.position.set( 0, 0, 2 );
+			camera.lookAt( 0, 0, - 4 );
+			camera.updateMatrixWorld();
+			other.reset();
+			expect( await red() ).toBeLessThan( 0.1 );
+			const index = other.sceneMeshes.findIndex( m => m.name === 'pop' );
+			other.sceneMeshes[ index ].scale.setScalar( 1 );
+			other.updateMeshTransforms( [ index ] );
+			expect( await red() ).toBeGreaterThan( 0.5 );
+
+		} finally {
+
+			other.dispose();
+
+		}
+
+	}, 30000 );
+
 	it( 'hides a mesh and shows it again', async () => {
 
 		const at = pixelOf( 'ball' );

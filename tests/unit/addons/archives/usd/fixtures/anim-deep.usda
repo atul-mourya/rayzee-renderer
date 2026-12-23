@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    timeCodesPerSecond = 24
+)
+
+def Xform "deep"
+{
+    double3 xformOp:translate.timeSamples = {
+        0: (0, -5, 0),
+        8: (4, -5, 0),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "tri"
+    {
+        point3f[] points = [(0, 0, 0), (0.41, 0, 0), (0, 0.41, 0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+    }
+}

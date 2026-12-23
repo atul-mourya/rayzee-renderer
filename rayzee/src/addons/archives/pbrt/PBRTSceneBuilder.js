@@ -192,7 +192,7 @@ const DEFAULT_CURVE_TOLERANCE = 0.05;
 const CURVE_SPLIT_CURVES = 20000;
 
 /** Bumped whenever the same scene files build a different graph, so a stored graph is not reused. */
-export const PBRT_BUILD_REVISION = 60;
+export const PBRT_BUILD_REVISION = 61;
 
 // Ptex pages: all of a scene's Ptex colour maps in this much texture memory at most, on square pages this size.
 const DEFAULT_PTEX_MEMORY = 1024 * 2 ** 20;
@@ -1152,6 +1152,55 @@ function sumEquirects( skies, warn ) {
 
 }
 
+/** `Matrix4.decompose` into `object`, but where an axis is scaled to nothing: three.js takes that for full size, unturned. */
+export function placeBy( object, matrix ) {
+
+	const { position, quaternion, scale } = object;
+	matrix.decompose( position, quaternion, scale );
+	if ( matrix.determinantAffine() !== 0 ) return object;
+	const axes = [ 0, 4, 8 ].map( ( o ) => new Vector3().fromArray( matrix.elements, o ) );
+	scale.set( ...axes.map( ( axis ) => axis.length() ) );
+	// The missing axes, square to the others.
+	const first = axes.findIndex( ( axis ) => axis.lengthSq() > 0 );
+	if ( first < 0 ) return object;
+	const [ u, v, w ] = [ 0, 1, 2 ].map( ( k ) => axes[ ( first + k ) % 3 ].normalize() );
+	if ( v.lengthSq() === 0 ) w.lengthSq() > 0 ? v.crossVectors( w, u ) : v.set( u.z, - u.x, u.y ).cross( u ).normalize();
+	w.crossVectors( u, v );
+	quaternion.setFromRotationMatrix( new Matrix4().makeBasis( ...axes ) );
+	return object;
+
+}
+
+/**
+ * A skewed transform as two that position, rotation and scale can hold, `[ outer, inner ]`; null where it has no skew.
+ * One-sided Jacobi: turning the axes in pairs until all are square to each other.
+ */
+export function splitSkew( matrix ) {
+
+	const axes = [ 0, 4, 8 ].map( ( o ) => new Vector3().fromArray( matrix.elements, o ) );
+	const turned = [ new Vector3( 1, 0, 0 ), new Vector3( 0, 1, 0 ), new Vector3( 0, 0, 1 ) ];
+	const pairs = [[ 0, 1 ], [ 0, 2 ], [ 1, 2 ]];
+	const off = ( p, q, limit ) => Math.abs( axes[ p ].dot( axes[ q ] ) ) > limit * axes[ p ].length() * axes[ q ].length();
+	if ( ! pairs.some( ( [ p, q ] ) => off( p, q, 1e-5 ) ) ) return null;
+	for ( let sweep = 0; sweep < 30 && pairs.some( ( [ p, q ] ) => off( p, q, 1e-9 ) ); sweep ++ ) for ( const [ p, q ] of pairs ) {
+
+		if ( ! off( p, q, 1e-12 ) ) continue;
+		const zeta = ( axes[ q ].lengthSq() - axes[ p ].lengthSq() ) / ( 2 * axes[ p ].dot( axes[ q ] ) );
+		const t = ( zeta < 0 ? - 1 : 1 ) / ( Math.abs( zeta ) + Math.hypot( 1, zeta ) ), c = 1 / Math.hypot( 1, t );
+		for ( const v of [ axes, turned ] ) {
+
+			const a = v[ p ].clone();
+			v[ p ].multiplyScalar( c ).addScaledVector( v[ q ], - c * t );
+			v[ q ].multiplyScalar( c ).addScaledVector( a, c * t );
+
+		}
+
+	}
+
+	return [ new Matrix4().makeBasis( ...axes ).copyPosition( matrix ), new Matrix4().makeBasis( ...turned ).transpose() ];
+
+}
+
 export class PBRTSceneBuilder {
 
 	/**
@@ -1293,7 +1342,8 @@ export class PBRTSceneBuilder {
 		this._bakeSolidShapes( ir );
 		// Built again for their moving placements, so freed and accounted for only at the end.
 		this._keepShapes = new Set();
-		for ( const { name } of ir.animatedInstances ?? [] ) for ( const shape of ir.objects.get( name ) ?? [] ) {
+		const moving = [ ...( ir.animatedInstances ?? [] ).map( ( placed ) => placed.name ), ...( ir.movingInstances ?? [] ).flatMap( ( m ) => [ ...m.instances.keys() ] ) ];
+		for ( const name of moving ) for ( const shape of ir.objects.get( name ) ?? [] ) {
 
 			this._keepShapes.add( shape );
 			this._usage?.open( shape.params, `Shape ${shape.type}`, 'alpha' );
@@ -1332,6 +1382,7 @@ export class PBRTSceneBuilder {
 		this._mergedBatches = 0;
 		this.mergedShapes = 0;
 		this.droppedNoTemplate = 0;
+		this._instancedMeshes = 0;
 		this._animated = []; // { node, motion }
 		this._shapesDone = 0;
 		this._shapeTotal = ir.shapes.length;
@@ -1369,8 +1420,8 @@ export class PBRTSceneBuilder {
 			if ( ! geometry ) continue;
 			const sharedMaterial = shape.areaLight ? this._poweredMaterial( shape, geometry, surface ) : surface;
 
-			// A moving shape needs a node of its own to move.
-			if ( this._batches && ! shape.motion && ! shape.shared && geometry.getAttribute( 'position' ).count <= MERGE_VERTEX_LIMIT ) {
+			// A moving shape needs a node of its own to move; those on one moving node merge there.
+			if ( this._batches && ! shape.motion && ! shape.shared && ! shape.mesh && geometry.getAttribute( 'position' ).count <= MERGE_VERTEX_LIMIT ) {
 
 				this._mergeShape( shape, geometry, sharedMaterial, group );
 				ir.shapes[ i ] = null; // its parsed arrays are copied out; let them go
@@ -1383,9 +1434,10 @@ export class PBRTSceneBuilder {
 			const parts = this._surfaceParts( geometry, sharedMaterial, shape.ctm );
 			for ( let k = 0; k < parts.length; k ++ ) {
 
-				const mesh = this._meshFromGeometry( shape, parts[ k ].geometry, parts[ k ].material, shape.ctm, parts.length > 1 ? `shape_${i}_${k}` : `shape_${i}` );
+				const { node = group } = shape;
+				const mesh = this._meshFromGeometry( shape, parts[ k ].geometry, parts[ k ].material, shape.node ? shape.relativeCTM : shape.ctm, parts.length > 1 ? `shape_${i}_${k}` : `shape_${i}`, !! shape.node );
 				if ( ! mesh ) continue;
-				group.add( mesh );
+				node.add( mesh.parent ?? mesh );
 				if ( shape.motion ) this._animate( mesh, shape.motion );
 
 			}
@@ -1394,9 +1446,9 @@ export class PBRTSceneBuilder {
 
 		if ( this._batches ) {
 
-			for ( const slot of this._batches.values() ) {
+			for ( const [ node, batches ] of this._batches ) for ( const slot of batches.values() ) {
 
-				for ( const batch of slot ) this._flushBatch( batch, group );
+				for ( const batch of slot ) this._flushBatch( batch, node );
 
 			}
 
@@ -1406,6 +1458,9 @@ export class PBRTSceneBuilder {
 
 		await this._buildInstances( ir, group );
 		await this._buildAnimatedPlacements( ir, group );
+		// A USD scene's moving nodes, what hangs on them built already.
+		for ( const { node, instances } of ir.movingInstances ?? [] ) await this._buildInstances( { ...ir, instances, skippedInstances: 0 }, node, false );
+		for ( const node of ir.movingNodes ?? [] ) group.add( node );
 
 		if ( this.skippedForBudget > 0 ) this.warn(
 			`stopped at ${this.triangleCount.toLocaleString()} stored triangles ` +
@@ -1471,13 +1526,13 @@ export class PBRTSceneBuilder {
 
 	/**
 	 * Charge a geometry's triangles to the storage budget once, however many placements use
-	 * it. Returns its triangle count either way.
+	 * it — or at `each` use, as a mesh that bends has its own. Returns its triangle count either way.
 	 * @private
 	 */
-	_accountGeometry( geometry ) {
+	_accountGeometry( geometry, each = false ) {
 
 		const tris = geometry.index ? geometry.index.count / 3 : geometry.getAttribute( 'position' ).count / 3;
-		if ( ! this._countedGeometries.has( geometry ) ) {
+		if ( each || ! this._countedGeometries.has( geometry ) ) {
 
 			this._countedGeometries.add( geometry );
 			this.triangleCount += tris;
@@ -1493,9 +1548,9 @@ export class PBRTSceneBuilder {
 	 * matrix per placement. Moana's beach ground cover alone is 21 million placements, and a
 	 * Three.js object each would be the whole budget before a triangle is traced.
 	 */
-	async _buildInstances( ir, group ) {
+	/** @param {boolean} [merge=true] - a template's small shapes into one; not where several calls place it, each merging anew */
+	async _buildInstances( ir, group, merge = true ) {
 
-		let n = 0;
 		if ( ir.skippedInstances > 0 ) this.skippedForBudget += ir.skippedInstances;
 
 		const scratch = new Float64Array( 16 );
@@ -1517,7 +1572,7 @@ export class PBRTSceneBuilder {
 			if ( count === 0 ) return;
 
 			const mesh = new InstancedMesh( geometry, material, count );
-			mesh.name = `instance_${n ++}`;
+			mesh.name = `instance_${this._instancedMeshes ++}`;
 			mesh.frustumCulled = false;
 
 			if ( shared ) mesh.instanceMatrix = shared.attribute;
@@ -1581,7 +1636,7 @@ export class PBRTSceneBuilder {
 			// other templates and stays whole.
 			let inline = 0;
 			for ( const shape of template ) if ( shape.type !== 'plymesh' && ! shape.shared ) inline ++;
-			const batches = inline >= 2 ? new Map() : null;
+			const batches = merge && inline >= 2 ? new Map() : null;
 
 			for ( const shape of template ) {
 
@@ -1664,7 +1719,8 @@ export class PBRTSceneBuilder {
 		for ( ; i < list.count && ! this._overBudget(); i ++ ) {
 
 			const world = M.multiplyInto( new Array( 16 ), list.matrices, i * 16, rel );
-			group.add( this._meshFromGeometry( shape, this._mappedGeometry( geometry, material, world ), material, world, `instances_${name}_${i}` ) );
+			const mesh = this._meshFromGeometry( shape, this._mappedGeometry( geometry, material, world ), material, world, `instances_${name}_${i}` );
+			group.add( mesh.parent ?? mesh );
 
 		}
 
@@ -1743,7 +1799,7 @@ export class PBRTSceneBuilder {
 			const node = new Group();
 			node.name = `placement_${k}`;
 			const start = Array.from( motion.matrices.subarray( 0, 16 ) );
-			new Matrix4().fromArray( this.convertHandedness ? M.multiply( FLIP_Z, start ) : start ).decompose( node.position, node.quaternion, node.scale );
+			placeBy( node, new Matrix4().fromArray( this.convertHandedness ? M.multiply( FLIP_Z, start ) : start ) );
 
 			for ( let s = 0; s < template.length; s ++ ) {
 
@@ -1754,7 +1810,7 @@ export class PBRTSceneBuilder {
 				for ( const part of this._surfaceParts( geometry, sharedMaterial, M.multiply( start, rel ) ) ) {
 
 					const mesh = this._meshFromGeometry( shape, part.geometry, part.material, rel, `${node.name}_${s}`, true );
-					if ( mesh ) node.add( mesh );
+					if ( mesh ) node.add( mesh.parent ?? mesh );
 
 				}
 
@@ -1790,14 +1846,18 @@ export class PBRTSceneBuilder {
 
 			} );
 
-			if ( motion.visible ) {
+			this._visibilityTrack( tracks, node.name, motion );
 
-				// Nearest frame wins: switching on the key itself lost to float32 rounding of the times.
-				const t = motion.times;
-				const times = t.map( ( time, k ) => k === 0 ? 0 : ( t[ k - 1 ] + time ) / 2 );
-				tracks.push( new BooleanKeyframeTrack( `${node.name}.visible`, times, Array.from( motion.visible, v => v === 1 ) ) );
+		}
 
-			}
+		// A USD scene's cameras and lights, built apart: moved as they stand, with tracks of their own beside.
+		for ( const { object, motion, tracks: own } of ir.animatedObjects ?? [] ) {
+
+			tracks.push( ...own );
+			if ( ! motion ) continue;
+			this._transformTracks( tracks, object.uuid, motion, ( m, o ) => m.subarray( o, o + 16 ) );
+			this._visibilityTrack( tracks, object.uuid, motion );
+			if ( motion.visible ) object.visible = motion.visible[ 0 ] === 1;
 
 		}
 
@@ -1823,10 +1883,27 @@ export class PBRTSceneBuilder {
 
 		}
 
-		// optimize() compacts in place, so no two tracks may share a times array.
-		for ( const track of tracks ) track.optimize();
+		// optimize() gives a track arrays of its own: skeletons playing one animation keep sharing its keys.
+		const shared = new Map();
+		for ( const track of tracks ) {
+
+			const { values } = track, known = shared.get( values );
+			if ( known ) Object.assign( track, { times: known.times, values: known.values } );
+			else shared.set( values, track.optimize() );
+
+		}
+
 		if ( tracks.length === 0 ) return [];
 		return [ new AnimationClip( ir.animation.name, ir.animation.duration, tracks ) ];
+
+	}
+
+	/** Nearest key wins: switching on the key itself lost to float32 rounding of the times. @private */
+	_visibilityTrack( tracks, name, { times: t, visible } ) {
+
+		if ( ! visible ) return;
+		const times = t.map( ( time, k ) => k === 0 ? 0 : ( t[ k - 1 ] + time ) / 2 );
+		tracks.push( new BooleanKeyframeTrack( `${name}.visible`, times, Array.from( visible, v => v === 1 ) ) );
 
 	}
 
@@ -1835,11 +1912,12 @@ export class PBRTSceneBuilder {
 
 		const n = motion.times.length;
 		const pos = new Float32Array( n * 3 ), rot = new Float32Array( n * 4 ), scl = new Float32Array( n * 3 );
-		const m = new Matrix4(), p = new Vector3(), q = new Quaternion(), sc = new Vector3();
+		const m = new Matrix4(), pose = { position: new Vector3(), quaternion: new Quaternion(), scale: new Vector3() };
+		const { position: p, quaternion: q, scale: sc } = pose;
 
 		for ( let k = 0; k < n; k ++ ) {
 
-			m.fromArray( matrixAt( motion.matrices, k * 16 ) ).decompose( p, q, sc );
+			placeBy( pose, m.fromArray( matrixAt( motion.matrices, k * 16 ) ) );
 			// Same hemisphere as the previous key, so the blend takes the short way.
 			if ( k > 0 && q.x * rot[ k * 4 - 4 ] + q.y * rot[ k * 4 - 3 ] + q.z * rot[ k * 4 - 2 ] + q.w * rot[ k * 4 - 1 ] < 0 ) {
 
@@ -1866,14 +1944,18 @@ export class PBRTSceneBuilder {
 
 	}
 
-	/** @param {boolean} [local=false] - `ctm` is parent-relative; the parent carries the handedness mirror */
+	/**
+	 * @param {boolean} [local=false] - `ctm` is parent-relative; the parent carries the handedness mirror
+	 * @returns {Mesh} in a node of its own, to be added in its place, where `ctm` is skewed
+	 */
 	_meshFromGeometry( shape, geometry, sharedMaterial, ctm, name, local = false ) {
 
 		const hasUV = !! geometry.getAttribute( 'uv' );
 		const material = this._materialForGeometry( shape, geometry, sharedMaterial, name );
 
-		const mesh = new Mesh( geometry, material );
-		mesh.name = name;
+		// A USD mesh a skeleton or blend shapes bend is made by its reader.
+		const mesh = Object.assign( shape.mesh ?? new Mesh( geometry, material ), { geometry, material, name } );
+		shape.dress?.( geometry );
 
 		// Apply the world transform via TRS, NOT a direct mesh.matrix assignment:
 		// GeometryExtractor calls mesh.updateMatrix(), which recomposes the matrix
@@ -1881,17 +1963,20 @@ export class PBRTSceneBuilder {
 		// with identity there — silently dropping every per-shape Transform.
 		// decompose() round-trips the handedness mirror (det<0) via a negative scale axis.
 		const world = this.convertHandedness && ! local ? M.multiply( FLIP_Z, ctm ) : ctm;
-		new Matrix4().fromArray( world ).decompose( mesh.position, mesh.quaternion, mesh.scale );
+		const placed = new Matrix4().fromArray( world );
+		const skewed = shape.motion ? null : splitSkew( placed );
+		if ( skewed ) placeBy( new Group().add( mesh ), skewed[ 0 ] );
+		placeBy( mesh, skewed ? skewed[ 1 ] : placed );
 		mesh.updateMatrix();
 
 		// World-space dimensions (object bbox transformed by the baked matrix) —
 		// surfaces an oversized/under-scaled mesh at a glance.
 		if ( ! geometry.boundingBox ) geometry.computeBoundingBox();
 		const worldSize = geometry.boundingBox
-			? geometry.boundingBox.clone().applyMatrix4( mesh.matrix ).getSize( new Vector3() )
+			? geometry.boundingBox.clone().applyMatrix4( placed ).getSize( new Vector3() )
 			: new Vector3();
 
-		const tris = this._accountGeometry( geometry );
+		const tris = this._accountGeometry( geometry, !! shape.mesh );
 		this.placementCount ++;
 		this.reportedMeshes ++;
 		if ( this.report.length < MAX_REPORT_ROWS ) this.report.push( {
@@ -1950,11 +2035,14 @@ export class PBRTSceneBuilder {
 	_mergeShape( shape, geometry, sharedMaterial, group ) {
 
 		this.reportedMeshes ++;
-		const world = this.convertHandedness ? M.multiply( FLIP_Z, shape.ctm ) : shape.ctm;
+		const { node = group } = shape;
+		let batches = this._batches.get( node );
+		if ( ! batches ) this._batches.set( node, batches = new Map() );
+		const placed = shape.node ? shape.relativeCTM : this.convertHandedness ? M.multiply( FLIP_Z, shape.ctm ) : shape.ctm;
 		for ( const part of this._surfaceParts( geometry, sharedMaterial, shape.ctm ) ) {
 
-			const full = this._appendToBatch( this._batches, shape, part.geometry, part.material, world );
-			if ( full ) this._flushBatch( full, group );
+			const full = this._appendToBatch( batches, shape, part.geometry, part.material, placed );
+			if ( full ) this._flushBatch( full, node );
 
 		}
 
