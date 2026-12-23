@@ -147,7 +147,7 @@ describe( 'decodersOnDemand', () => {
 	} );
 	afterAll( () => vi.unstubAllGlobals() );
 
-	const failure = ( data ) => decodersOnDemand( new GLTFLoader(), null ).parseAsync( data, '' ).then( () => 'loaded', ( error ) => error );
+	const failure = ( data ) => decodersOnDemand( new GLTFLoader() ).parseAsync( data, '' ).then( () => 'loaded', ( error ) => error );
 
 	it( 'says a web page or a file that is no glTF plainly, the parser\'s error kept as the cause', async () => {
 
@@ -161,7 +161,7 @@ describe( 'decodersOnDemand', () => {
 
 	it( 'reads a parsed glTF\'s extensions from the object itself, importing a decoder only for one it names', async () => {
 
-		const loader = decodersOnDemand( new GLTFLoader(), null );
+		const loader = decodersOnDemand( new GLTFLoader() );
 		const asset = ( used ) => ( { asset: { version: '2.0' }, extensionsUsed: used, scenes: [ { nodes: [] } ], scene: 0 } );
 		await loader.parseAsync( asset( [] ), '' );
 		expect( loader.meshoptDecoder ).toBeFalsy();

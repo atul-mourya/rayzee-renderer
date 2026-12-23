@@ -1025,7 +1025,7 @@ export class AssetLoader extends EventDispatcher {
 	// worker pools. Callers must invoke _disposeGLTFLoader() to terminate them.
 	async createGLTFLoader() {
 
-		const loader = glbInPlace( decodersOnDemand( new GLTFLoader( this._loadingManager ), this.renderer ) );
+		const loader = glbInPlace( decodersOnDemand( new GLTFLoader( this._loadingManager ) ) );
 		const onImageFailure = ( where, error ) => this._reportImageFailure( where, error );
 		if ( getPlatform().decodeImage ) loader.register( ( parser ) => platformImagesPlugin( parser, onImageFailure ) );
 		else if ( typeof createImageBitmap === 'function' ) loader.register( ( parser ) => browserImagesPlugin( parser, onImageFailure ) );

@@ -122,7 +122,7 @@ function jsonText( data ) {
 
 }
 
-async function attachDecoders( loader, text, renderer ) {
+async function attachDecoders( loader, text ) {
 
 	const { dracoDecoderPath, ktx2TranscoderPath } = getAssetConfig();
 	const [ draco, ktx2, meshopt ] = await Promise.all( [
@@ -145,18 +145,13 @@ async function attachDecoders( loader, text, renderer ) {
 		const ktx2Loader = new ktx2.KTX2Loader();
 		ktx2Loader.setTranscoderPath( ktx2TranscoderPath );
 		ktx2Loader.setWorkerLimit( Math.min( 4, hardwareThreads() ) );
-		if ( renderer ) {
-
-			ktx2Loader.detectSupport( renderer );
-			// RGBA only: GPU-compressed texture arrays are blocked by a three.js TSL limitation (the node compiler's
-			// state survives dispose(), so swapping DataArrayTexture for CompressedArrayTexture breaks WGSL compilation).
-			ktx2Loader.workerConfig = {
-				astcSupported: false, etc1Supported: false, etc2Supported: false,
-				dxtSupported: false, bptcSupported: false, pvrtcSupported: false,
-			};
-
-		}
-
+		// RGBA only, whatever the GPU reads (in place of detectSupport): GPU-compressed texture arrays are blocked by a
+		// three.js TSL limitation (the node compiler's state survives dispose(), so swapping DataArrayTexture for
+		// CompressedArrayTexture breaks WGSL compilation).
+		ktx2Loader.workerConfig = {
+			astcSupported: false, etc1Supported: false, etc2Supported: false,
+			dxtSupported: false, bptcSupported: false, pvrtcSupported: false,
+		};
 		loader.setKTX2Loader( ktx2Loader );
 
 	}
@@ -180,16 +175,15 @@ function notGLTF( data, error ) {
  * Gives a GLTFLoader the Draco, KTX2 and meshopt decoders only when the file it parses uses them, importing each then:
  * most glTFs use none, and the three are ~35 KB compressed a host would otherwise always ship.
  * @param {Object} loader - a GLTFLoader
- * @param {?Object} renderer - for KTX2's format detection
  */
-export function decodersOnDemand( loader, renderer ) {
+export function decodersOnDemand( loader ) {
 
 	const parse = loader.parse.bind( loader );
 	loader.parse = ( data, path, onLoad, onError ) => {
 
 		// three's parse throws on what is not JSON, which GLTFLoader.load catches; a step later nothing would, and the load
 		// never ended (every later one refused as already in progress).
-		attachDecoders( loader, jsonText( data ), renderer )
+		attachDecoders( loader, jsonText( data ) )
 			.then( () => parse( data, path, onLoad, onError ) )
 			.catch( ( error ) => onError?.( error instanceof SyntaxError ? notGLTF( data, error ) : error ) );
 

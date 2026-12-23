@@ -3,7 +3,7 @@
  * own), and glTF's compression decoders are imported only for a file that uses them.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DataTextureLoader, Group, Mesh, PerspectiveCamera, Points, Scene, TextureLoader, Vector3 } from 'three';
+import { DataTextureLoader, Group, Mesh, PerspectiveCamera, Points, RGBAFormat, Scene, TextureLoader, Vector3 } from 'three';
 import { AssetLoader } from '@/core/loaders/AssetLoader.js';
 import { allFormats, objFormat, stlFormat, plyFormat, exrFormat, fbxFormat, usdFormat, colladaFormat, threeMFFormat, vdbFormat } from '@/core/addons/formats.js';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -14,7 +14,8 @@ import { pathToFileURL } from 'node:url';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { decodersOnDemand } from '@/core/loaders/GLTFDecoders.js';
 import { getAssetConfig } from '@/core/AssetConfig.js';
-import { configurePlatform } from '@/core/Platform.js';
+import { configurePlatform, getPlatform, withHostWorker } from '@/core/Platform.js';
+import { NodeWorker } from '@/core/node/NodeWorker.js';
 import { XMLDOMParser } from '@/core/node/XMLDOMParser.js';
 import { zipSync, strToU8 } from 'three/addons/libs/fflate.module.js';
 
@@ -503,7 +504,7 @@ describe( 'glTF decoders on demand', () => {
 
 	};
 
-	const fakeLoader = ( renderer = null ) => {
+	const fakeLoader = () => {
 
 		const loader = {
 			dracoLoader: null, ktx2Loader: null, meshoptDecoder: null,
@@ -525,7 +526,7 @@ describe( 'glTF decoders on demand', () => {
 		};
 		loader.parse = vi.fn();
 		const parse = loader.parse;
-		return { loader: decodersOnDemand( loader, renderer ), parse };
+		return { loader: decodersOnDemand( loader ), parse };
 
 	};
 
@@ -596,9 +597,8 @@ describe( 'glTF decoders on demand', () => {
 
 	it( 'points each decoder at the configured files and has KTX2 decode to plain RGBA', async () => {
 
-		// A renderer offering every compressed format still gets none: the material arrays are packed RGBA.
-		const renderer = { isWebGPURenderer: true, hasFeature: () => true };
-		const { loader, parse } = fakeLoader( renderer );
+		// No GPU-compressed format, whatever the card reads: the material arrays are packed RGBA.
+		const { loader, parse } = fakeLoader();
 		parse.mockImplementation( ( data, path, onLoad ) => onLoad( [ loader.dracoLoader, loader.ktx2Loader ] ) );
 		const [ draco, ktx2 ] = await parsed( loader, glb( { asset: { version: '2.0' }, extensionsUsed: [ 'KHR_draco_mesh_compression', 'KHR_texture_basisu' ] } ) );
 		draco.dispose();
@@ -608,6 +608,40 @@ describe( 'glTF decoders on demand', () => {
 		expect( Object.values( ktx2.workerConfig ).filter( Boolean ) ).toEqual( [] );
 
 	} );
+
+	it( 'decodes a KTX2 image with no renderer about', async () => {
+
+		const at = ( path ) => new URL( `../../../${path}`, import.meta.url );
+		const files = vi.spyOn( globalThis, 'fetch' ).mockImplementation( async ( request ) => {
+
+			const name = String( request.url ?? request ).split( '/' ).pop();
+			return new Response( await readFile( at( `node_modules/three/examples/jsm/libs/basis/${name}` ) ) );
+
+		} );
+		const platform = { ...getPlatform() };
+		configurePlatform( { Worker: NodeWorker, decodeImage: vi.fn() } );
+		vi.stubGlobal( 'ProgressEvent', class extends Event {} );
+		const file = await readFile( at( 'bench/node/fixtures/checker-ktx2.glb' ) );
+		const loader = await newLoader().createGLTFLoader();
+		try {
+
+			const gltf = await withHostWorker( () => parsed( loader, file.buffer.slice( file.byteOffset, file.byteOffset + file.length ) ) );
+			const { map } = gltf.scene.getObjectByProperty( 'isMesh', true ).material;
+			const { data, width, height } = map.mipmaps[ 0 ];
+			expect( [ map.format, data.length ] ).toEqual( [ RGBAFormat, width * height * 4 ] );
+			// A checker: its darkest and lightest texels far apart.
+			expect( Math.max( ...data.subarray( 0, 4096 ) ) - Math.min( ...data.subarray( 0, 4096 ) ) ).toBeGreaterThan( 100 );
+
+		} finally {
+
+			loader.ktx2Loader?.dispose();
+			configurePlatform( platform );
+			files.mockRestore();
+			vi.unstubAllGlobals();
+
+		}
+
+	}, 60000 );
 
 	it( 'keeps a decoder the loader already has, and knows meshopt by either name', async () => {
 
