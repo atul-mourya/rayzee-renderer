@@ -1238,6 +1238,7 @@ export class ArchiveImporter {
 		const shape = {
 			maxTriangles: options.maxTriangles, maxPlacements: options.maxPlacements, mergeShapesAbove: options.mergeShapesAbove,
 			curveSteps: options.curveSteps, curveSides: options.curveSides, curveTolerance: options.curveTolerance, ptexMemory: options.ptexMemory,
+			vertexColors: options.vertexColors,
 		};
 		const graphKey = source?.archiveId
 			? this.loader._keyed( `usd:${SCENE_GRAPH_FORMAT}.${PBRT_BUILD_REVISION}.${USD_BUILD_REVISION}:${VERSION}`, `${source.archiveId}|${entryPath}|${[ ...chosen ].sort().join( ',' )}|${JSON.stringify( shape )}` )
@@ -1273,6 +1274,7 @@ export class ArchiveImporter {
 
 			},
 			maxTriangles: options.maxTriangles, maxPlacements: options.maxPlacements, mergeShapesAbove: options.mergeShapesAbove,
+			vertexColors: options.vertexColors,
 			resolvePtex: async path => {
 
 				// Read by range for the scene's life; a compressed one as bytes, not a Blob (Chrome caps live Blobs).

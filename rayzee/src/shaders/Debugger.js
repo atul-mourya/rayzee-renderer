@@ -28,6 +28,7 @@ import { REC709_LUMINANCE_COEFFICIENTS, getMaterial, offsetRayOrigin } from './C
 import { sampleAllMaterialTextures, triangleUVTangent, triangleUVAxes, NO_UV_AXES } from './TextureSampling.js';
 import { pcgHash, wang_hash, RandomValue } from './Random.js';
 import { cosineWeightedSample } from './MaterialSampling.js';
+import { usesVertexColors, applyVertexColor } from './VertexColor.js';
 
 // =============================================================================
 // Debug Visualization Helpers
@@ -100,6 +101,15 @@ export const TraceDebugMode = Fn( ( [
 		) );
 
 	} );
+
+	const colored = ( samples, hit ) => {
+
+		if ( usesVertexColors( triangleBuffer ) ) applyVertexColor( {
+			tris: triangleBuffer, triIndex: hit.triangleIndex, hitPoint: hit.hitPoint, bvhBuffer, instanceLeaf: hit.instanceLeaf,
+			albedo: samples.albedo, emission: samples.emissive,
+		} );
+
+	};
 
 	// Case 8: Box Tests
 	If( visMode.equal( int( 8 ) ), () => {
@@ -206,6 +216,7 @@ export const TraceDebugMode = Fn( ( [
 				material, hitInfo.uv, hitInfo.normal, vec4( 0.0 ), NO_UV_AXES,
 			) ).toVar();
 
+			colored( matSamples, hitInfo );
 			const emissiveColor = matSamples.emissive.toVar();
 			const emissiveIntensity = length( emissiveColor ).toVar();
 
@@ -310,6 +321,7 @@ export const TraceDebugMode = Fn( ( [
 				material, hitInfo.uv, hitInfo.normal, vec4( 0.0 ), NO_UV_AXES,
 			) ).toVar();
 
+			colored( matSamples, hitInfo );
 			const objectColor = matSamples.albedo.rgb;
 
 			result.assign( vec4( objectColor, 1.0 ) );
@@ -336,6 +348,7 @@ export const TraceDebugMode = Fn( ( [
 				material, hitInfo.uv, hitInfo.normal, vec4( 0.0 ), NO_UV_AXES,
 			) ).toVar();
 
+			colored( matSamples, hitInfo );
 			const albedoA = matSamples.albedo.rgb;
 			const normalA = normalize( matSamples.normal ).toVar();
 
@@ -383,6 +396,7 @@ export const TraceDebugMode = Fn( ( [
 					materialB, bounceHit.uv, bounceHit.normal, vec4( 0.0 ), NO_UV_AXES,
 				) ).toVar();
 
+				colored( matSamplesB, bounceHit );
 				// Emissive contribution from surface B
 				incoming.assign( matSamplesB.emissive );
 

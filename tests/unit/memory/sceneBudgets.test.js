@@ -15,9 +15,10 @@ describe( 'PathTracerApp scene budgets', () => {
 
 	it( 'raises both budgets when the build can spill', () => {
 
-		for ( const mode of [ true, 'auto' ] ) expect( budgets( { _memorySpill: mode, storage: {} }, { element: [ 'a' ] } ) ).toEqual( {
-			maxTriangles: SPILL_TRIANGLE_BUDGET, maxPlacements: SPILL_PLACEMENT_BUDGET, element: [ 'a' ],
-		} );
+		const raised = { maxTriangles: SPILL_TRIANGLE_BUDGET, maxPlacements: SPILL_PLACEMENT_BUDGET, element: [ 'a' ] };
+		expect( budgets( { _memorySpill: 'auto', storage: {} }, { element: [ 'a' ] } ) ).toEqual( raised );
+		// A build sure to go through disk has no room for vertex colours: a USD's meshes take their mean.
+		expect( budgets( { _memorySpill: true, storage: {} }, { element: [ 'a' ] } ) ).toEqual( { ...raised, vertexColors: false } );
 
 	} );
 

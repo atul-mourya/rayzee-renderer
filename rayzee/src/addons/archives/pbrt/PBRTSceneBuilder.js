@@ -1396,8 +1396,7 @@ export class PBRTSceneBuilder {
 
 			for ( const slot of this._batches.values() ) {
 
-				this._flushBatch( slot[ 0 ], group );
-				this._flushBatch( slot[ 1 ], group );
+				for ( const batch of slot ) this._flushBatch( batch, group );
 
 			}
 
@@ -1634,8 +1633,7 @@ export class PBRTSceneBuilder {
 
 			if ( batches ) for ( const slot of batches.values() ) {
 
-				placeBatch( list, slot[ 0 ] );
-				placeBatch( list, slot[ 1 ] );
+				for ( const batch of slot ) placeBatch( list, batch );
 
 			}
 
@@ -1945,7 +1943,7 @@ export class PBRTSceneBuilder {
 	}
 
 	/**
-	 * Copy one shape's triangles into a world-space batch, keyed by material and UV presence.
+	 * Copy one shape's triangles into a world-space batch, keyed by material and which of UVs and colours it has.
 	 * Nothing references the source geometry afterwards, so it is collectable on return.
 	 * @private
 	 */
@@ -2001,6 +1999,7 @@ export class PBRTSceneBuilder {
 		const position = geometry.getAttribute( 'position' );
 		const normal = geometry.getAttribute( 'normal' );
 		const uv = geometry.getAttribute( 'uv' );
+		const color = material.vertexColors ? geometry.getAttribute( 'color' ) : null;
 		const index = geometry.index;
 		const vertices = position.count;
 
@@ -2009,14 +2008,15 @@ export class PBRTSceneBuilder {
 		this.mergedShapes ++;
 
 		let slot = batches.get( material );
-		if ( ! slot ) batches.set( material, slot = [ null, null ] );
-		const k = uv ? 1 : 0;
+		if ( ! slot ) batches.set( material, slot = [ null, null, null, null ] );
+		const k = ( uv ? 1 : 0 ) + ( color ? 2 : 0 );
 		let batch = slot[ k ];
 		if ( ! batch ) slot[ k ] = batch = {
 			material,
 			positions: new Float32Array( 3072 ),
 			normals: new Float32Array( 3072 ),
 			uvs: uv ? new Float32Array( 2048 ) : null,
+			colors: color ? new Float32Array( 3072 ) : null,
 			indices: new Uint32Array( 3072 ),
 			vertexCount: 0, indexCount: 0, triangles: 0
 		};
@@ -2028,6 +2028,7 @@ export class PBRTSceneBuilder {
 		batch.positions = grow( batch.positions, ( base + vertices ) * 3 );
 		batch.normals = grow( batch.normals, ( base + vertices ) * 3 );
 		if ( uv ) batch.uvs = grow( batch.uvs, ( base + vertices ) * 2 );
+		if ( color ) batch.colors = grow( batch.colors, ( base + vertices ) * 3 );
 
 		const src = position.array, dst = batch.positions;
 		const nsrc = normal ? normal.array : null, ndst = batch.normals;
@@ -2057,6 +2058,7 @@ export class PBRTSceneBuilder {
 		}
 
 		if ( uv ) batch.uvs.set( uv.array.subarray( 0, vertices * 2 ), base * 2 );
+		if ( color ) batch.colors.set( color.array.subarray( 0, vertices * 3 ), base * 3 );
 
 		const count = index ? index.count : vertices;
 		batch.indices = grow( batch.indices, batch.indexCount + count );
@@ -2087,8 +2089,9 @@ export class PBRTSceneBuilder {
 		geometry.setAttribute( 'position', new BufferAttribute( resized( batch.positions, batch.vertexCount * 3 ), 3 ) );
 		geometry.setAttribute( 'normal', new BufferAttribute( resized( batch.normals, batch.vertexCount * 3 ), 3 ) );
 		if ( batch.uvs ) geometry.setAttribute( 'uv', new BufferAttribute( resized( batch.uvs, batch.vertexCount * 2 ), 2 ) );
+		if ( batch.colors ) geometry.setAttribute( 'color', new BufferAttribute( resized( batch.colors, batch.vertexCount * 3 ), 3 ) );
 		geometry.setIndex( new BufferAttribute( resized( batch.indices, batch.indexCount ), 1 ) );
-		batch.positions = batch.normals = batch.uvs = batch.indices = null;
+		batch.positions = batch.normals = batch.uvs = batch.colors = batch.indices = null;
 		return geometry;
 
 	}
@@ -2233,6 +2236,10 @@ export class PBRTSceneBuilder {
 
 		const uv = param( params, params.uv ? 'uv' : 'st' )?.value;
 		if ( uv && uv.length === ( P.length / 3 ) * 2 ) geo.setAttribute( 'uv', new Float32BufferAttribute( float32( uv ), 2 ) );
+
+		// USD's: a colour a vertex (USDScene materialFor).
+		const color = params.vertexColor?.value;
+		if ( color?.length === P.length ) geo.setAttribute( 'color', new Float32BufferAttribute( color, 3 ) );
 
 		const indices = param( params, 'indices' )?.value;
 		if ( indices && indices.length ) geo.setIndex( indexAttribute( indices ) );
@@ -4220,7 +4227,7 @@ export class PBRTSceneBuilder {
 			`${material.specularIntensity}|${material.diffuseTransmission ?? 0}|${material.diffuseTransmissionColor?.toArray() ?? '-'}|` +
 			`${material.diffuseTransmissionColorMap?.uuid ?? '-'}|` +
 			`${material.subsurface ?? 0}|${material.subsurfaceColor?.toArray() ?? '-'}|${material.subsurfaceRadius ?? '-'}|${material.subsurfaceAnisotropy ?? 0}|` +
-			`${material.diffuseRoughness ?? 0}`;
+			`${material.diffuseRoughness ?? 0}|${material.vertexColors}`;
 
 		const existing = this._materialBySignature.get( key );
 		if ( existing ) return existing;

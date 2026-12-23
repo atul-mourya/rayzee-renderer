@@ -8,6 +8,7 @@ import { createLogger, fmt, warnOnce } from '../Logger.js';
 import { GeometrySpill } from '../storage/GeometrySpill.js';
 import { withAlphaFrom } from '../materials/TextureCreator.js';
 import { withWrapCodes } from '../materials/MaterialPacking.js';
+import { noteVertexAlpha, hasVertexAlpha } from './VertexColors.js';
 
 const log = createLogger( 'geometry' );
 
@@ -176,9 +177,9 @@ export function deriveAlphaMode( material ) {
 
 	}
 
-	if ( material.alphaHash || ( material.transparent && ( material.alphaMap || material.map?.format === RGBAFormat ) ) ) {
+	if ( material.alphaHash || ( material.transparent && ( material.alphaMap || material.map?.format === RGBAFormat || hasVertexAlpha( material ) ) ) ) {
 
-		return 2; // BLEND - hashed alpha, or an alpha texture and the transparent flag
+		return 2; // BLEND - hashed alpha, or an alpha texture or vertex alphas and the transparent flag
 
 	}
 
@@ -391,7 +392,8 @@ export function usesTextureCoordinates( object ) {
 export function packUnitAttribute( g, name ) {
 
 	const attr = g.getAttribute( name );
-	if ( ! attr || attr.normalized || ! ( attr.array instanceof Float32Array ) ) return;
+	// An interleaved attribute's array is the whole buffer: packing it as this attribute's own scrambled it.
+	if ( ! attr || attr.normalized || attr.isInterleavedBufferAttribute || ! ( attr.array instanceof Float32Array ) ) return;
 	if ( g.morphAttributes?.[ name ]?.length ) return;
 
 	const src = attr.array;
@@ -1033,7 +1035,7 @@ export class GeometryExtractor {
 		}
 
 		// Process material and get its index
-		const materialIndex = this.processMaterial( mesh.material );
+		const materialIndex = this._materialOf( mesh );
 		mesh.userData.materialIndex = materialIndex;
 
 		// Assign mesh index and store mesh reference
@@ -1085,7 +1087,7 @@ export class GeometryExtractor {
 			|| this._emissiveMaterial( materialIndex )
 		) );
 
-		this.extractGeometry( mesh, materialIndex, meshIndex, bake, expand );
+		const flips = this.extractGeometry( mesh, materialIndex, meshIndex, bake, expand );
 
 		const range = {
 			start: rangeStart, count: this.currentTriangleIndex - rangeStart,
@@ -1094,6 +1096,8 @@ export class GeometryExtractor {
 		this.expandedTriangleCount += range.count;
 		this.meshTriangleRanges.push( range );
 		if ( range.count > 0 && ! bake && shareable ) this._geometryRanges.set( key, { ...range, meshIndex } );
+		if ( range.count > 0 && mesh.geometry.attributes.color ) this.vertexColors.push( { mesh, meshIndex, start: range.start, count: range.count, flips } );
+
 		// A placement with nothing to trace would get a TLAS leaf with no BLAS to point at.
 		if ( range.count > 0 ) {
 
@@ -1303,6 +1307,16 @@ export class GeometryExtractor {
 		if ( ! m || ! ( m.emissiveIntensity > 0 ) ) return false;
 		const e = m.emissive;
 		return !! e && ( e.r > 0 || e.g > 0 || e.b > 0 );
+
+	}
+
+	/** A mesh's material index; its vertices' alphas may make a transparent material blend. @private */
+	_materialOf( mesh ) {
+
+		const { material } = mesh;
+		const index = this.processMaterial( material );
+		if ( noteVertexAlpha( mesh ) ) this.materials[ index ].alphaMode = deriveAlphaMode( material );
+		return index;
 
 	}
 
@@ -1639,6 +1653,7 @@ export class GeometryExtractor {
 
 	}
 
+	/** @returns {boolean[]} whether each copy written winds the other way (its second and third corners swapped) */
 	extractGeometry( mesh, materialIndex, meshIndex, bake = false, expandInstances = false ) {
 
 		mesh.updateMatrix();
@@ -1646,7 +1661,7 @@ export class GeometryExtractor {
 
 		const geometry = mesh.geometry;
 		const positions = geometry.attributes.position;
-		if ( ! positions ) return;
+		if ( ! positions ) return [];
 		if ( ! geometry.attributes.normal ) geometry.computeVertexNormals();
 		const normals = geometry.attributes.normal;
 		const uvs = geometry.attributes.uv;
@@ -1662,20 +1677,22 @@ export class GeometryExtractor {
 			const count = mesh.count ?? ( mesh.instanceMatrix.array.length / 16 );
 			const inst = this._matrixPool.mat4;
 			const world = new Matrix4();
+			const flips = [];
 
 			for ( let i = 0; i < count; i ++ ) {
 
 				inst.fromArray( mesh.instanceMatrix.array, i * 16 );
 				world.multiplyMatrices( mesh.matrixWorld, inst );
 				const normalMatrix = new Matrix3().getNormalMatrix( world );
+				flips.push( determinant3( world.elements ) < 0 );
 				this.extractTrianglesInBatch(
 					positions, normals, uvs, indices, triangleCount, materialIndex, meshIndex,
-					world, normalMatrix, determinant3( world.elements ) < 0, box, flat
+					world, normalMatrix, flips[ i ], box, flat
 				);
 
 			}
 
-			return;
+			return flips;
 
 		}
 
@@ -1686,6 +1703,7 @@ export class GeometryExtractor {
 		const flip = bake && determinant3( bakeMatrix.elements ) < 0;
 
 		this.extractTrianglesInBatch( positions, normals, uvs, indices, triangleCount, materialIndex, meshIndex, bakeMatrix, bakeNormal, flip, box, flat );
+		return [ flip ];
 
 	}
 
@@ -2062,7 +2080,7 @@ export class GeometryExtractor {
 
 		if ( object.isMesh && object.geometry && object.material ) {
 
-			const materialIndex = this.processMaterial( object.material );
+			const materialIndex = this._materialOf( object );
 			object.userData.materialIndex = materialIndex;
 
 			const meshIndex = this.meshes.length;
@@ -2109,6 +2127,7 @@ export class GeometryExtractor {
 		this.materialTriangleCounts = []; // Per-material triangle count (for sort-bin remap, item 41)
 		this.meshes = [];
 		this.meshTriangleRanges = []; // Per-mesh { start, count } for TLAS/BLAS
+		this.vertexColors = []; // meshes whose geometry has colours (VertexColors.js)
 		this._geometryRanges = new Map(); // geometry+material -> the range that already holds it
 		this.expandedTriangleCount = 0; // triangles as a per-mesh walk would count them
 		this._allocatePlacements( 0 ); // SoA placements: sourceMesh column + 16 floats each
@@ -2151,6 +2170,7 @@ export class GeometryExtractor {
 			materialTriangleCounts: this.materialTriangleCounts,
 			meshes: this.meshes,
 			meshTriangleRanges: this.meshTriangleRanges, // Per-mesh { start, count } for TLAS/BLAS
+			vertexColors: this.vertexColors,
 			expandedTriangleCount: this.expandedTriangleCount,
 			instanceSource: this.instanceSource.subarray( 0, this.instanceCount ),
 			matrixRuns: this._matrixRuns(),

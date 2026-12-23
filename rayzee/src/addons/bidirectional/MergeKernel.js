@@ -71,8 +71,11 @@ export function buildMergeClearKernel( { head, hashSize } ) {
 
 }
 
-/** Files each light vertex of this frame at the head of its cell's list. */
-export function buildMergeInsertKernel( { hitBufferRW, head, bidirectional: bdpt } ) {
+/**
+ * Files each light vertex of this frame at the head of its cell's list. The rest of the list hangs off the vertex's own
+ * record, or off `nextBase` in the heads' buffer where vertex colours take the record's lane.
+ */
+export function buildMergeInsertKernel( { hitBufferRW, head, nextBase = null, bidirectional: bdpt } ) {
 
 	const { lightPaths, slotsPerPath, lightTag, hashMask } = bdpt;
 
@@ -95,7 +98,9 @@ export function buildMergeInsertKernel( { hitBufferRW, head, bidirectional: bdpt
 		const at = cachedVertex( slot );
 		const { shell, cell } = filing( bdpt, readVertexPosition( hitBufferRW, at ) );
 		const bucket = cellHash( shell, cell, hashMask );
-		writeVertexNext( hitBufferRW, at, atomicFunc( 'atomicExchange', head.element( bucket ), slot ) );
+		const next = atomicFunc( 'atomicExchange', head.element( bucket ), slot );
+		if ( nextBase === null ) writeVertexNext( hitBufferRW, at, next );
+		else atomicStore( head.element( slot.add( uint( nextBase ) ) ), next );
 
 	} );
 
@@ -104,7 +109,7 @@ export function buildMergeInsertKernel( { hitBufferRW, head, bidirectional: bdpt
 export function buildMergeKernel( params ) {
 
 	const {
-		rayBufferRW, hitBufferRO, activeIndicesRO, counters, head, materialBuffer, bidirectional: bdpt,
+		rayBufferRW, hitBufferRO, activeIndicesRO, counters, head, nextBase = null, materialBuffer, bidirectional: bdpt,
 		maxBounceCount, globalIlluminationIntensity, fireflyThreshold, accumFrame,
 		// Some material passes light through diffusely: light arriving from behind its surface merges too.
 		diffuseTransmission = true,
@@ -139,7 +144,7 @@ export function buildMergeKernel( params ) {
 
 		// A merged path of k scattering vertices: the camera's cameraDepth + 1 and the light's l share one.
 		const lightBudget = int( maxBounceCount ).add( int( 1 ) ).sub( cameraDepth ).toVar();
-		const material = resolveSurfaceMaterial( cam.materialIndex, cam.uv, cam.N, materialBuffer );
+		const material = resolveSurfaceMaterial( cam, materialBuffer, nextBase !== null );
 		const gathered = vec3( 0.0 ).toVar();
 
 		const radius = mergeRadiusAt( bdpt, cam.position ).toVar();
@@ -211,7 +216,7 @@ export function buildMergeKernel( params ) {
 
 				} );
 
-				slot.assign( readVertexNext( hitBufferRO, at ) );
+				slot.assign( nextBase === null ? readVertexNext( hitBufferRO, at ) : atomicLoad( head.element( slot.add( uint( nextBase ) ) ) ) );
 				steps.addAssign( int( 1 ) );
 
 			} );

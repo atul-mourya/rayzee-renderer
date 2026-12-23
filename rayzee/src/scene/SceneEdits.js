@@ -5,6 +5,7 @@ import { usesTextureCoordinates } from './GeometryExtractor.js';
 import { scheduleRespill } from '../memory/SceneSpill.js';
 import { collectVolumes } from './Volumes.js';
 import { VOLUME_LAYOUT } from './BufferLayout.js';
+import { usesVertexColors } from '../shaders/VertexColor.js';
 
 // A scene loaded past the in-memory line keeps its geometry packed on the GPU (PathTracerStage `compactLayout`).
 function assertDeformable( app, what ) {
@@ -49,6 +50,9 @@ export function refitBLASes( app, affectedMeshIndices, newPositions, newNormals 
 		// re-upload here is gigabytes on a large scene, for one mesh's worth of change.
 		const dirty = app._sdf.computeBLASDirtyRanges( [ meshIndex ] );
 		app.stages.pathTracer.updateBufferRanges( dirty.triRanges, dirty.bvhRanges );
+		// The rebuild reordered its triangles.
+		const vertexColors = app._sdf.vertexColorSource( { meshIndex } );
+		if ( vertexColors ) app.stages.pathTracer.writeVertexColors( vertexColors );
 		// The rebuilt tree may be deeper than the one it replaced.
 		app.stages.pathTracer.remeasureTraversalStack( app._sdf.bvh );
 		app.reset( false, { motion: true } );
@@ -346,12 +350,21 @@ export async function rebuildMaterials( app, scene ) {
 	// Arrays the rebuild replaced are freed; the scene's processor no longer owns any.
 	if ( app._sdf && stage?.materialData.srgbBuckets !== app._sdf.srgbBucketTextures ) app._sdf.srgbBucketTextures = app._sdf.linearBucketTextures = null;
 
-	// Loaded without texture coordinates, and a material has a texture now: they go up again from the records.
-	if ( stage?.triangleStorageNode?.withoutUV && app._sdf?.triangles && usesTextureCoordinates( scene || app.meshScene ) ) {
+	// Loaded without texture coordinates, and a material has a texture now, or shows vertex colours no material showed:
+	// the triangles go up again from the records. Else the colours alone, for a material swapped or a new working space.
+	const sdf = app._sdf?.triangles ? app._sdf : null;
+	const vertexColors = sdf?.vertexColorSource() ?? null;
+	const textured = stage?.triangleStorageNode?.withoutUV && sdf && usesTextureCoordinates( scene || app.meshScene );
+	if ( textured || stage?.vertexColorsNeedBuffers( vertexColors ) ) {
 
-		app._sdf.textureCoordinates = true;
-		stage.setTriangleData( app._sdf.triangles, app._sdf.triangleCount, { textureCoordinates: true } );
+		if ( textured ) sdf.textureCoordinates = true;
+		stage.setTriangleData( sdf.triangles, sdf.triangleCount, { textureCoordinates: sdf.textureCoordinates, vertexColors } );
 		stage.setupMaterial();
+
+	} else if ( usesVertexColors( stage?.triangleStorageNode ) ) {
+
+		const all = sdf?.vertexColorSource( { all: true } );
+		if ( all ) stage.writeVertexColors( all );
 
 	}
 

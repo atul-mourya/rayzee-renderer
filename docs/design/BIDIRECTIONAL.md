@@ -195,7 +195,9 @@ exactly the unidirectional kernels: everything bidirectional is JS-gated on `par
     0, LightSplat's has none. Merging alone keeps it, so that view still sums every merge of a path.
   - **Grid:** light vertices are filed by their radius in shells (ratio 1.25; a sphere reaches at most two), each a
     hash grid of cells 2 · its largest radius / (1 − slope) wide — one list a cell through the cached record's spare
-    lane (`next`, record quad 3 .w; `extra` moved to the material word's top 8 bits). `mergeClear` + `mergeInsert`
+    lane (`next`, record quad 3 .w; `extra` moved to the material word's top 8 bits). In a scene with vertex colours
+    that lane is the surface's (RGB9E5, what Connect, LightSplat and Merge multiply the base colour by), and the lists
+    sit behind their heads in the heads' buffer (`nextBase`, 4 B a light vertex). `mergeClear` + `mergeInsert`
     after the light pass; `merge` after `connect` walks 2³ cells per shell, counting a light vertex only in its own
     shell and cell (a hash collision would count it twice), at most 1024 a cell. Heads: a power of two ≥ the cache
     slots (16 MB at 4M).

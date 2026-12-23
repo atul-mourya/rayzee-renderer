@@ -316,10 +316,10 @@ ${material}
         asset inputs:filename = @./tex/rock.ptx@
     }`, 'color3f[] primvars:displayColor = [(0.2, 0.4, 0.6), (0.4, 0.6, 0.8), (0.6, 0.8, 1)] ( interpolation = "vertex" )' ) );
 
-		const { material } = meshes( group )[ 0 ];
-		expect( material.color.r ).toBeCloseTo( 0.16, 2 );
-		expect( material.color.g ).toBeCloseTo( 0.36, 2 );
-		expect( material.color.b ).toBeCloseTo( 0.64, 2 );
+		const [ { geometry, material } ] = meshes( group );
+		expect( material.vertexColors ).toBe( true );
+		expect( material.color.toArray() ).toEqual( [ 1, 1, 1 ] );
+		[ 0.04, 0.16, 0.36, 0.16, 0.36, 0.64, 0.36, 0.64, 1 ].forEach( ( v, i ) => expect( geometry.attributes.color.array[ i ] ).toBeCloseTo( v, 5 ) );
 
 	} );
 
@@ -346,6 +346,112 @@ ${material}
     color3f[] primvars:displayColor = [(0.5, 0.5, 0.25)]
 }` ) } );
 		expect( meshes( plain.group )[ 0 ].material.color.b ).toBeCloseTo( 0.25, 2 );
+
+	} );
+
+	describe( 'colours a mesh gives its points', () => {
+
+		// Two quads side by side, points 0–5: ( x, y ) = 0,0 1,0 2,0 0,1 1,1 2,1.
+		const quads = ( colors, extra = '' ) => ( { 'root.usda': usda( `def Mesh "quads"
+{
+    int[] faceVertexCounts = [4, 4]
+    int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0)]
+    ${colors}
+}${extra}` ) } );
+		const color3 = ( values, interpolation, indices = '' ) => `color3f[] primvars:displayColor = [${values.map( ( v ) => `(${v}, 0, 0)` )}] ( interpolation = "${interpolation}" )\n${indices}`;
+		/** "x,y" → the reds its triangles' corners there have, by face. */
+		const redsAt = ( { geometry } ) => {
+
+			const { position, color } = geometry.attributes, out = {};
+			for ( let i = 0; i < geometry.index.count; i ++ ) {
+
+				const v = geometry.index.getX( i );
+				( out[ `${position.getX( v )},${position.getY( v )}` ] ??= [] )[ Math.floor( i / 6 ) ] = Math.round( color.getX( v ) * 100 ) / 100;
+
+			}
+
+			return out;
+
+		};
+
+		const perPoint = { '0,0': [ 0.1 ], '1,0': [ 0.2, 0.2 ], '2,0': [ undefined, 0.3 ], '0,1': [ 0.4 ], '1,1': [ 0.5, 0.5 ], '2,1': [ undefined, 0.6 ] };
+
+		it.each( [
+			[ 'point', color3( [ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6 ], 'vertex' ), perPoint ],
+			[ 'point, by index', color3( [ 0.6, 0.5, 0.4, 0.3, 0.2, 0.1 ], 'varying', 'int[] primvars:displayColor:indices = [5, 4, 3, 2, 1, 0]' ), perPoint ],
+			[ 'face', color3( [ 0.1, 0.9 ], 'uniform' ), { '0,0': [ 0.1 ], '1,0': [ 0.1, 0.9 ], '2,0': [ undefined, 0.9 ], '0,1': [ 0.1 ], '1,1': [ 0.1, 0.9 ], '2,1': [ undefined, 0.9 ] } ],
+			[ 'corner', color3( [ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8 ], 'faceVarying' ), { '0,0': [ 0.1 ], '1,0': [ 0.2, 0.5 ], '2,0': [ undefined, 0.6 ], '0,1': [ 0.4 ], '1,1': [ 0.3, 0.8 ], '2,1': [ undefined, 0.7 ] } ],
+		] )( 'by %s', async ( _, colors, expected ) => {
+
+			const [ mesh ] = meshes( ( await load( quads( colors ) ) ).group );
+			expect( mesh.material.vertexColors ).toBe( true );
+			expect( mesh.material.color.toArray() ).toEqual( [ 1, 1, 1 ] );
+			expect( redsAt( mesh ) ).toEqual( expected );
+
+		} );
+
+		it.each( [
+			[ 'one colour all over', color3( [ 0.4, 0.4, 0.4, 0.4, 0.4, 0.4 ], 'vertex' ), 0.4 ],
+			[ 'fewer colours than points', color3( [ 0.2, 0.6 ], 'vertex' ), 0.4 ],
+			[ 'an index past the colours', color3( [ 0.2, 0.6 ], 'uniform', 'int[] primvars:displayColor:indices = [0, 7]' ), 0.4 ],
+		] )( 'as their mean for %s', async ( _, colors, mean ) => {
+
+			const [ mesh ] = meshes( ( await load( quads( colors ) ) ).group );
+			expect( mesh.material.vertexColors ).toBe( false );
+			expect( mesh.geometry.attributes.color ).toBeUndefined();
+			expect( mesh.material.color.r ).toBeCloseTo( mean, 2 );
+
+		} );
+
+		it( 'as their mean where the load keeps none (a build through disk)', async () => {
+
+			const [ mesh ] = meshes( ( await load( quads( color3( [ 0.1, 0.9 ], 'uniform' ) ), 'root.usda', { vertexColors: false } ) ).group );
+			expect( [ mesh.material.vertexColors, mesh.geometry.attributes.color ] ).toEqual( [ false, undefined ] );
+			expect( mesh.material.color.r ).toBeCloseTo( 0.5, 2 );
+
+		} );
+
+		it( 'apart from a white mesh, whose material is alike but for them', async () => {
+
+			const white = `
+def Mesh "white"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(5, 0, 0), (6, 0, 0), (5, 1, 0)]
+    color3f[] primvars:displayColor = [(1, 1, 1)]
+}`;
+			const { group } = await load( quads( color3( [ 0.1, 0.9 ], 'uniform' ), white ) );
+			for ( const mesh of meshes( group ) ) expect( mesh.material.vertexColors ).toBe( !! mesh.geometry.attributes.color );
+			expect( meshes( group ).map( ( m ) => m.material.vertexColors ).sort() ).toEqual( [ false, true ] );
+
+		} );
+
+		it( 'merged with other meshes\', each keeping its own', async () => {
+
+			const second = `
+def Mesh "tri"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(5, 0, 0), (6, 0, 0), (5, 1, 0)]
+    color3f[] primvars:displayColor = [(0.7, 0, 0), (0.8, 0, 0), (0.9, 0, 0)] ( interpolation = "vertex" )
+}
+def Mesh "grey"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(8, 0, 0), (9, 0, 0), (8, 1, 0)]
+}`;
+			const { group } = await load( quads( color3( [ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6 ], 'vertex' ), second ), 'root.usda', { mergeShapesAbove: 1 } );
+			const coloured = meshes( group ).filter( ( m ) => m.material.vertexColors );
+			const reds = Object.assign( {}, ...coloured.map( redsAt ) );
+			for ( const [ at, red ] of [[ '0,0', 0.1 ], [ '2,1', 0.6 ], [ '5,0', 0.7 ], [ '6,0', 0.8 ], [ '5,1', 0.9 ]] ) expect( reds[ at ].find( ( v ) => v !== undefined ) ).toBe( red );
+			for ( const mesh of coloured ) expect( mesh.geometry.attributes.color.count ).toBe( mesh.geometry.attributes.position.count );
+			expect( meshes( group ).some( ( m ) => ! m.material.vertexColors && ! m.geometry.attributes.color ) ).toBe( true );
+
+		} );
 
 	} );
 

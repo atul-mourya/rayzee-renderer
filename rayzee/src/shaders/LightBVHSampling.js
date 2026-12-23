@@ -21,7 +21,6 @@ import {
 	abs,
 } from 'three/tsl';
 import { MIN_PDF, offPlane } from './Common.js';
-import { usesEmissionMaps } from './SceneResources.js';
 import { sideAccepts } from './BVHTraversal.js';
 import { getRandomSample1D, getRandomSample2D } from './Random.js';
 import {
@@ -40,6 +39,7 @@ import {
 	SphericalTriangleSampleResult,
 	sampleTriangleAnySide,
 	emissionMapAt,
+	emissionVaries,
 } from './EmissiveSampling.js';
 
 // Number of TSL structs / layout constants
@@ -387,7 +387,7 @@ const makeSampleLightBVHTriangle = ( indexed, anySide = false ) => Fn( ( [
 		} );
 
 		// The point's own emission: the tree keeps each triangle's flat.
-		if ( usesEmissionMaps( builder ) ) If( result.valid, () => {
+		if ( emissionVaries( builder, triangleBuffer ) ) If( result.valid, () => {
 
 			if ( indexed ) result.flatEmission.assign( result.emission );
 			result.emission.mulAssign( emissionMapAt( emissiveTriangleBuffer, triangleBuffer, triangleIndex, triData.materialIndex, result.position, triData.v0, triData.v1, triData.v2 ) );

@@ -116,6 +116,39 @@ export function unpackNormalOct( packed, out ) {
 
 }
 
+const FLOAT = new Float32Array( 1 ), FLOAT_BITS = new Uint32Array( FLOAT.buffer );
+const RGB9E5_SCALE = Float64Array.from( { length: 33 }, ( _, e ) => 2 ** ( 24 - e ) );
+
+/**
+ * A colour as three 9-bit parts of its largest channel's power of two (shared exponent, RGB9E5): 1 and 0 exact, any
+ * other channel within 1/1024 of the largest. Read back by shaders/VertexColor.js.
+ */
+export function packRGB9E5( r, g, b ) {
+
+	const held = ( v ) => ( v > 0 ? Math.min( v, 65408 ) : 0 ); // NaN too
+	r = held( r ); g = held( g ); b = held( b );
+	const top = Math.max( r, g, b );
+	if ( top < 2 ** - 25 ) return 0;
+	// The power of two at or below it, from its float bits: a log2 a vertex took most of the packing's time.
+	FLOAT[ 0 ] = top;
+	let e = Math.max( 0, ( FLOAT_BITS[ 0 ] >>> 23 ) - 111 );
+	if ( Math.round( top * RGB9E5_SCALE[ e ] ) > 511 ) e ++;
+	const scale = RGB9E5_SCALE[ e ];
+	return ( e << 27 | Math.round( b * scale ) << 18 | Math.round( g * scale ) << 9 | Math.round( r * scale ) ) >>> 0;
+
+}
+
+/** A triangle's vertex colour row: three RGB9E5 corners, then their alphas (10 bits each) and these. A row of zeros is white. */
+export const VERTEX_COLOR_UNLIT = 2 ** 30; // the colours are the emission's too, an unlit material's
+export const VERTEX_COLOR_SET = 2 ** 31;
+
+export function packVertexAlphas( a, b, c, unlit = false ) {
+
+	const bits = ( v ) => Math.round( Math.min( 1, Math.max( 0, v ) ) * 1023 );
+	return ( bits( a ) | bits( b ) << 10 | bits( c ) << 20 ) + ( unlit ? VERTEX_COLOR_UNLIT : 0 ) + VERTEX_COLOR_SET;
+
+}
+
 // Material data layout constants — single source of truth for material buffer offsets.
 // Shared between CPU writers (TextureCreator, MaterialDataManager) and GPU readers (Common.js getMaterial).
 export const MATERIAL_DATA_LAYOUT = {

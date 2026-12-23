@@ -98,7 +98,8 @@ inherits, specializes, variants), meshes, curves, point instancers, PxrDisneyBsd
 materials, cameras, lights and the dome light as the environment. Each layer is read only when composition reaches it. A
 `.usdz` stays with three.js's loader (`usdFormat`). Ptex colour maps (`PxrPtexture`, and pbrt's `ptex` texture) are
 read when their `.ptx` files are in the folder or archive, within `ptexMemory` (see the options below); without them a
-Ptex input takes the mesh's mean `displayColor`. `sceneSource` is `{ kind: 'local-folder', folder: { name, size, lastModified, sample, files }, key }`
+Ptex input takes the mesh's `displayColor`. A `displayColor` given per point, face or corner is kept as vertex colours
+(past 20M triangles a scene's meshes take their mean instead). `sceneSource` is `{ kind: 'local-folder', folder: { name, size, lastModified, sample, files }, key }`
 — `sample` hashes every file's path, size and date, so any change inside the folder changes it — and
 `sceneSourceFolder` hands the files back, as `{ name, files: [{ path, file }] }`.
 
@@ -431,6 +432,13 @@ An `alphaMap` (OBJ's `map_d`, FBX and Rhino transparency maps) is read as three.
 colour map's alpha, shown only on a transparent or alpha-tested material. The engine packs the two as one image, placed
 as the colour map (white where there is none). An alpha map placed otherwise is laid on the colour map's placement and
 reported as `asset.parameters_ignored`. A new alpha map, like any new map, needs `rebuildMaterials()`.
+
+Vertex colours (glTF's `COLOR_0`, a geometry's `color` attribute) show where the material has `vertexColors`, as in
+three.js: they multiply the base colour, and their alpha the opacity (on a transparent or alpha-tested material); an unlit
+`MeshBasicMaterial`'s light takes them too. Values past 1 are kept. After changing the attribute (with `needsUpdate`),
+the material or its `vertexColors`, call `rebuildMaterials()`. An `InstancedMesh`'s `instanceColor` is not read. A scene
+that spills to disk has no room for them: its surfaces show their material's colour and the engine reports
+`geometry.vertex_colors_dropped`.
 
 Node materials from `three/webgpu` (`MeshStandardNodeMaterial` and the rest) are read as the material each stands for;
 their node graphs (`colorNode` and the like) are not. As in three.js, a `flatShading` material shows each face's own

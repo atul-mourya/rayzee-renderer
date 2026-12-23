@@ -305,6 +305,15 @@ texture (`usesTextureCoordinates`, `SceneProcessor.textureCoordinates`) the shad
 a `uvec2` a triangle (24 B less; `withoutUV` on the pair), and `triangleRow` reads its UVs as zero; `rebuildMaterials`
 brings them back when a texture arrives.
 
+**Vertex colours** (`scene/VertexColors.js`, `shaders/VertexColor.js`) are a uvec4 a triangle behind the last shade row, in
+the same buffer (no binding of their own), allocated only while some mesh shows one that is not white: three RGB9E5
+corners, then three 10-bit alphas with two flags (set; unlit, whose emission they multiply too). A row of zeros is white,
+so only coloured meshes are written. They are written in the tree's order, from the geometry, and again when a background
+rebuild reorders a mesh or the working space changes. `triangleBuffer.colorBase` is where they start, null without them, and
+gates every use, so other scenes' WGSL is unchanged. The hit record holds UVs, not barycentrics: `applyVertexColor`
+finds them from the hit point. ⚠️ Light sampling weighs an unlit surface by its flat emission: unbiased, noisier where its
+colours vary widely. The compact layout and spilled scenes have none (`geometry.vertex_colors_dropped`).
+
 **Buffer parts.** Dawn caps one buffer at 4 GiB − 4 even where Metal allows 13.3 GB, so past
 `maxStorageBufferBindingSize` the BVH, geo and shade stores are each split into parts of whole records
 (`StorageParts` in `shaders/ThreePatches.js`; `stage._bvhParts` / `_geoParts` / `_shadeParts`), read through

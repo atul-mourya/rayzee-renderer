@@ -139,6 +139,19 @@ describe( 'file formats', () => {
 
 	} );
 
+	it( 'shows a PLY mesh\'s vertex colours', async () => {
+
+		const colored = PLY_FACE.replace( 'property float z\n', 'property float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n' )
+			.replace( '0 0 0\n1 0 0\n0 1 0\n', '0 0 0 255 0 0\n1 0 0 0 255 0\n0 1 0 0 0 255\n' );
+		const { model } = await plyFormat.parse( new File( [ colored ], 'c.ply' ), { filename: 'c.ply', cache: {} } );
+		expect( model.material.vertexColors ).toBe( true );
+		const { color } = model.geometry.attributes;
+		expect( [ 0, 1, 2 ].map( ( i ) => [ color.getX( i ), color.getY( i ), color.getZ( i ) ] ) ).toEqual( [[ 1, 0, 0 ], [ 0, 1, 0 ], [ 0, 0, 1 ]] );
+		const { model: plain } = await plyFormat.parse( new File( [ PLY_FACE ], 'p.ply' ), { filename: 'p.ply', cache: {} } );
+		expect( plain.material.vertexColors ).toBe( false );
+
+	} );
+
 	it( 'reads a PLY with faces as a mesh', async () => {
 
 		const { model } = await plyFormat.parse( new File( [ PLY_FACE ], 'face.ply' ), { filename: 'face.ply', cache: {} } );

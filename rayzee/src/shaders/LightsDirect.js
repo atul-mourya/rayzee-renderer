@@ -42,6 +42,7 @@ import { calculateBeerLawAbsorption } from './MaterialTransmission.js';
 import { mapUV, mapWrap, sampleBucket } from './TextureSampling.js';
 import { fogTransmittance } from './Fog.js';
 import { volumeTransmittance } from './Volume.js';
+import { usesVertexColors, vertexColorAt } from './VertexColor.js';
 import { shadowSurfaceLane, traverseBVHShadow, traverseBVHShadowCameraCulled } from './BVHTraversal.js';
 import { TRI_MATERIAL_MASK } from '../scene/BufferLayout.js';
 
@@ -120,6 +121,12 @@ const makeTraceShadowRay = ( refractiveBlocks, shadowWalk = traverseBVHShadow ) 
 				} );
 
 			}
+
+			if ( usesVertexColors( triangleBuffer ) ) If( shadowMaterial.alphaMode.notEqual( int( 0 ) ), () => {
+
+				texAlpha.mulAssign( vertexColorAt( triangleBuffer, shadowHit.triangleIndex, shadowHit.uv ).a );
+
+			} );
 
 			If( shadowMaterial.alphaMode.equal( int( 1 ) ), () => {
 
@@ -216,6 +223,8 @@ const makeTraceShadowRay = ( refractiveBlocks, shadowWalk = traverseBVHShadow ) 
 				tint.mulAssign( sampleBucket( shadowAlbedoMaps, shadowMaterial.albedoMapIndex, hitTextureUV(), mapWrap( builder, shadowMaterial.albedoTransform ) ).rgb );
 
 			} );
+
+			if ( usesVertexColors( triangleBuffer ) ) tint.mulAssign( vertexColorAt( triangleBuffer, shadowHit.triangleIndex, shadowHit.uv ).rgb );
 
 			// Shadow rays go straight through, so both faces see the outside-in angle and eta.
 			const fresnel = fresnelDielectric( abs( dot( dir, N ) ), max( shadowMaterial.ior, 1.0 ) );

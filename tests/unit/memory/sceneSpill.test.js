@@ -408,7 +408,7 @@ describe( 'deciding to spill', () => {
 		expect( sceneBudgets( { _memorySpill: false, storage: {} }, options ) ).toBe( options );
 		expect( sceneBudgets( { _memorySpill: 'auto', storage: null }, options ) ).toBe( options );
 		expect( sceneBudgets( { _memorySpill: 'auto', storage: {} }, options ) ).toEqual( { maxTriangles: 5, maxPlacements: SPILL_PLACEMENT_BUDGET } );
-		expect( sceneBudgets( { _memorySpill: true, storage: {} }, {} ) ).toEqual( { maxTriangles: SPILL_TRIANGLE_BUDGET, maxPlacements: SPILL_PLACEMENT_BUDGET } );
+		expect( sceneBudgets( { _memorySpill: true, storage: {} }, {} ) ).toEqual( { maxTriangles: SPILL_TRIANGLE_BUDGET, maxPlacements: SPILL_PLACEMENT_BUDGET, vertexColors: false } );
 
 	} );
 

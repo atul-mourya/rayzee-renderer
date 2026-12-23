@@ -22,6 +22,7 @@ import { SpillStore } from '../storage/SpillStore.js';
 import { GeometrySpill } from '../storage/GeometrySpill.js';
 import { partitionRange, joinPieces } from '../bvh/SplitBLAS.js';
 import { rebaseNodes } from '../bvh/BVHLeafFold.js';
+import { vertexColorsOf } from './VertexColors.js';
 import BVHWorker from '../bvh/BVHWorker.js?worker&inline';
 import TLASWorker from '../bvh/TLASWorker.js?worker&inline';
 import { createWorker, hardwareThreads, nextTask, timeSlicer } from '../Platform.js';
@@ -902,6 +903,7 @@ export class SceneProcessor {
 		this.materialTriangleCounts = extractedData.materialTriangleCounts; // Per-material tri count for sort-bin remap
 		this.meshes = extractedData.meshes;
 		this.meshTriangleRanges = extractedData.meshTriangleRanges; // Per-mesh { start, count } for TLAS/BLAS
+		this.vertexColors = extractedData.vertexColors ?? [];
 		this._adoptTextureLists( extractedData );
 		this.directionalLights = extractedData.directionalLights;
 		this.cameras = extractedData.cameras;
@@ -2049,6 +2051,7 @@ export class SceneProcessor {
 
 		// Reset all containers
 		this.meshes = [];
+		this.vertexColors = null;
 		this.geometryExtractor?.resetArrays();
 		this.triangles = [];
 		this._setTriangleData( null );
@@ -2325,10 +2328,23 @@ export class SceneProcessor {
 		for ( const [ records, kind ] of [[ this.triangles, 'triangles' ], [ this.bvh, 'bvh' ]] ) {
 
 			if ( ! records?.chunks || records.chunks.length < 2 || records._gpuUpload ) continue;
-			const upload = uploader( records, kind, { textureCoordinates: this.textureCoordinates } );
+			const upload = uploader( records, kind, { textureCoordinates: this.textureCoordinates, vertexColors: this.vertexColorSource() } );
 			for ( let k = 0; k < records.chunks.length; k ++ ) if ( records.chunks[ k ] ) await upload( k );
 
 		}
+
+	}
+
+	/**
+	 * What the path tracer writes vertex colour rows from (scene/VertexColors.js), or null when no mesh shows any.
+	 * @param {{ meshIndex?: number, all?: boolean }} [options] - `meshIndex`: only the mesh whose triangles this one shows;
+	 *   `all`: meshes that no longer show theirs too, whose rows are cleared
+	 */
+	vertexColorSource( { meshIndex = null, all = false } = {} ) {
+
+		const start = meshIndex === null ? null : this.meshTriangleRanges?.[ meshIndex ]?.start;
+		const meshes = ( this.vertexColors ?? [] ).filter( ( c ) => ( all || vertexColorsOf( c.mesh ) ) && ( start === null || c.start === start ) );
+		return meshes.length ? { meshes, orderOf: ( m ) => this.instanceTable?.bvhToOriginal.get( m ) ?? null } : null;
 
 	}
 
@@ -2341,7 +2357,7 @@ export class SceneProcessor {
 
 		}
 
-		pathTracer.setTriangleData( this.triangles, this.triangleCount, { textureCoordinates: this.textureCoordinates } );
+		pathTracer.setTriangleData( this.triangles, this.triangleCount, { textureCoordinates: this.textureCoordinates, vertexColors: this.vertexColorSource() } );
 
 		if ( ! this.bvh ) {
 

@@ -392,12 +392,13 @@ export function setMemorySpill( app, mode ) {
 
 /**
  * Triangle and placement budgets for a scene archive: raised whenever a build could spill, since the preflight
- * refuses what cannot fit either way. @private
+ * refuses what cannot fit either way. A build sent through disk keeps no vertex colours (PathTracerStage), so a USD's
+ * meshes take their mean. @private
  */
 export function sceneBudgets( app, options ) {
 
 	if ( app._memorySpill === false || ! app.storage ) return options;
-	return { maxTriangles: SPILL_TRIANGLE_BUDGET, maxPlacements: SPILL_PLACEMENT_BUDGET, ...options };
+	return { maxTriangles: SPILL_TRIANGLE_BUDGET, maxPlacements: SPILL_PLACEMENT_BUDGET, ...( app._memorySpill === true && { vertexColors: false } ), ...options };
 
 }
 

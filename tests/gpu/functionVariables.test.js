@@ -5,7 +5,7 @@
  */
 
 import { it, expect } from 'vitest';
-import { Mesh, MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry, SphereGeometry, BoxGeometry, PointLight, SpotLight, DirectionalLight, RectAreaLight, DataTexture, RepeatWrapping, Scene } from 'three';
+import { BufferAttribute, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry, SphereGeometry, BoxGeometry, PointLight, SpotLight, DirectionalLight, RectAreaLight, DataTexture, RepeatWrapping, Scene } from 'three';
 import { describeGPU } from './gpu.js';
 import { nodePlatform } from '@/core/node/NodePlatform.js';
 import { NodeWorker } from '@/core/node/NodeWorker.js';
@@ -142,12 +142,16 @@ async function largestFunctions( integrator ) {
 	glass.position.set( - 1, 0.6, 0 );
 	coat.position.set( 1, 0.6, 0 );
 	lamp.position.set( 0, 2, - 1 );
+	// Vertex colours, an unlit surface's too: light sampling reads those.
+	const painted = new Mesh( new PlaneGeometry(), new MeshBasicMaterial( { vertexColors: true } ) );
+	painted.geometry.setAttribute( 'color', new BufferAttribute( new Float32Array( 16 ).fill( 0.5 ), 4 ) );
 	const point = new PointLight( 0xffffff, 20 );
 	point.userData.radius = 0.1;
 	const rect = new RectAreaLight( 0xffffff, 5, 1, 1 );
 	const smoke = new Volume( VolumeGrid.fromFunction( 8, () => 1 ), { emissionGrid: VolumeGrid.fromFunction( 8, () => 1 ), emissionStrength: 1 } );
-	await app.loadObject3D( new Scene().add( floor, glass, coat, lamp, point, new SpotLight(), new DirectionalLight(), rect, smoke ), 'features' );
+	await app.loadObject3D( new Scene().add( floor, glass, coat, lamp, painted, point, new SpotLight(), new DirectionalLight(), rect, smoke ), 'features' );
 	await app.environmentManager.setMode( 'procedural' );
+	expect( pt.triangleStorageNode.unlitColors ).toBe( true );
 	await app.renderFrames( 1 );
 
 	releaseHitDistance?.();

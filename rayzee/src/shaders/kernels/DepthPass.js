@@ -8,6 +8,7 @@ import { getMaterial, offsetRayOrigin } from '../Common.js';
 import { KernelManager } from '../../pathtracer/KernelManager.js';
 import { computeUVCache, processAlbedo, buildBucketTextureNodes } from '../TextureSampling.js';
 import { withSceneResources } from '../SceneResources.js';
+import { usesVertexColors, applyVertexColor } from '../VertexColor.js';
 
 /** Where nothing was hit, as Cycles writes its depth pass. */
 const DEPTH_BACKGROUND = 1e10;
@@ -116,7 +117,9 @@ export class DepthPass {
 					If( material.alphaMode.notEqual( int( 0 ) ), () => {
 
 						const uvCache = UVCache.wrap( computeUVCache( hit.uv, material ) ).toVar();
-						const alpha = processAlbedo( material, uvCache ).a.mul( material.opacity );
+						const albedo = processAlbedo( material, uvCache ).toVar();
+						if ( usesVertexColors( triangles ) ) applyVertexColor( { tris: triangles, triIndex: hit.triangleIndex, hitPoint: hit.hitPoint, bvhBuffer: bvh, instanceLeaf: hit.instanceLeaf, albedo } );
+						const alpha = albedo.a.mul( material.opacity );
 						const cutoff = select( material.alphaMode.equal( int( 1 ) ).and( material.alphaTest.greaterThan( 0.0 ) ), material.alphaTest, float( 0.5 ) );
 						seeThrough.assign( select( alpha.lessThan( cutoff ), float( 1 ), float( 0 ) ) );
 

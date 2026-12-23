@@ -252,7 +252,6 @@
 
 ## USD import
 
-- [ ] **Vertex colours** — displayColor varies per vertex; the engine has none, so each mesh takes its mean.
 - [ ] **Light linking** — Moana's palm keys light only the palms (`collection:lightLink`); here every light lights everything.
 - [ ] **Camera dome** — Moana's `sky_dome_cam_llc` (islandsunVIS.png) is the background, the lighting dome another image;
   the engine has one environment.

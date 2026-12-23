@@ -44,6 +44,7 @@ export const ISSUE_CODES = Object.freeze( {
 	SETTING_IGNORED: 'setting.ignored',
 	RENDER_NON_FINITE_SAMPLES: 'render.non_finite_samples',
 	VOLUME_DOWNSAMPLED: 'volume.downsampled',
+	VERTEX_COLORS_DROPPED: 'geometry.vertex_colors_dropped',
 	SEARCH_DISAGREES: 'search.disagrees', // no longer recorded since 12.12.1
 } );
 

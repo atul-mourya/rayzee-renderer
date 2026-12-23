@@ -459,3 +459,22 @@ describe( 'PathTracerStage upload pacing', () => {
 	} );
 
 } );
+
+describe( 'PathTracerStage vertex colours in a rebuild', () => {
+
+	const source = { meshes: [ { mesh: { material: new MeshStandardMaterial( { vertexColors: true } ) } } ] };
+	const needs = ( stage, from = source ) => PathTracerStage.prototype.vertexColorsNeedBuffers.call( { _geoParts: {}, _shadeParts: { attrs: [ {} ] }, ...stage }, from );
+
+	it( 'takes new triangle buffers only where the records are in memory and had room', () => {
+
+		expect( needs( {} ) ).toBe( true );
+		expect( needs( {}, null ) ).toBe( false );
+		expect( needs( { _shadeParts: { attrs: [ {} ], colorLane: 24 } } ) ).toBe( false );
+		expect( needs( { _shadeParts: { attrs: [ {}, {} ] } } ) ).toBe( false );
+		expect( needs( { _triangleRecords: { chunks: [ {}, {} ] } } ) ).toBe( true );
+		expect( needs( { _triangleRecords: { chunks: [ {}, null ] } } ) ).toBe( false );
+		expect( needs( { _vertexColorsDropped: true } ) ).toBe( false );
+
+	} );
+
+} );

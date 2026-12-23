@@ -27,6 +27,8 @@ function makeApp( { sdf = {}, pathTracer = {} } = {} ) {
 				updateMeshVisibility: log( 'meshVisibility' ),
 				updateAllMeshVisibility: log( 'allVisibility' ),
 				refreshVolumes: log( 'volumes' ),
+				writeVertexColors: log( 'vertexColors' ),
+				vertexColorsNeedBuffers: vi.fn( () => false ),
 				materialData: {
 					getMaterialProperty: vi.fn( () => 0.5 ),
 					getMaterialPropertySource: vi.fn( () => 'host' ),
@@ -40,6 +42,7 @@ function makeApp( { sdf = {}, pathTracer = {} } = {} ) {
 			triangles: 'triangle store',
 			bvh: 'bvh store',
 			instanceTable: {},
+			vertexColorSource: vi.fn( () => null ),
 			...sdf,
 		},
 	};
@@ -129,6 +132,12 @@ describe( 'refitting geometry', () => {
 			[ 'stack', 'bvh store' ],
 			[ 'reset', false, { motion: true } ],
 		] );
+
+		// Its triangles have a new order: its vertex colours, where it has some, follow.
+		app.calls.length = 0;
+		app._sdf.vertexColorSource.mockImplementation( ( { meshIndex } ) => ( { colours: meshIndex } ) );
+		onSwap( 2 );
+		expect( app.calls.slice( 0, 2 ) ).toEqual( [[ 'ranges', [[ 'tri', 2 ]], [[ 'node', 2 ]]], [ 'vertexColors', { colours: 2 } ]] );
 
 	} );
 
@@ -561,14 +570,14 @@ describe( 'a texture\'s colour space', () => {
 
 describe( 'rebuilding materials', () => {
 
-	function withScene( { withoutUV, textured } ) {
+	function withScene( { withoutUV, textured, colorBase } ) {
 
 		const material = new MeshStandardMaterial();
 		if ( textured ) material.map = new Texture();
 		const scene = new Scene().add( new Mesh( new BufferGeometry(), material ) );
 		const app = makeApp( { sdf: { triangles: 'records', triangleCount: 12 }, pathTracer: {
 			rebuildMaterials: vi.fn( async () => void app.calls.push( [ 'rebuild' ] ) ),
-			triangleStorageNode: { withoutUV },
+			triangleStorageNode: { withoutUV, colorBase },
 			setTriangleData: vi.fn(),
 			setupMaterial: vi.fn(),
 		} } );
@@ -592,8 +601,26 @@ describe( 'rebuilding materials', () => {
 		const { app } = withScene( { withoutUV: true, textured: true } );
 		await SceneEdits.rebuildMaterials( app );
 		expect( app._sdf.textureCoordinates ).toBe( true );
-		expect( app.stages.pathTracer.setTriangleData ).toHaveBeenCalledWith( 'records', 12, { textureCoordinates: true } );
+		expect( app.stages.pathTracer.setTriangleData ).toHaveBeenCalledWith( 'records', 12, { textureCoordinates: true, vertexColors: null } );
 		expect( app.stages.pathTracer.setupMaterial ).toHaveBeenCalledOnce();
+
+	} );
+
+	it( 'uploads the triangles again when a material first shows vertex colours, else rewrites the colours alone', async () => {
+
+		const { app } = withScene( { withoutUV: false, textured: false } );
+		const { pathTracer } = app.stages;
+		app._sdf.vertexColorSource.mockImplementation( ( { all = false } = {} ) => ( { all } ) );
+		pathTracer.vertexColorsNeedBuffers.mockReturnValue( true );
+		await SceneEdits.rebuildMaterials( app );
+		expect( pathTracer.setTriangleData ).toHaveBeenCalledWith( 'records', 12, { textureCoordinates: undefined, vertexColors: { all: false } } );
+		expect( pathTracer.writeVertexColors ).not.toHaveBeenCalled();
+
+		pathTracer.vertexColorsNeedBuffers.mockReturnValue( false );
+		pathTracer.triangleStorageNode.colorBase = {};
+		await SceneEdits.rebuildMaterials( app );
+		expect( pathTracer.setTriangleData ).toHaveBeenCalledOnce();
+		expect( pathTracer.writeVertexColors ).toHaveBeenCalledWith( { all: true } );
 
 	} );
 

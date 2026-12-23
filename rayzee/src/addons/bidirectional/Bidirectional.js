@@ -14,6 +14,7 @@ import { getMaterial, MIN_ROUGHNESS, REC709_LUMINANCE_COEFFICIENTS } from '../..
 import { RayTracingMaterial, MaterialSamples, ExtMapResult } from '../../shaders/Struct.js';
 import { sampleAllMaterialTextures, processAnisotropyMap, applyExtensionMaps, mapUV, NO_UV_AXES } from '../../shaders/TextureSampling.js';
 import { SAMPLER_DIM_AUX_BASE } from '../../shaders/Random.js';
+import { unpackVertexColor } from '../../shaders/VertexColor.js';
 
 // 1D dimensions of a camera vertex's bounce block (Random.js budget) picking its connection.
 export const DIM_CONNECT_PATH = 16;
@@ -155,8 +156,9 @@ export const sourceLampType = ( bdpt, source ) => select( source.lessThan( int( 
 export const sourceLampIndex = ( bdpt, source, type ) => source.sub( select( type.equal( int( 0 ) ), int( bdpt.sourceOffsets[ 0 ] ),
 	select( type.equal( int( 1 ) ), int( bdpt.sourceOffsets[ 1 ] ), select( type.equal( int( 2 ) ), int( bdpt.sourceOffsets[ 2 ] ), int( bdpt.sourceOffsets[ 3 ] ) ) ) ) );
 
-// The material at a stored vertex, folded as ShadeKernel folds it; its shading normal is already stored.
-export function resolveSurfaceMaterial( materialIndex, uv, N, materialBuffer ) {
+// The material at a stored vertex, folded as ShadeKernel folds it; its shading normal is already stored, and its vertex
+// colour where the scene has some (`colored`).
+export function resolveSurfaceMaterial( { materialIndex, uv, N, color }, materialBuffer, colored = false ) {
 
 	const material = RayTracingMaterial.wrap( getMaterial( int( materialIndex ), materialBuffer ) ).toVar();
 	material.normalMapIndex.assign( int( - 1 ) );
@@ -165,6 +167,7 @@ export function resolveSurfaceMaterial( materialIndex, uv, N, materialBuffer ) {
 
 	const samples = MaterialSamples.wrap( sampleAllMaterialTextures( material, uv, N, vec4( 0.0 ), NO_UV_AXES ) ).toVar();
 	const rawRough = samples.roughness.toVar();
+	if ( colored ) samples.albedo.mulAssign( vec4( unpackVertexColor( { packed: color } ), 1.0 ) );
 
 	material.color.assign( samples.albedo );
 	material.metalness.assign( samples.metalness.clamp( 0.0, 1.0 ) );

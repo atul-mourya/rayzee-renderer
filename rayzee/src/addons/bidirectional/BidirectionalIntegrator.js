@@ -9,6 +9,7 @@
 import { uniform, uniformArray, texture, storage, uint } from 'three/tsl';
 import { DataTexture, FloatType, RedFormat, Vector3 } from 'three';
 import { gpuOnlyStorageAttribute } from '../../shaders/ThreePatches.js';
+import { usesVertexColors } from '../../shaders/VertexColor.js';
 import { LIGHT_FLOATS } from '../../pathtracer/UniformManager.js';
 import { HIT_STRIDE_BIDIRECTIONAL, LIGHT_VERTEX_STRIDE } from '../../pathtracer/PackedRayBuffer.js';
 import { ENERGY_SCALE } from '../../pathtracer/QueueManager.js';
@@ -54,6 +55,7 @@ export class BidirectionalIntegrator {
 		this._mergeRadius = MERGE_RADIUS_PIXELS;
 		this._mergeRadiusUnits = 'pixels';
 		this._mergeHeadAttr = null;
+		this._mergeNextBase = null;
 		this._lightCacheSlots = 0;
 		this._splatAttr = null;
 		this._lightTag = 0;
@@ -169,10 +171,13 @@ export class BidirectionalIntegrator {
 
 		// Vertex merging's list heads: at least one a light vertex slot, a power of two (the hash's mask).
 		const hashSize = this.merging ? 2 ** Math.ceil( Math.log2( Math.max( this._lightCacheSlots, 1024 ) ) ) : 0;
-		if ( this._mergeHeadAttr?.count !== hashSize ) {
+		// Vertex colours take the lane of the vertex record the lists hang off: those sit behind the heads then.
+		this._mergeNextBase = usesVertexColors( this.pt.triangleStorageNode ) ? hashSize : null;
+		const mergeWords = hashSize > 0 && this._mergeNextBase !== null ? hashSize + this._lightCacheSlots : hashSize;
+		if ( ( this._mergeHeadAttr?.count ?? 0 ) !== mergeWords ) {
 
 			this._mergeHeadAttr?.dispose();
-			this._mergeHeadAttr = hashSize > 0 ? gpuOnlyStorageAttribute( hashSize, 1, Uint32Array ) : null;
+			this._mergeHeadAttr = mergeWords > 0 ? gpuOnlyStorageAttribute( mergeWords, 1, Uint32Array ) : null;
 
 		}
 
@@ -283,10 +288,11 @@ export class BidirectionalIntegrator {
 		if ( bd.merging ) {
 
 			const head = storage( this._mergeHeadAttr, 'uint' ).toAtomic();
-			km.register( 'mergeClear', buildMergeClearKernel( { head, hashSize: this._mergeHeadAttr.count } ) );
+			km.register( 'mergeClear', buildMergeClearKernel( { head, hashSize: bd.hashMask.value + 1 } ) );
 			km.register( 'mergeInsert', buildMergeInsertKernel( {
 				hitBufferRW: pb.hitBuffer.rw,
 				head,
+				nextBase: this._mergeNextBase,
 				bidirectional: bd,
 			} )().compute( [ Math.ceil( this._lightCacheSlots / MERGE_WG_SIZE ), 1, 1 ], [ MERGE_WG_SIZE, 1, 1 ] ) );
 			km.register( 'merge', own( buildMergeKernel( {
@@ -295,6 +301,7 @@ export class BidirectionalIntegrator {
 				activeIndicesRO: qm.getActiveReadRO(),
 				counters,
 				head,
+				nextBase: this._mergeNextBase,
 				materialBuffer: freshMat,
 				bidirectional: bd,
 				maxBounceCount: this.pt.maxBounces,

@@ -325,7 +325,8 @@ export const writeRngMis = ( buf, id, state, dVCM, dVC ) =>
 //   0  bits(position.xyz), tag
 //   1  bits(throughput.xyz), oct(V) — V points back along the subpath it was reached by
 //   2  oct(N), oct(facet normal), material index | extra << 24, bits(uv.x) — both normals on V's side
-//   3  bits(uv.y), bits(dVCM), bits(dVC), next — the merge grid's list (MergeKernel), in the cache only
+//   3  bits(uv.y), bits(dVCM), bits(dVC), next — the merge grid's list (MergeKernel), in the cache only — or, in a scene
+//      with vertex colours, the surface's (packVertexColor; the lists then sit behind their heads)
 // `at( k )` addresses quad k, in a path's VERTEX slots or in the cache.
 export const pendingVertex = ( id ) => ( k ) => soa( id, HIT.VERTEX + k );
 export const cachedVertex = ( slot ) => ( k ) => uint( slot ).mul( LIGHT_VERTEX_STRIDE ).add( _lightVertexBase + k );
@@ -336,7 +337,7 @@ export const writeVertexRecord = ( buf, at, v ) => {
 	buf.element( at( 1 ) ).assign( uvec4( floatBitsToUint( v.throughput ), packNormalOct( v.V ) ) );
 	buf.element( at( 2 ) ).assign( uvec4( packNormalOct( v.N ), packNormalOct( v.facetN ),
 		uint( v.materialIndex ).bitOr( uint( v.extra ).bitAnd( uint( 0xFF ) ).shiftLeft( uint( 24 ) ) ), floatBitsToUint( v.uv.x ) ) );
-	buf.element( at( 3 ) ).assign( uvec4( floatBitsToUint( v.uv.y ), floatBitsToUint( v.dVCM ), floatBitsToUint( v.dVC ), uint( 0 ) ) );
+	buf.element( at( 3 ) ).assign( uvec4( floatBitsToUint( v.uv.y ), floatBitsToUint( v.dVCM ), floatBitsToUint( v.dVC ), v.color ?? uint( 0 ) ) );
 
 };
 
@@ -363,6 +364,7 @@ export const readVertexRecord = ( buf, at ) => {
 		dVCM: uintBitsToFloat( q3.y ),
 		dVC: uintBitsToFloat( q3.z ),
 		extra: q2.z.shiftRight( uint( 24 ) ),
+		color: q3.w,
 	};
 
 };

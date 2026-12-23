@@ -23,6 +23,7 @@ import { LightSerializer } from '../lights/LightSerializer';
 import { ENGINE_DEFAULTS as DEFAULT_STATE } from '../EngineDefaults.js';
 import { ISSUE_CODES } from '../EngineIssues.js';
 import { TRIANGLE_DATA_LAYOUT, CLUSTER_COPY_HIDDEN, bvhIndexView, VOLUME_LAYOUT } from '../scene/BufferLayout.js';
+import { writeVertexColors, isUnlitColor } from '../scene/VertexColors.js';
 import { packVolumes, packVolumeFrame, unifyGrids, growReserve, writeVolumeHeaders, volumeUniformArray } from '../scene/Volumes.js';
 import { traversalStackSize } from '../bvh/TraversalStack.js';
 import { TRI_GEO_ROWS, TRI_SHADE_ROWS, splitStorage } from '../shaders/Common.js';
@@ -168,13 +169,16 @@ function readParts( parts, type ) {
 }
 
 /** The `{ geo, shade }` pair kernels read triangles through (shaders/Common.js `triangleRow`). */
-function triangleNodes( geo, shade, clusters = null ) {
+function triangleNodes( geo, shade, clusters = null, colorBase = null ) {
 
 	return {
 		geo: geo ? readParts( geo, 'uvec4' ) : null, shade: readParts( shade, shade.withoutUV ? 'uvec2' : 'uvec4' ), withoutUV: shade.withoutUV === true,
 		clustered: clusters ? readParts( clusters, 'uvec4' ) : null,
 		nodeWordRows: clusters?.nodeWordRows ?? 0,
 		clusterNoLanes: clusters?.noLanes === true,
+		// Where the vertex colour rows start in the shade buffer (shaders/VertexColor.js), and whether some are an unlit material's.
+		colorBase: shade.colorLane ? colorBase : null,
+		unlitColors: shade.unlitColors === true,
 	};
 
 }
@@ -232,6 +236,7 @@ export class PathTracerStage extends RenderStage {
 		this.height = height;
 		this.renderer = renderer;
 		this.scene = scene;
+		this._vertexColorBase = uniform( 0, 'int' );
 		// Set by each load (memory/SceneSpill.js planSpill): the scene goes to the GPU packed, and stays static.
 		this.compactLayout = false;
 
@@ -891,8 +896,9 @@ export class PathTracerStage extends RenderStage {
 	 * compiled shader graph.
 	 * @param {Uint32Array|import('../memory/ChunkedRecords.js').ChunkedRecords} triangleData
 	 * @param {number} triangleCount - Number of triangles
+	 * @param {{ textureCoordinates?: boolean, vertexColors?: Object }} [options] - `vertexColors`: SceneProcessor's vertexColorSource()
 	 */
-	setTriangleData( triangleData, triangleCount, { textureCoordinates = true } = {} ) {
+	setTriangleData( triangleData, triangleCount, { textureCoordinates = true, vertexColors = null } = {} ) {
 
 		if ( ! triangleData ) return;
 
@@ -900,11 +906,12 @@ export class PathTracerStage extends RenderStage {
 		const flat = chunked ? null : ( triangleData.chunks ? triangleData.chunks[ 0 ] : triangleData );
 		const records = chunked ? chunked.recordCount : Math.ceil( flat.length / TRIANGLE_DATA_LAYOUT.FLOATS_PER_TRIANGLE );
 		const pre = chunked?._gpuUpload?.triangles ? chunked._gpuUpload : null;
-		const { geo, shade } = pre ?? this._allocateTriangleBuffers( records, { textureCoordinates, geo: ! this.compactLayout } );
+		const { geo, shade } = pre ?? this._allocateTriangleBuffers( records, { textureCoordinates, geo: ! this.compactLayout, vertexColors } );
 		const withoutUV = shade.withoutUV === true;
 		const node = this.triangleStorageNode;
 
-		if ( node && geo && node.geo && geo.attrs.length === 1 && shade.attrs.length === 1 && ! node.geo.isSplitStorage && ! node.shade.isSplitStorage && !! node.withoutUV === withoutUV && ! node.clustered ) {
+		if ( node && geo && node.geo && geo.attrs.length === 1 && shade.attrs.length === 1 && ! node.geo.isSplitStorage && ! node.shade.isSplitStorage && !! node.withoutUV === withoutUV && ! node.clustered
+			&& !! node.colorBase === !! shade.colorLane && node.unlitColors === ( shade.unlitColors === true ) ) {
 
 			node.geo.value = geo.attrs[ 0 ];
 			node.geo.bufferCount = geo.attrs[ 0 ].count;
@@ -914,7 +921,7 @@ export class PathTracerStage extends RenderStage {
 		} else {
 
 			// Kernels rebuild with the scene (setupMaterial), so a new layout takes new nodes.
-			this.triangleStorageNode = triangleNodes( geo, shade );
+			this.triangleStorageNode = triangleNodes( geo, shade, null, this._vertexColorBase );
 
 		}
 
@@ -931,6 +938,10 @@ export class PathTracerStage extends RenderStage {
 		this._uploadTriangles( 0, records, { skipChunks: pre?.uploaded } );
 		// Adopted once: a later call with these records uploads them again, in the layout it asks for.
 		if ( pre ) chunked._gpuUpload = null;
+		this._vertexColorBase.value = shade.colorLane ? shade.colorLane / shade.itemSize : 0;
+		// These records have no room for colours, or went to disk before any were asked for: a rebuild does not ask again.
+		this._vertexColorsDropped = !! vertexColors && ! shade.colorLane;
+		if ( vertexColors ) this.writeVertexColors( vertexColors );
 
 		log.debug( `${fmt.n( this.triangleCount )} triangles (storage buffer)` );
 
@@ -941,20 +952,56 @@ export class PathTracerStage extends RenderStage {
 	 * texture coordinates the shade buffer keeps only flags and mesh index, a uvec2 a triangle (shaders/Common.js
 	 * `triangleRow`): 24 B a triangle less, 2.65 GB on the whole Moana island, which samples no texture. @private
 	 */
-	_allocateTriangleBuffers( records, { textureCoordinates = true, geo: withGeo = true } = {} ) {
+	_allocateTriangleBuffers( records, { textureCoordinates = true, geo: withGeo = true, vertexColors = null } = {} ) {
 
 		const n = Math.max( 1, records );
 		const max = this._maxPartBytes();
 		// The compact layout packs the corners once the BVH is final (buildClusteredCorners): no geo store is made.
 		const geo = withGeo ? new StorageParts( n * TRI_GEO_ROWS * 4, TRI_GEO_ROWS * 4, max, Uint32Array ) : null;
-		const shade = textureCoordinates
-			? new StorageParts( n * TRI_SHADE_ROWS * 4, TRI_SHADE_ROWS * 4, max, Uint32Array )
-			: new StorageParts( n * 2, 2, max, Uint32Array, 2 );
+		const lanes = textureCoordinates ? TRI_SHADE_ROWS * 4 : 2;
+		// The vertex colour rows sit behind every shade record, in the one part they and the records must fit.
+		const colored = !! vertexColors && withGeo && ( n * ( lanes + 4 ) + lanes ) * 4 <= max;
+		const shade = new StorageParts( n * ( lanes + ( colored ? 4 : 0 ) ), lanes, max, Uint32Array, textureCoordinates ? 4 : 2 );
 		shade.withoutUV = ! textureCoordinates;
+		if ( colored ) {
+
+			shade.colorLane = n * lanes;
+			shade.unlitColors = vertexColors.meshes.some( isUnlitColor );
+
+		}
+
 		this._assertBindings( { geo: geo ? geo.attrs.length : 1, shade: shade.attrs.length, bvh: 1 } );
 		geo?.create( this.renderer.backend );
 		shade.create( this.renderer.backend );
 		return { geo, shade };
+
+	}
+
+	/** Whether showing `source`'s colours takes other triangle buffers than the ones up now. */
+	vertexColorsNeedBuffers( source ) {
+
+		if ( ! source || ! this._geoParts || this._shadeParts.attrs.length > 1 || this._vertexColorsDropped ) return false;
+		if ( this._triangleRecords?.chunks.some( ( chunk ) => ! chunk ) ) return false; // on disk: they cannot go up again
+		const { colorLane, unlitColors } = this._shadeParts;
+		return ! colorLane || ( ! unlitColors && source.meshes.some( isUnlitColor ) );
+
+	}
+
+	/**
+	 * Writes the vertex colour rows of `source` ({@link SceneProcessor#vertexColorSource}): all of a load's, or a mesh's
+	 * whose triangles changed order.
+	 */
+	writeVertexColors( source ) {
+
+		const shade = this._shadeParts;
+		if ( ! shade?.colorLane ) {
+
+			this.issues?.warn( ISSUE_CODES.VERTEX_COLORS_DROPPED, 'no room for vertex colours in a scene this large, or built through disk — those surfaces show their material colour', { meshes: source.meshes.length } );
+			return;
+
+		}
+
+		writeVertexColors( source.meshes, source.orderOf, ( first, rows, n ) => shade.write( this.renderer.backend, shade.colorLane + first * 4, rows, 0, n * 4 ) );
 
 	}
 
@@ -1083,9 +1130,9 @@ export class PathTracerStage extends RenderStage {
 	 * @param {import('../memory/ChunkedRecords.js').ChunkedRecords} records
 	 * @returns {function(number): Promise<void>}
 	 */
-	createTriangleChunkUploader( records, { textureCoordinates = true } = {} ) {
+	createTriangleChunkUploader( records, { textureCoordinates = true, vertexColors = null } = {} ) {
 
-		const { geo, shade } = this._allocateTriangleBuffers( records.recordCount, { textureCoordinates, geo: ! this.compactLayout } );
+		const { geo, shade } = this._allocateTriangleBuffers( records.recordCount, { textureCoordinates, geo: ! this.compactLayout, vertexColors } );
 		const uploaded = new Set();
 		records._gpuUpload = { triangles: true, geo, shade, uploaded };
 		const perChunk = records.recordsPerChunk;
@@ -1126,7 +1173,7 @@ export class PathTracerStage extends RenderStage {
 
 		if ( ! this.bvhStorageAttr || this.bvhStorageAttr.binaryOnly || ! ( this._geoParts || this._clusterParts ) ) return null;
 		const bvh = this._bvhParts ? readParts( this._bvhParts, 'vec4' ) : storage( this.bvhStorageAttr, 'vec4', this.bvhStorageAttr.count ).toReadOnly();
-		return { bvh, triangles: triangleNodes( this._geoParts, this._shadeParts, this._clusterParts ) };
+		return { bvh, triangles: triangleNodes( this._geoParts, this._shadeParts, this._clusterParts, this._vertexColorBase ) };
 
 	}
 

@@ -12,6 +12,7 @@ import { evaluateMaterialResponse } from '../../shaders/MaterialEvaluation.js';
 import { calculateMaterialPDF } from '../../shaders/LightsSampling.js';
 import { traceShadowRayCameraCulled } from '../../shaders/LightsDirect.js';
 import { offsetRayOrigin, SHADOW_END, sanitizeRGB } from '../../shaders/Common.js';
+import { usesVertexColors } from '../../shaders/VertexColor.js';
 import { pcgHash } from '../../shaders/Random.js';
 import { regularizePathContribution } from '../../shaders/PathTracerCore.js';
 import { resolveSurfaceMaterial, lightEndCosine, misPartial, misWeight, strategyWeight, facingSide, STRATEGY, SPLAT_SCALE, SPLAT_MAX } from './Bidirectional.js';
@@ -91,7 +92,7 @@ export function buildLightSplatKernel( params ) {
 
 		} );
 
-		const material = resolveSurfaceMaterial( v.materialIndex, v.uv, v.N, materialBuffer );
+		const material = resolveSurfaceMaterial( v, materialBuffer, usesVertexColors( triangleBuffer ) );
 		if ( diffuseTransmission ) If( behind.and( material.diffuseTransmission.lessThanEqual( 0.0 ) ), () => {
 
 			Return();

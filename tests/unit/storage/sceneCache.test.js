@@ -281,7 +281,7 @@ describe( 'SceneGraphCodec', () => {
 				relativeIOR: true, displacementScale: 0.3, displacementBias: 0.1, transparent: true, alphaTest: 0.25, side: DoubleSide,
 				depthWrite: false, emissiveIntensity: 2.5, anisotropy: 0.5, anisotropyRotation: 0.7, diffuseTransmission: 0.3,
 				diffuseRoughness: 0.4, subsurface: 0.6, subsurfaceRadius: [ 0.5, 0.25, 0.125 ], subsurfaceRadiusScale: 0.3,
-				subsurfaceAnisotropy: 0.2,
+				subsurfaceAnisotropy: 0.2, vertexColors: true,
 				subsurfaceColor: new Color( 0.9, 0.4, 0.3 ), diffuseTransmissionColor: new Color( 0.2, 0.7, 0.4 ),
 			}, extra );
 			material.color.setRGB( 0.6, 0.5, 0.4 );
@@ -326,6 +326,7 @@ describe( 'SceneGraphCodec', () => {
 		entry.release();
 
 		const out = decoded.root.children.map( ( mesh ) => mesh.material );
+		expect( out[ 0 ].vertexColors ).toBe( true );
 		for ( const key of maps ) expect( out[ 0 ][ key ]?.uuid, key ).toBe( material[ key ].uuid );
 		const packed = ( m ) => [ ...new TextureCreator().createMaterialRawData( [ record( m ) ] ) ];
 		expect( packed( out[ 0 ] ) ).toEqual( packed( material ) );

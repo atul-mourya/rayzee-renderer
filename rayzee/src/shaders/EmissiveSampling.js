@@ -40,6 +40,7 @@ import { evaluateMaterialResponseFromDots, evaluateDiffuseTransmission } from '.
 import { diffuseTransmissionWeight, diffuseTransmissionPdf } from './MaterialProperties.js';
 import { struct, DotProducts } from './Struct.js';
 import { emitterSide, sideAccepts } from './BVHTraversal.js';
+import { usesUnlitColors, unlitColorAt } from './VertexColor.js';
 
 // ================================================================================
 // STRUCTS
@@ -294,8 +295,11 @@ export const barycentricFromPoint = Fn( ( [ point, v0, v1, v2 ] ) => {
 
 } );
 
+/** Whether some emitter's light changes over a triangle: an emission map, or an unlit material's vertex colours. */
+export const emissionVaries = ( builder, tris ) => usesEmissionMaps( builder ) || usesUnlitColors( tris );
+
 /**
- * An emitter's emission map at `position` on its triangle (v0–v2 in the same space), or 1 where its material has none.
+ * An emitter's emission map (and an unlit one's vertex colours) at `position` on its triangle (v0–v2 in the same space), or 1 where its material has none.
  * Light sampling keeps each triangle's emission flat; this puts the map back on what the triangle lights. The draw stays
  * by flat power: unbiased, a dark map only over-sampled. `lightData` is the scene data buffer, its material block at the
  * front.
@@ -305,16 +309,25 @@ export const emissionMapAt = Fn( ( [ lightData, triangleBuffer, triangleIndex, m
 	const { srgbBuckets } = sceneResources( builder );
 	const materials = lightData.isLightData ? lightData.node : lightData;
 	const tint = vec3( 1.0 ).toVar();
-	const mapIndex = int( getDatafromStorageBuffer( materials, materialIndex, int( MATERIAL_SLOT.MAP_INDICES_B ), MATERIAL_SLOTS ).x ).toVar();
-	If( mapIndex.greaterThanEqual( int( 0 ) ), () => {
 
-		// From areas, relative to the triangle's own: barycentricFromPoint's absolute floor flattens a millimetre triangle.
+	// From areas, relative to the triangle's own: barycentricFromPoint's absolute floor flattens a millimetre triangle.
+	const barycentrics = () => {
+
 		const n = cross( v1.sub( v0 ), v2.sub( v0 ) ).toVar();
 		const scale = float( 1.0 ).div( max( dot( n, n ), float( 1e-37 ) ) );
 		const d = position.sub( v0 ).toVar();
 		const bv = dot( cross( d, v2.sub( v0 ) ), n ).mul( scale );
 		const bw = dot( cross( v1.sub( v0 ), d ), n ).mul( scale );
-		const b = vec3( float( 1.0 ).sub( bv ).sub( bw ), bv, bw ).toVar();
+		return vec3( float( 1.0 ).sub( bv ).sub( bw ), bv, bw ).toVar();
+
+	};
+
+	if ( usesUnlitColors( triangleBuffer ) ) tint.assign( unlitColorAt( triangleBuffer, triangleIndex, barycentrics().yz ) );
+
+	const mapIndex = int( getDatafromStorageBuffer( materials, materialIndex, int( MATERIAL_SLOT.MAP_INDICES_B ), MATERIAL_SLOTS ).x ).toVar();
+	If( mapIndex.greaterThanEqual( int( 0 ) ), () => {
+
+		const b = barycentrics();
 		const ab = uintBitsToFloat( triangleRow( triangleBuffer, triangleIndex, 3 ) ).toVar();
 		const c = uintBitsToFloat( triangleRow( triangleBuffer, triangleIndex, 4 ).xy );
 		const uv = ab.xy.mul( b.x ).add( ab.zw.mul( b.y ) ).add( c.mul( b.z ) );
@@ -322,7 +335,9 @@ export const emissionMapAt = Fn( ( [ lightData, triangleBuffer, triangleIndex, m
 			data1: getDatafromStorageBuffer( materials, materialIndex, int( MATERIAL_SLOT.EMISSIVE_TRANSFORM_A ), MATERIAL_SLOTS ),
 			data2: getDatafromStorageBuffer( materials, materialIndex, int( MATERIAL_SLOT.EMISSIVE_TRANSFORM_B ), MATERIAL_SLOTS ),
 		} );
-		tint.assign( sampleBucket( srgbBuckets, mapIndex, mapUV( uv, transform ), mapWrap( builder, transform ) ).rgb );
+		const mapped = sampleBucket( srgbBuckets, mapIndex, mapUV( uv, transform ), mapWrap( builder, transform ) ).rgb;
+		if ( usesUnlitColors( triangleBuffer ) ) tint.mulAssign( mapped );
+		else tint.assign( mapped );
 
 	} );
 
@@ -665,7 +680,7 @@ const makeSampleEmissiveTriangle = ( indexed, anySide = false ) => Fn( ( [
 		} );
 
 		// The point's own emission: the list keeps each triangle's flat.
-		if ( usesEmissionMaps( builder ) ) If( result.valid, () => {
+		if ( emissionVaries( builder, triangleBuffer ) ) If( result.valid, () => {
 
 			if ( indexed ) result.flatEmission.assign( result.emission );
 			result.emission.mulAssign( emissionMapAt( emissiveTriangleBuffer, triangleBuffer, triangleIndex, triData.materialIndex, result.position, triData.v0, triData.v1, triData.v2 ) );

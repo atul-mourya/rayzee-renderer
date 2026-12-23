@@ -554,9 +554,11 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   exponent of the `PxrColorCorrect` it passes through (Moana: gamma 0.4545, so value^2.2), laid onto the pages as pbrt's
   are; a mesh bound to it is triangulated a Ptex face at a time (`ptexTriangulate`: a quad one face, any other polygon
   one a corner — its corner, the midpoints beside it and its centre, OpenSubdiv's sub-faces — numbered over every face,
-  holes included), its normals the mesh's own or smooth over its shared points as before. Curves and points bound to it,
-  or a Ptex file not in the folder, take the mesh's mean displayColor, where Moana bakes its Ptex, on an 8-bit grid so
-  meshes share materials (the engine has no vertex colour). Cameras from apertures (vertical FOV; authored ones are the camera's `userData.aspect`:
+  holes included), its normals the mesh's own or smooth over its shared points as before. Curves and points bound to it
+  take their mean displayColor, where Moana bakes its Ptex, on an 8-bit grid so meshes share materials. A mesh whose Ptex
+  file is not in the folder, or with no material or one reading a colour primvar, keeps the primvar's colours per vertex
+  (`materialFor` → `colors`, `vertexColor` in the builder; one white material under them) when it has more than one and
+  the scene counts at most `VERTEX_COLOR_TRIANGLES` (20M: a scene that spills drops vertex colours), else its mean. Cameras from apertures (vertical FOV; authored ones are the camera's `userData.aspect`:
   Blender writes the render size's shape there, Moana its 2.39:1), the RenderSettings the stage names (else the only one)
   as `sceneMetadata.render` (size, shape with `pixelAspectRatio`; its camera first, conformed by
   `aspectRatioConformPolicy`; renderer namespaces such as `ri:` are not read), an authored `clippingRange` as the clip start

@@ -12,6 +12,7 @@ import { evaluateMaterialResponse } from '../../shaders/MaterialEvaluation.js';
 import { calculateMaterialPDF } from '../../shaders/LightsSampling.js';
 import { traceShadowRayRefractiveOpaque } from '../../shaders/LightsDirect.js';
 import { offsetRayOrigin, SHADOW_END, luminance } from '../../shaders/Common.js';
+import { usesVertexColors } from '../../shaders/VertexColor.js';
 import { regularizePathContribution } from '../../shaders/PathTracerCore.js';
 import {
 	resolveSurfaceMaterial, lightEndCosine, misPartial, misWeight, strategyWeight, facingSide, cameraMerges, STRATEGY, DIM_CONNECT_PATH, DIM_CONNECT_VERTEX,
@@ -105,8 +106,9 @@ export function buildConnectKernel( params ) {
 
 		} );
 
-		const cameraMaterial = resolveSurfaceMaterial( cam.materialIndex, cam.uv, cam.N, materialBuffer );
-		const lightMaterial = resolveSurfaceMaterial( light.materialIndex, light.uv, light.N, materialBuffer );
+		const colored = usesVertexColors( triangleBuffer );
+		const cameraMaterial = resolveSurfaceMaterial( cam, materialBuffer, colored );
+		const lightMaterial = resolveSurfaceMaterial( light, materialBuffer, colored );
 		const toCamera = dir.negate();
 		if ( diffuseTransmission ) If( cameraBehind.and( cameraMaterial.diffuseTransmission.lessThanEqual( 0.0 ) )
 			.or( lightBehind.and( lightMaterial.diffuseTransmission.lessThanEqual( 0.0 ) ) ), () => {

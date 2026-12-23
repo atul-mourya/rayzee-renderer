@@ -33,7 +33,7 @@ import { triangleSide, emitterSide, sideAccepts } from '../BVHTraversal.js';
 import { visibilityCell } from '../LightVisibility.js';
 import { handleMaterialTransparency, MaterialInteractionResult } from '../MaterialTransmission.js';
 import { sampleChromaticCollision, sampleHenyeyGreenstein, subsurfaceCoefficients, CollisionSample, MediumCoeffs } from '../Subsurface.js';
-import { ALL_MATERIAL_LAYERS, usesClearcoatNormals, usesBumpMaps, usesRelativeIOR, usesRegularization, usesEmissionMaps } from '../SceneResources.js';
+import { ALL_MATERIAL_LAYERS, usesClearcoatNormals, usesBumpMaps, usesRelativeIOR, usesRegularization } from '../SceneResources.js';
 import { calculateIndirectLighting } from '../LightsIndirect.js';
 import {
 	IndirectLightingResult, sampleCone, LightSample, DirectionalLight, AreaLight, PointLight, SpotLight,
@@ -41,6 +41,7 @@ import {
 	LIGHT_TYPE_DIRECTIONAL, LIGHT_TYPE_AREA, LIGHT_TYPE_POINT, LIGHT_TYPE_SPOT,
 } from '../LightsCore.js';
 import { sunRadianceToward, sampleSunDisc } from '../Sun.js';
+import { usesVertexColors, applyVertexColor, packVertexColor } from '../VertexColor.js';
 import { regularizePathContribution, generateSampledDirection, computeNDCDepth, handleRussianRoulette, DELTA_PDF } from '../PathTracerCore.js';
 import { evaluateSpecularDFG, baseFresnelParams } from '../MaterialProperties.js';
 import { fresnelDielectric } from '../Fresnel.js';
@@ -48,7 +49,7 @@ import { sampleClearcoat, ClearcoatResult } from '../Clearcoat.js';
 import { refineDisplacedIntersection, DisplacementResult } from '../Displacement.js';
 import {
 	calculateEmissiveTriangleContribution, calculateEmissiveLightPdf, EmissiveSample, EmissiveSampleIndexed,
-	sampleEmissiveTriangle, sampleEmissiveTriangleIndexed, fetchTriangleData, TriangleData,
+	sampleEmissiveTriangle, sampleEmissiveTriangleIndexed, fetchTriangleData, TriangleData, emissionVaries,
 } from '../EmissiveSampling.js';
 import { sampleLightBVHTriangle, sampleLightBVHTriangleIndexed, calculateLightBVHPdf } from '../LightBVHSampling.js';
 import { fogSpan, fogFreeFlight, henyeyGreenstein, fogSegmentLight, fogScatterLight, pointScatterLight, traceFogLight, FOG_DIM } from '../Fog.js';
@@ -1117,6 +1118,11 @@ export function buildShadeKernel( params ) {
 			material, samplingUV, N, uvTangent, bumpAxes,
 		) ).toVar();
 
+		const vertexColor = usesVertexColors( triangleBuffer ) && applyVertexColor( {
+			tris: triangleBuffer, triIndex: int( hitTriIdx ), hitPoint, bvhBuffer, instanceLeaf: hitInstance,
+			albedo: matSamples.albedo, emission: matSamples.emissive,
+		} );
+
 		// DDFA: snapshot the UNCLAMPED roughness (before the min-0.05 clamp below) for the specular↔diffuse
 		// classification, so a perfect mirror reads 0 (fully specular → defers).
 		const rawRough = matSamples.roughness.toVar();
@@ -2051,7 +2057,7 @@ export function buildShadeKernel( params ) {
 			const lightDir = vec3( 0.0 ).toVar();
 			const emission = vec3( 0.0 ).toVar();
 			// The light subpath's start density goes by the emitter's flat emission, not the map's texel.
-			const flatEmission = usesEmissionMaps( builder ) ? vec3( 0.0 ).toVar() : emission;
+			const flatEmission = emissionVaries( builder, triangleBuffer ) ? vec3( 0.0 ).toVar() : emission;
 			const lightPdf = float( 0.0 ).toVar();
 			const valid = tslBool( false ).toVar();
 			const lightTriangle = int( 0 ).toVar();
@@ -2474,6 +2480,8 @@ export function buildShadeKernel( params ) {
 
 		if ( bdpt ) {
 
+			const storedColor = vertexColor ? packVertexColor( { color: vertexColor.rgb } ).toVar() : null;
+
 			// Light from below the shading normal: a camera path neither samples it nor lets NEE take it.
 			If( isLight.and( dot( V, N ).lessThanEqual( 0.0 ) ), () => {
 
@@ -2495,7 +2503,7 @@ export function buildShadeKernel( params ) {
 					V, N, facetN: exactFacetN, materialIndex: hitMatIdx, uv: samplingUV, dVCM: subpath.dVCM, dVC: subpath.dVC,
 					// Bit 0: a camera on this side would cull the face, so light tracing must not show it; bit 1: one on the
 					// far side would, which only light passing through the surface (diffuse transmission) can reach.
-					extra: cullFlags,
+					extra: cullFlags, color: storedColor,
 				} );
 				writeLightPathLength( hitBufferRW, cachedVertex( first ), bdpt.lightTag, uint( cameraDepth ).add( uint( 1 ) ) );
 
@@ -2504,7 +2512,7 @@ export function buildShadeKernel( params ) {
 				// For ConnectKernel (and MergeKernel); a light vertex must still fit in the bounce budget.
 				writeVertexRecord( hitBufferRW, pendingVertex( rayID ), {
 					position: hitPoint, tag: bdpt.passTag, throughput,
-					V, N, facetN: exactFacetN, materialIndex: hitMatIdx, uv: samplingUV, dVCM: subpath.dVCM, dVC: subpath.dVC, extra: uint( cameraDepth ),
+					V, N, facetN: exactFacetN, materialIndex: hitMatIdx, uv: samplingUV, dVCM: subpath.dVCM, dVC: subpath.dVC, extra: uint( cameraDepth ), color: storedColor,
 				} );
 
 			} );

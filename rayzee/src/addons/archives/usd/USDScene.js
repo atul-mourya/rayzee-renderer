@@ -19,6 +19,9 @@ import { timeSlicer } from '../../../Platform.js';
 
 const DEG = Math.PI / 180;
 const GRID = 1 / 255;
+// Past this many triangles a mesh takes its points' mean colour: a scene that spills to disk has no room for vertex colours
+// (PathTracerStage), and would show them white.
+const VERTEX_COLOR_TRIANGLES = 20e6;
 const LIGHT_TYPES = new Set( [ 'RectLight', 'DiskLight', 'SphereLight', 'DistantLight', 'DomeLight', 'DomeLight_1', 'CylinderLight' ] );
 // The _1 versions (OpenUSD 24.05) give a cylinder or capsule a radius at each end.
 const GPRIMS = new Set( [ 'Sphere', 'Cube', 'Cylinder', 'Cone', 'Capsule', 'Plane', 'Cylinder_1', 'Capsule_1' ] );
@@ -410,6 +413,19 @@ function meanColor( pv ) {
 
 }
 
+/** Whether a colour primvar gives a mesh more than one colour, with a value for every point, face or corner it names. */
+function varies( pv, mesh ) {
+
+	if ( ! pv || pv.interpolation === 'constant' ) return false;
+	const { values, indices, interpolation } = pv;
+	const elements = interpolation === 'faceVarying' ? mesh.corners : interpolation === 'uniform' ? mesh.faces : mesh.points;
+	const count = Math.floor( values.length / 3 );
+	if ( ( indices ?? { length: count } ).length < elements || indices?.some( ( i ) => i < 0 || i >= count ) ) return false;
+	for ( let i = 3; i < count * 3; i ++ ) if ( Math.abs( values[ i ] - values[ i % 3 ] ) > GRID ) return true;
+	return false;
+
+}
+
 function elementAt( pv, face, corner, point ) {
 
 	const i = pv.interpolation === 'faceVarying' ? corner : pv.interpolation === 'uniform' ? face : pv.interpolation === 'constant' ? 0 : point;
@@ -426,8 +442,14 @@ const perCorner = pv => pv && ( pv.indices || pv.interpolation === 'faceVarying'
 /** Fan triangles; a primvar that varies per face corner makes each corner a vertex of its own. */
 function triangulate( mesh, faces ) {
 
-	const { points, counts, offsets, fvi, leftHanded, normals, uv } = mesh;
-	const corners = perCorner( normals ) || perCorner( uv );
+	const { points, counts, offsets, fvi, leftHanded, normals, uv, colors } = mesh;
+	const corners = perCorner( normals ) || perCorner( uv ) || perCorner( colors?.pv );
+	const colorAt = ( out, v, e ) => {
+
+		for ( let c = 0; c < 3; c ++ ) out[ v * 3 + c ] = Math.max( colors.pv.values[ e * 3 + c ], 0 ) ** ( colors.exponent?.[ c ] ?? 1 );
+
+	};
+
 	let triangles = 0, cornerCount = 0;
 	for ( const f of faces ) {
 
@@ -458,8 +480,11 @@ function triangulate( mesh, faces ) {
 
 		for ( const f of faces ) if ( counts[ f ] >= 3 ) fan( offsets[ f ], counts[ f ], ( o, k ) => fvi[ o + k ] );
 		const pointCount = points.length / 3;
+		const C = colors ? new Float32Array( pointCount * 3 ) : null;
+		if ( C ) for ( let p = 0; p < pointCount; p ++ ) colorAt( C, p, p );
 		return {
 			P: points,
+			C,
 			N: normals && normals.values.length === pointCount * 3 ? normals.values : null,
 			uv: uv && uv.values.length === pointCount * 2 ? uv.values : null,
 			index,
@@ -470,6 +495,7 @@ function triangulate( mesh, faces ) {
 	const P = new Float32Array( cornerCount * 3 );
 	const N = normals ? new Float32Array( cornerCount * 3 ) : null;
 	const UV = uv ? new Float32Array( cornerCount * 2 ) : null;
+	const C = colors ? new Float32Array( cornerCount * 3 ) : null;
 	let v = 0;
 	for ( const f of faces ) {
 
@@ -500,6 +526,7 @@ function triangulate( mesh, faces ) {
 
 			}
 
+			if ( C ) colorAt( C, v, elementAt( colors.pv, f, c, p ) );
 			v ++;
 
 		}
@@ -508,7 +535,7 @@ function triangulate( mesh, faces ) {
 
 	}
 
-	return { P, N, uv: UV, index };
+	return { P, N, C, uv: UV, index };
 
 }
 
@@ -761,9 +788,10 @@ function thinCurves( curve, rate, salt ) {
 export class USDSceneReader {
 
 	/** `pause( prims, counting )` is awaited every 256 prims, `counting` during the counting pass. */
-	constructor( stage, { maxTriangles = Infinity, maxPlacements = Infinity, curveSteps = 2, resolveImage = async () => null, warn = () => {}, pause = null, bakes = null, keepMaterialX = false } = {} ) {
+	constructor( stage, { maxTriangles = Infinity, maxPlacements = Infinity, curveSteps = 2, resolveImage = async () => null, warn = () => {}, pause = null, bakes = null, keepMaterialX = false, vertexColors = true } = {} ) {
 
 		this.stage = stage;
+		this.vertexColors = vertexColors;
 		this.pause = pause;
 		this._visited = 0;
 		this.maxTriangles = maxTriangles;
@@ -1274,12 +1302,13 @@ export class USDSceneReader {
 	}
 
 	/** The same specs give the same triangles: a mesh read again under another prim shares its geometry. */
-	geometryKey( prim, uvSet, ptex = false ) {
+	geometryKey( prim, { uvSet = null, ptex = false, colors = null } = {} ) {
 
 		const id = name => this.specId( prim.property( name ) );
 		const uv = ptex ? 'ptex' : uvSet ?? 'st';
 		return [ id( 'points' ), id( 'faceVertexIndices' ), id( 'faceVertexCounts' ), id( 'holeIndices' ), id( 'primvars:normals' ),
-			id( 'normals' ), uv, id( `primvars:${uv}` ), id( `primvars:${uv}:indices` ), prim.value( 'orientation' ) ?? '' ].join( '|' );
+			id( 'normals' ), uv, id( `primvars:${uv}` ), id( `primvars:${uv}:indices` ), prim.value( 'orientation' ) ?? '',
+			...( colors ? [ id( `primvars:${colors.primvar}` ), id( `primvars:${colors.primvar}:indices` ), colors.exponent ] : [] ) ].join( '|' );
 
 	}
 
@@ -1291,7 +1320,7 @@ export class USDSceneReader {
 
 	}
 
-	meshParams( prim, faces, uvSet, ptex = false ) {
+	meshParams( prim, faces, { uvSet, ptex = false, colors = null } ) {
 
 		const points = prim.value( 'points' );
 		const counts = prim.value( 'faceVertexCounts' );
@@ -1310,12 +1339,13 @@ export class USDSceneReader {
 
 		const normals = primvar( prim, 'normals' ) ?? ( prim.value( 'normals' )?.length ? { values: prim.value( 'normals' ), interpolation: prim.propertyMeta( 'normals', 'interpolation' ) ?? 'vertex', indices: null } : null );
 		const uv = ptex ? null : primvar( prim, uvSet ) ?? ( uvSet === 'st' ? primvar( prim, 'uv' ) ?? primvar( prim, 'st0' ) ?? primvar( prim, 'UVMap' ) : null );
-		const mesh = { points, counts, offsets, fvi, leftHanded: prim.value( 'orientation' ) === 'leftHanded', normals, uv };
+		const mesh = { points, counts, offsets, fvi, leftHanded: prim.value( 'orientation' ) === 'leftHanded', normals, uv, colors };
 		const built = ptex ? ptexTriangulate( mesh, faces ) : triangulate( mesh, faces );
 		if ( built.index.length === 0 ) return null;
 		const params = { P: param( this.own( built.P ), 'point3' ), indices: param( built.index, 'integer' ) };
 		if ( built.N ) params.N = param( this.own( built.N ), 'normal' );
 		if ( built.uv ) params.uv = param( this.own( built.uv ), 'point2' );
+		if ( built.C ) params.vertexColor = param( built.C, 'rgb' );
 		if ( built.faceIndices ) {
 
 			params.faceIndices = param( built.faceIndices, 'integer' );
@@ -1347,7 +1377,7 @@ export class USDSceneReader {
 			const holes = new Set( prim.value( 'holeIndices' ) ?? [] );
 			let triangles = 0;
 			for ( let f = 0; f < counts.length; f ++ ) if ( counts[ f ] > 2 && ! holes.has( f ) ) triangles += counts[ f ] - 2;
-			this.countGeometry( this.geometryKey( prim, null ), 'mesh', triangles );
+			this.countGeometry( this.geometryKey( prim ), 'mesh', triangles );
 			out.shape( null, matrix );
 			return;
 
@@ -1355,8 +1385,9 @@ export class USDSceneReader {
 
 		if ( subsets.length === 0 ) {
 
-			const { material, uvSet, ptex } = await this.materialFor( binding, prim, true );
-			const key = this.geometryKey( prim, uvSet, ptex );
+			const look = await this.materialFor( binding, prim, true );
+			const { material } = look;
+			const key = this.geometryKey( prim, look );
 			const known = this._geometries.get( key );
 			if ( known ) {
 
@@ -1367,7 +1398,7 @@ export class USDSceneReader {
 
 			}
 
-			const params = this.meshParams( prim, null, uvSet, ptex );
+			const params = this.meshParams( prim, null, look );
 			if ( ! params ) return;
 			const shape = this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) );
 			this._geometries.set( key, { params, shapes: [ shape ] } );
@@ -1395,9 +1426,10 @@ export class USDSceneReader {
 
 		for ( const group of groups ) {
 
-			const { material, uvSet, ptex } = await this.materialFor( group.binding, prim, true );
-			const params = this.meshParams( prim, group.faces, uvSet, ptex );
-			const key = `${this.geometryKey( prim, uvSet, ptex )}|${group.faces[ 0 ]}|${group.faces.length}`;
+			const look = await this.materialFor( group.binding, prim, true );
+			const { material } = look;
+			const params = this.meshParams( prim, group.faces, look );
+			const key = `${this.geometryKey( prim, look )}|${group.faces[ 0 ]}|${group.faces.length}`;
 			if ( params ) out.shape( this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) ), matrix );
 
 		}
@@ -1538,18 +1570,28 @@ export class USDSceneReader {
 
 	// ── materials ────────────────────────────────────────────────
 
-	/** A prim's material; `faces` when the prim is a polygon mesh, which a Ptex map can texture. */
+	/**
+	 * A prim's material, and what its geometry is read with: the uv set, whether Ptex numbers its faces, and the primvar
+	 * its points take their colours from. `faces` when the prim is a polygon mesh, which can have the last two.
+	 */
 	async materialFor( path, prim, faces = false ) {
 
 		const surface = path ? await this.surface( path ) : null;
 		let material = surface?.material ?? null;
-		const display = primvar( prim, 'displayColor' );
-		let ptex = false;
+		let ptex = false, colors = null;
+		const own = ( name, exponent ) => {
+
+			const pv = primvar( prim, name ), mean = meanColor( pv );
+			if ( ! mean ) return false;
+			if ( faces && this.keepsVertexColors( prim, pv ) ) colors = { pv, primvar: name, exponent };
+			material = this.colored( material, mean.map( ( v, c ) => Math.max( v, 0 ) ** ( exponent?.[ c ] ?? 1 ) ), !! colors );
+			return true;
+
+		};
 
 		if ( ! material ) {
 
-			const rgb = meanColor( display ) ?? [ 0.18, 0.18, 0.18 ];
-			material = this.colored( null, rgb );
+			if ( ! own( 'displayColor', null ) ) material = this.colored( null, [ 0.18, 0.18, 0.18 ] );
 
 		} else if ( surface.ptex && faces ) {
 
@@ -1558,15 +1600,27 @@ export class USDSceneReader {
 
 		} else if ( surface.perMesh ) {
 
-			const mean = meanColor( primvar( prim, surface.perMesh.primvar ) );
-			if ( mean ) material = this.colored( material, mean.map( ( v, c ) => Math.max( v, 0 ) ** ( surface.perMesh.exponent?.[ c ] ?? 1 ) ) );
-			else this.warnOnce( 'nodisplay', `USD material "${path}" takes its colour from "${surface.perMesh.primvar}", which a mesh lacks — its fallback used` );
+			if ( ! own( surface.perMesh.primvar, surface.perMesh.exponent ) ) this.warnOnce( 'nodisplay', `USD material "${path}" takes its colour from "${surface.perMesh.primvar}", which a mesh lacks — its fallback used` );
 
 		}
 
 		let wrapper = this._wrappers.get( material );
 		if ( ! wrapper ) this._wrappers.set( material, wrapper = { type: 'usd', material } );
-		return { material: wrapper, uvSet: surface?.uvSet ?? 'st', ptex };
+		return { material: wrapper, uvSet: surface?.uvSet ?? 'st', ptex, colors };
+
+	}
+
+	/**
+	 * Whether a mesh keeps the colours of its points: past VERTEX_COLOR_TRIANGLES, or with `vertexColors` false (a build
+	 * through disk), a scene's meshes take their mean.
+	 */
+	keepsVertexColors( prim, pv ) {
+
+		if ( ! this.vertexColors ) return false;
+
+		if ( ( this.cost?.mesh ?? 0 ) + ( this.cost?.curves ?? 0 ) > VERTEX_COLOR_TRIANGLES ) return false;
+		const size = ( name ) => prim.value( name )?.length ?? 0;
+		return varies( pv, { points: size( 'points' ) / 3, faces: size( 'faceVertexCounts' ), corners: size( 'faceVertexIndices' ) } );
 
 	}
 
@@ -1588,17 +1642,25 @@ export class USDSceneReader {
 
 	}
 
-	/** One material per colour, on an 8-bit grid so near-identical meshes share it. */
-	colored( base, rgb ) {
+	/** One material per colour, on an 8-bit grid so near-identical meshes share it; `perVertex`, white under its points' own. */
+	colored( base, rgb, perVertex = false ) {
 
 		const color = quantize( rgb );
-		const key = `${base?.uuid ?? 'plain'}|${color.join( ',' )}`;
+		const transmits = base?.userData.diffuseTransmissionFromBase;
+		const key = `${base?.uuid ?? 'plain'}|${perVertex ? 'vertex' : ''}|${perVertex && ! transmits ? '' : color.join( ',' )}`;
 		let material = this._colored.get( key );
 		if ( ! material ) {
 
 			material = base ? cloneMaterial( base ) : new MeshPhysicalMaterial( { side: DoubleSide, roughness: 0.5, metalness: 0 } );
 			material.color.setRGB( color[ 0 ], color[ 1 ], color[ 2 ] );
-			if ( base?.userData.diffuseTransmissionFromBase ) material.diffuseTransmissionColor = material.color.clone();
+			if ( transmits ) material.diffuseTransmissionColor = material.color.clone();
+			if ( perVertex ) {
+
+				material.color.setRGB( 1, 1, 1 );
+				material.vertexColors = true;
+
+			}
+
 			this._colored.set( key, material );
 
 		}

@@ -126,7 +126,7 @@ export const plyFormat = {
 		let model;
 		if ( geometry.index !== null ) {
 
-			model = new Mesh( geometry, new MeshStandardMaterial() );
+			model = new Mesh( geometry, new MeshStandardMaterial( { vertexColors: geometry.hasAttribute( 'color' ) } ) );
 
 		} else {
 
