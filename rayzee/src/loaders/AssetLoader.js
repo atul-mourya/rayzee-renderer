@@ -11,7 +11,8 @@ import { setEnvironmentSource } from '../storage/CDFCache.js';
 import { fileIdentity, identityKey } from '../storage/FileIdentity.js';
 import { updateLoading } from '../EngineEvents.js';
 import { BuildTimer } from '../scene/BuildTimer.js';
-import { computeInstanceBoundingBoxes } from '../scene/GeometryExtractor.js';
+import { computeInstanceBoundingBoxes, isDeformable } from '../scene/GeometryExtractor.js';
+import { splitBySurface } from '../scene/MeshPose.js';
 import { getPlatform, hasImageDecoder, timeSlicer, withHostWorker } from '../Platform.js';
 import { loadPlatformImage, platformImagesPlugin, missingImageDecoderPlugin, browserImagesPlugin } from './PlatformImageLoader.js';
 import { diffuseTransmissionPlugin } from './GLTFDiffuseTransmission.js';
@@ -1524,6 +1525,13 @@ export class AssetLoader extends EventDispatcher {
 			if ( ! object.parent ) continue;
 
 			log.debug( 'Found multi-material mesh:', object.name );
+			if ( isDeformable( object ) ) {
+
+				splitBySurface( object );
+				continue;
+
+			}
+
 			if ( shared ) object.geometry = standInForSplit( object.geometry );
 
 			const group = createMeshesFromMultiMaterialMesh( object );

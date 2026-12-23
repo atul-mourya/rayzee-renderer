@@ -25,6 +25,7 @@ import { TransformGizmoHelper } from './overlays/TransformGizmoHelper.js';
 import { captureSceneState, applySceneState, captureStudio, applyStudio } from './SceneState.js';
 import { setMaterialProperties } from '../scene/SceneEdits.js';
 import { deriveAlphaMode } from '../scene/GeometryExtractor.js';
+import { posedAttributes } from '../scene/MeshPose.js';
 import { textureTransformSlots } from '../materials/MaterialDataManager.js';
 import { ARCHIVE_FORMATS } from '../loaders/ArchiveFormats.js';
 import { allFormats } from '../addons/formats.js';
@@ -71,6 +72,12 @@ function visibleBounds( root, box = new Box3() ) {
 			// Its own box where it has one, as Box3.setFromObject: a spilled scene's instance list is empty on the page.
 			if ( ! object.boundingBox ) object.computeBoundingBox();
 			box.union( part.copy( object.boundingBox ).applyMatrix4( object.matrixWorld ) );
+
+		} else if ( object.isSkinnedMesh ) {
+
+			// Where its bones hold it: it may have been modelled anywhere, at any scale.
+			const position = posedAttributes( object, false )?.position ?? object.geometry.attributes.position;
+			if ( position ) box.union( part.setFromBufferAttribute( position ).applyMatrix4( object.matrixWorld ) );
 
 		} else if ( object.isMesh ) {
 

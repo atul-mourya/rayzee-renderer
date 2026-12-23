@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Box3, BoxGeometry, Group, Mesh, OrthographicCamera, PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three';
+import { Bone, Box3, BoxGeometry, Float32BufferAttribute, Group, Mesh, OrthographicCamera, PerspectiveCamera, Quaternion, Scene, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three';
 import { CameraManager } from '@/core/viewer/camera/CameraManager.js';
 import { PathTracerApp } from '@/core/viewer/PathTracerApp.js';
 import { InteractionManager } from '@/core/viewer/camera/InteractionManager.js';
@@ -1254,6 +1254,33 @@ describe( 'CameraManager after a load', () => {
 		model.userData.__rayzeeSceneObject = true;
 		const app = Object.assign( Object.create( PathTracerApp.prototype ), { meshScene: new Scene().add( model ) } );
 		expect( app._visibleModelBounds() ).toEqual( new Box3( new Vector3( - 1, - 1, 9 ), new Vector3( 1, 1, 11 ) ) );
+
+	} );
+
+	it( 'frames a character where its bones hold it, as it moves', () => {
+
+		// Modelled in centimetres round the origin; its bone brings it to metres, 5 up.
+		const geometry = new BoxGeometry( 200, 200, 200 ), n = geometry.attributes.position.count;
+		geometry.setAttribute( 'skinIndex', new Uint16BufferAttribute( new Uint16Array( n * 4 ), 4 ) );
+		geometry.setAttribute( 'skinWeight', new Float32BufferAttribute( Float32Array.from( { length: n * 4 }, ( _, i ) => ( i % 4 ? 0 : 1 ) ), 4 ) );
+		const mesh = new SkinnedMesh( geometry ), bone = new Bone();
+		mesh.bind( new Skeleton( [ bone ] ) );
+		bone.scale.setScalar( 0.01 );
+		bone.position.y = 5;
+		const model = new Group().add( mesh, bone );
+		model.userData.__rayzeeSceneObject = true;
+		const app = Object.assign( Object.create( PathTracerApp.prototype ), { meshScene: new Scene().add( model ) } );
+		const shows = ( y ) => {
+
+			const { min, max } = app._visibleModelBounds();
+			[ - 1, y - 1, - 1 ].forEach( ( v, i ) => expect( min.getComponent( i ) ).toBeCloseTo( v, 5 ) );
+			[ 1, y + 1, 1 ].forEach( ( v, i ) => expect( max.getComponent( i ) ).toBeCloseTo( v, 5 ) );
+
+		};
+
+		shows( 5 );
+		bone.position.y = 8;
+		shows( 8 );
 
 	} );
 

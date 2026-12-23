@@ -22,7 +22,7 @@ export async function refitBVH( app, newPositions, newNormals ) {
 	if ( ! sceneHeld( app ) ) return null;
 	assertDeformable( app, 'refitBVH' );
 	await app.ensureSceneResident();
-	const { triRanges, bvhRanges, ...result } = await app._sdf.refitBVH( newPositions, newNormals );
+	const { triRanges, bvhRanges, ...result } = await app._sdf.refitBVH( newPositions, newNormals ?? newPositions?.normals );
 
 	app.stages.pathTracer.updateTriangleData( app._sdf.triangles, triRanges );
 	app.stages.pathTracer.updateBVHData( app._sdf.bvh, bvhRanges );
@@ -37,7 +37,7 @@ export function refitBLASes( app, affectedMeshIndices, newPositions, newNormals 
 	if ( ! sceneHeld( app ) ) return null;
 	assertDeformable( app, 'refitBLASes' );
 	if ( app._sdf?.spilled ) throw new Error( 'refitBLASes: the scene is spilled to disk — await app.ensureSceneResident() first' );
-	const result = app._sdf.refitBLASes( affectedMeshIndices, newPositions, newNormals );
+	const result = app._sdf.refitBLASes( affectedMeshIndices, newPositions, newNormals ?? newPositions?.normals );
 
 	const { triRanges, bvhRanges } = app._sdf.computeBLASDirtyRanges( affectedMeshIndices );
 	app.stages.pathTracer.updateBufferRanges( triRanges, bvhRanges );

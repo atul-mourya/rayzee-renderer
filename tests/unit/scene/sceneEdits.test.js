@@ -63,6 +63,22 @@ afterEach( () => vi.useRealTimers() );
 
 describe( 'refitting geometry', () => {
 
+	it( 'takes the normals an animation player\'s reader brings', async () => {
+
+		const app = makeApp( { sdf: { refitBVH: vi.fn( async () => ( {} ) ) } } );
+		const reader = Object.assign( () => null, { normals: () => null } );
+		await SceneEdits.refitBVH( app, reader );
+		expect( app._sdf.refitBVH ).toHaveBeenLastCalledWith( reader, reader.normals );
+		app._sdf.refitBLASes = vi.fn( () => {
+
+			throw new Error( 'read' );
+
+		} );
+		expect( () => SceneEdits.refitBLASes( app, [ 2 ], reader ) ).toThrow( 'read' );
+		expect( app._sdf.refitBLASes ).toHaveBeenCalledWith( [ 2 ], reader, reader.normals );
+
+	} );
+
 	it( 'brings a spilled scene back first, then uploads the refit ranges and keeps motion history', async () => {
 
 		const app = makeApp( { sdf: { refitBVH: vi.fn( async () => {

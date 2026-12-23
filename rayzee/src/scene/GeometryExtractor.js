@@ -1,6 +1,7 @@
 import { Box3, BufferAttribute, Vector3, Vector2, Color, Matrix3, Matrix4, FrontSide, BackSide, DoubleSide, RGBAFormat } from "three";
 import { MATERIAL_DEFAULTS } from '../EngineDefaults.js';
 import { TRIANGLE_DATA_LAYOUT, packNormalOct, packTriangleFlags } from './BufferLayout.js';
+import { posedAttributes } from './MeshPose.js';
 import { TEXTURE_CONSTANTS } from '../materials/TextureBuckets.js';
 import { ISSUE_CODES } from '../EngineIssues.js';
 import { ChunkedRecords, SHARED_MEMORY_AVAILABLE } from '../memory/ChunkedRecords.js';
@@ -1713,12 +1714,14 @@ export class GeometryExtractor {
 		mesh.updateMatrixWorld();
 
 		const geometry = mesh.geometry;
-		const positions = geometry.attributes.position;
-		if ( ! positions ) return [];
+		if ( ! geometry.attributes.position ) return [];
 		if ( ! geometry.attributes.normal ) geometry.computeVertexNormals();
-		const normals = geometry.attributes.normal;
+		// A skinned or morphed mesh as the file poses it, not as it was modelled.
+		const { position: positions, normal: normals, modelled } = ( isDeformable( mesh ) && posedAttributes( mesh ) ) || geometry.attributes;
 		const uvs = this._uvOf( geometry, mesh.material );
-		const box = uvs ? null : missingUV( geometry, positions );
+		const box = uvs ? null : missingUV( geometry, geometry.attributes.position );
+		// Projected where it was modelled, so a texture bends with it.
+		if ( box && ! box.triangle ) box.modelled = modelled;
 		const indices = geometry.index ? geometry.index.array : null;
 		const flat = mesh.material?.flatShading === true;
 
@@ -1908,6 +1911,7 @@ export class GeometryExtractor {
 		const P = positions.array, ps = positions.itemSize;
 		const N = normals.array, ns = normals.itemSize;
 		const T = uvs ? uvs.array : null;
+		const B = box?.modelled ?? P;
 		const flags = packTriangleFlags( materialIndex, this.materials[ materialIndex ] );
 		const b = flipWinding ? 2 : 1, c = flipWinding ? 1 : 2;
 		const store = this.triangles, floats = this.triangleFloatChunks, lanes = L.FLOATS_PER_TRIANGLE;
@@ -1962,7 +1966,7 @@ export class GeometryExtractor {
 
 					const a = corners[ 0 ] * ps, b1 = corners[ 1 ] * ps, c1 = corners[ 2 ] * ps;
 					if ( box.triangle ) triangleUV( flipWinding, projected );
-					else boxUV( P[ a ], P[ a + 1 ], P[ a + 2 ], P[ b1 ], P[ b1 + 1 ], P[ b1 + 2 ], P[ c1 ], P[ c1 + 1 ], P[ c1 + 2 ], flipWinding, box, projected );
+					else boxUV( B[ a ], B[ a + 1 ], B[ a + 2 ], B[ b1 ], B[ b1 + 1 ], B[ b1 + 2 ], B[ c1 ], B[ c1 + 1 ], B[ c1 + 2 ], flipWinding, box, projected );
 					for ( let k = 0; k < 3; k ++ ) {
 
 						f[ o + uvSlots[ k ] ] = projected[ k * 2 ];

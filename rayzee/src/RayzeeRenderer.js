@@ -1432,7 +1432,8 @@ export class RayzeeRenderer extends EventDispatcher {
 	 * still works, but is 1,030 MB at 30M triangles and will not allocate at that size.
 	 *
 	 * @param {Float32Array|function(number, number): Float32Array} newPositions - (ax,ay,az, bx,by,bz, cx,cy,cz) per triangle, world space
-	 * @param {Float32Array|function(number, number): Float32Array} [newNormals] - Optional smooth normals, same two shapes. If omitted, face normals are computed from positions.
+	 * @param {Float32Array|function(number, number): Float32Array} [newNormals] - Optional smooth normals, same two shapes;
+	 *   by default the positions callback's own `normals`, if it carries one. A mesh without any gets face normals.
 	 * @returns {Promise<?{ refitTimeMs: number }>} null while a replace load has let go of the scene (it does before
 	 *   it parses)
 	 */
@@ -1449,7 +1450,7 @@ export class RayzeeRenderer extends EventDispatcher {
 	 * @param {number[]} affectedMeshIndices - Mesh indices to refit
 	 * @param {Float32Array|function(number, number): Float32Array} newPositions - the same two shapes
 	 *   {@link refitBVH} takes; only the affected meshes are asked for
-	 * @param {Float32Array|function(number, number): Float32Array} [newNormals] - Optional smooth normals
+	 * @param {Float32Array|function(number, number): Float32Array} [newNormals] - as {@link refitBVH} takes them
 	 * @returns {?{ refitTimeMs: number }} null while a replace load has let go of the scene
 	 */
 	refitBLASes( affectedMeshIndices, newPositions, newNormals ) {

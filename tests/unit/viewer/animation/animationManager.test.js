@@ -244,16 +244,9 @@ describe( 'AnimationManager', () => {
 				attributes: {
 					position: { array: positions, count: 3, itemSize: 3 },
 				},
+				morphAttributes: {},
 				index: { array: indices },
 			},
-			getVertexPosition: vi.fn( function ( idx, target ) {
-
-				target.x = positions[ idx * 3 ];
-				target.y = positions[ idx * 3 + 1 ];
-				target.z = positions[ idx * 3 + 2 ];
-				return target;
-
-			} ),
 			updateMatrixWorld: vi.fn(),
 		} ];
 
@@ -290,7 +283,7 @@ describe( 'AnimationManager', () => {
 			expect( manager._meshPositions ).toEqual( [] );
 			expect( manager._skinnedCache ).toEqual( [] );
 
-			manager._computeMeshPositions( 0 );
+			manager._poseMesh( 0 );
 			expect( manager._meshPositions[ 0 ] ).toBeInstanceOf( Float32Array );
 			expect( manager._meshPositions[ 0 ].length ).toBe( 9 ); // that mesh alone
 
@@ -666,7 +659,6 @@ describe( 'AnimationManager', () => {
 
 			const { root, clips, meshes } = rigidScene();
 			meshes[ 0 ].isSkinnedMesh = true;
-			meshes[ 0 ].getVertexPosition = ( i, t ) => t;
 			manager.init( root, root, meshes, clips );
 			manager.play( 0 );
 			expect( typeof manager.update() ).toBe( 'function' );
@@ -681,15 +673,15 @@ describe( 'AnimationManager', () => {
 		function deformingScene() {
 
 			const bone = mockMixerRoot.children[ 0 ];
+			const corners = { array: new Float32Array( 9 ), count: 3, itemSize: 3 };
 			const mesh = ( extra = {} ) => ( {
 				parent: bone,
 				matrixWorld: { elements: [ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 ] },
-				geometry: { attributes: { position: { count: 3 } }, index: null },
-				getVertexPosition: vi.fn( ( i, t ) => t ),
+				geometry: { attributes: { position: corners }, morphAttributes: {}, index: null },
 				...extra
 			} );
 
-			const morphed = { attributes: { position: { count: 3 } }, index: null, morphAttributes: { position: [ {}, {} ] } };
+			const morphed = { attributes: { position: corners }, index: null, morphAttributes: { position: [ corners, corners ] } };
 			return [ mesh( { isSkinnedMesh: true } ), mesh(), mesh( { geometry: morphed, morphTargetInfluences: [ 0, 0.5 ] } ) ];
 
 		}
@@ -717,7 +709,6 @@ describe( 'AnimationManager', () => {
 
 			expect( pose() ).toEqual( [ true, false, true ] );
 			expect( placed ).toEqual( [[ 1 ]] );
-			expect( meshes[ 1 ].getVertexPosition ).not.toHaveBeenCalled();
 			placed.length = 0;
 			expect( pose() ).toEqual( [ true, false, false ] );
 			expect( placed ).toHaveLength( 0 );
@@ -750,6 +741,26 @@ describe( 'AnimationManager', () => {
 			const reader = manager.update();
 			expect( reader( 2 ) ).toBeInstanceOf( Float32Array );
 			expect( reader( 2 ) ).toBeInstanceOf( Float32Array );
+
+		} );
+
+		it( 'hands over smooth normals with the positions, none for a flat-shaded mesh or one it did not read', () => {
+
+			const meshes = deformingScene();
+			const up = { array: Float32Array.from( { length: 9 }, ( _, i ) => ( i % 3 === 1 ? 1 : 0 ) ), count: 3, itemSize: 3 };
+			for ( const mesh of meshes ) mesh.geometry = { ...mesh.geometry, attributes: { ...mesh.geometry.attributes, normal: up } };
+			manager.init( mockScene, mockMixerRoot, meshes, mockAnimations );
+			manager.play( 0 );
+			let reader = manager.update();
+			for ( const m of [ 0, 1, 2 ] ) reader( m );
+			expect( Array.from( reader.normals( 0 ) ) ).toEqual( Array.from( up.array ) );
+			expect( reader.normals( 1 ) ).toBeNull();
+			expect( reader.normals( 2 ) ).toHaveLength( 9 );
+
+			meshes[ 0 ].material = { flatShading: true };
+			reader = manager.update();
+			reader( 0 );
+			expect( reader.normals( 0 ) ).toBeNull();
 
 		} );
 

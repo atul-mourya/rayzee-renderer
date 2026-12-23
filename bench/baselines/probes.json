@@ -1245,24 +1245,24 @@
 	},
 	"animation-skinned": {
 		"truth": {
-			"meanR": 0.14007807057154764,
-			"meanG": 0.37489917519286564,
-			"meanB": 0.5385189242312549,
-			"meanLuminance": 0.3367895542309468,
+			"meanR": 0.14016903020929306,
+			"meanG": 0.37529686991081235,
+			"meanB": 0.5393606606186836,
+			"meanLuminance": 0.3371540968793776,
 			"maxLuminance": 0.5513199308782816,
 			"nonFinite": 0,
 			"samples": 2048
 		},
 		"golden": {
-			"meanR": 0.14007543525222843,
-			"meanG": 0.3748881438121998,
-			"meanB": 0.5384921018011823,
-			"meanLuminance": 0.33677916773915956,
+			"meanR": 0.1401653559578051,
+			"meanG": 0.37528701180508506,
+			"meanB": 0.5393383716291567,
+			"meanLuminance": 0.33714465595124815,
 			"maxLuminance": 0.551319850552082,
 			"nonFinite": 0,
 			"samples": 64
 		},
-		"rmseVsTruth": 0.002396180302898793
+		"rmseVsTruth": 0.0023934805579683147
 	},
 	"emission-map-light": {
 		"truth": {

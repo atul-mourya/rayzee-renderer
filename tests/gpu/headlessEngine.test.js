@@ -1,5 +1,5 @@
 import { it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { Scene, Mesh, InstancedMesh, Matrix4, PlaneGeometry, BoxGeometry, SphereGeometry, MeshPhysicalMaterial, Color, Vector3, Matrix3, RenderTarget, FloatType, DataTexture, RepeatWrapping, SRGBColorSpace } from 'three';
+import { AnimationClip, Bone, CylinderGeometry, Float32BufferAttribute, Group, QuaternionKeyframeTrack, Skeleton, SkinnedMesh, Uint16BufferAttribute, Scene, Mesh, InstancedMesh, Matrix4, PlaneGeometry, BoxGeometry, SphereGeometry, MeshPhysicalMaterial, Color, Vector3, Matrix3, RenderTarget, FloatType, DataTexture, RepeatWrapping, SRGBColorSpace } from 'three';
 import { vec3, float } from 'three/tsl';
 import { describeGPU } from './gpu.js';
 import { nodePlatform } from '@/core/node/NodePlatform.js';
@@ -901,6 +901,49 @@ describeGPU( 'the engine headless on Dawn', () => {
 		expect( maxDifference( full, byFactor ) ).toBeGreaterThan( 1e-3 );
 
 	}, 30000 );
+
+	it( 'shows a character played to a pose as one loaded in it, smooth shading included', async () => {
+
+		// A smooth leg of two bones, its mesh moved, turned and scaled away from them.
+		const leg = ( angle ) => {
+
+			const geometry = new CylinderGeometry( 0.5, 0.5, 3, 10, 8 ), { position } = geometry.attributes;
+			const upper = Float32Array.from( { length: position.count }, ( _, i ) => Math.min( 1, Math.max( 0, position.getY( i ) + 0.5 ) ) );
+			geometry.setAttribute( 'skinIndex', new Uint16BufferAttribute( Uint16Array.from( { length: position.count * 4 }, ( _, i ) => ( i % 4 === 1 ? 1 : 0 ) ), 4 ) );
+			geometry.setAttribute( 'skinWeight', new Float32BufferAttribute( Float32Array.from( { length: position.count * 4 }, ( _, i ) => [ 1 - upper[ i >> 2 ], upper[ i >> 2 ], 0, 0 ][ i % 4 ] ), 4 ) );
+			const bones = [ new Bone(), Object.assign( new Bone(), { name: 'knee' } ) ];
+			const mesh = new SkinnedMesh( geometry, new MeshPhysicalMaterial( { color: 0xcc8844, roughness: 0.3 } ) );
+			const group = new Group().add( mesh, bones[ 0 ].add( bones[ 1 ] ) );
+			group.updateMatrixWorld( true );
+			mesh.bind( new Skeleton( bones ) );
+			mesh.position.set( 0.4, 2, - 1 );
+			mesh.rotation.set( 0.2, 0.5, 0.1 );
+			mesh.scale.set( 1, 2, 0.5 );
+			bones[ 1 ].rotation.z = angle;
+			group.animations = [ new AnimationClip( 'bend', 2, [ new QuaternionKeyframeTrack( 'knee.quaternion', [ 0, 1, 2 ], [ 0, 0, 0, 1, 0, 0, Math.sin( 0.6 ), Math.cos( 0.6 ), 0, 0, 0, 1 ] ) ] ) ];
+			return group;
+
+		};
+
+		const look = async () => {
+
+			app.camera.position.set( 0, 0, 6 );
+			app.camera.lookAt( 0, 0, 0 );
+			app.camera.updateMatrixWorld();
+			return render();
+
+		};
+
+		await app.loadObject3D( leg( 0 ), 'leg' );
+		const straight = await look();
+		await app.refitBVH( app.animationManager.seekTo( 1 ) );
+		const played = await look();
+		await app.loadObject3D( leg( 1.2 ), 'bent leg' );
+		const loaded = await look();
+		expect( maxDifference( loaded, straight ) ).toBeGreaterThan( 0.05 );
+		expect( maxDifference( loaded, played ) ).toBeLessThan( 1e-3 );
+
+	} );
 
 	it( 'renders nothing but the sky once the scene is unloaded', async () => {
 

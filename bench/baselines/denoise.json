@@ -1080,44 +1080,44 @@
 		"denoisedRmse": 0.007399400480566057
 	},
 	"animation-skinned/nrd/1": {
-		"ratio": 0.24517085042965683,
-		"rawRmse": 0.04502948351338146,
-		"denoisedRmse": 0.011039916767383943
+		"ratio": 0.25630121007431844,
+		"rawRmse": 0.045158364183291146,
+		"denoisedRmse": 0.011574143385154282
 	},
 	"animation-skinned/oidn/1": {
-		"ratio": 0.16700207407442538,
-		"rawRmse": 0.04502948351338146,
-		"denoisedRmse": 0.007520017141234846
+		"ratio": 0.16561877624046262,
+		"rawRmse": 0.045158364183291146,
+		"denoisedRmse": 0.007479073013057817
 	},
 	"animation-skinned/nrd/16": {
-		"ratio": 0.4658892980260474,
-		"rawRmse": 0.005284599399494267,
-		"denoisedRmse": 0.0024620383045792556
+		"ratio": 0.48154572138454127,
+		"rawRmse": 0.00534884095255161,
+		"denoisedRmse": 0.002575711475067642
 	},
 	"animation-skinned/oidn/16": {
-		"ratio": 0.33856475802021097,
-		"rawRmse": 0.005284599399494267,
-		"denoisedRmse": 0.0017891791169235285
+		"ratio": 0.33103971072896066,
+		"rawRmse": 0.00534884095255161,
+		"denoisedRmse": 0.0017706787616679034
 	},
 	"animation-skinned/nrd/64": {
 		"ratio": 1,
-		"rawRmse": 0.002396180302898793,
-		"denoisedRmse": 0.002396180302898793
+		"rawRmse": 0.0023934805579683147,
+		"denoisedRmse": 0.0023934805579683147
 	},
 	"animation-skinned/oidn/64": {
-		"ratio": 0.5226829428417203,
-		"rawRmse": 0.002396180302898793,
-		"denoisedRmse": 0.001252442572298506
+		"ratio": 0.5218378539516297,
+		"rawRmse": 0.0023934805579683147,
+		"denoisedRmse": 0.0012490087578451348
 	},
 	"animation-skinned/nrd/150": {
 		"ratio": 1,
-		"rawRmse": 0.0017124326465569125,
-		"denoisedRmse": 0.0017124326465569125
+		"rawRmse": 0.0017192925438956116,
+		"denoisedRmse": 0.0017192925438956116
 	},
 	"animation-skinned/oidn/150": {
-		"ratio": 0.6369734851424671,
-		"rawRmse": 0.0017124326465569125,
-		"denoisedRmse": 0.0010907741909490952
+		"ratio": 0.6377186253683335,
+		"rawRmse": 0.0017192925438956116,
+		"denoisedRmse": 0.0010964248776991344
 	},
 	"emission-map-light/nrd/1": {
 		"ratio": 0.1010177802772644,

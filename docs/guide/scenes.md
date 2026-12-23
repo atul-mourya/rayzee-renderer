@@ -589,6 +589,10 @@ await engine.refitBVH((meshIndex, triCount) => myPositionsFor(meshIndex));
 await engine.refitBVH(sceneWideFloat32Array);
 ```
 
+Pass smooth normals the same way as a second argument, or as the callback's own `normals` property (what
+`app.animationManager.seekTo( time )` returns has it, so `refitBVH( reader )` keeps a bent character smooth).
+A mesh given none is shaded by its faces.
+
 Both shapes are length-checked and throw on a mismatch. Before that check existed, a short buffer
 wrote NaN through every bounding box with no error and the scene simply vanished.
 
@@ -599,7 +603,8 @@ was. `refitBVH` passes over it too: a callback may answer for every mesh, still 
 positions returned for one are a `refit.shared_geometry` warning, once a mesh, and a scene-wide array's
 slice for one is no request at all. Anything skinned or morphed is given
 triangles of its own at load, and the viewer's animation moves every other mesh by its transform, so
-this only fires when the wrong mesh was handed over. To deform such an object, give it a geometry of
+this only fires when the wrong mesh was handed over. A skinned or morphed mesh loads in the pose its file
+gives: its bones where their nodes stand, its morph weights as set. To deform such an object, give it a geometry of
 its own (`mesh.geometry = mesh.geometry.clone()`) before loading.
 
 ---

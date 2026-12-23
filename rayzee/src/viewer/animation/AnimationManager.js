@@ -7,9 +7,10 @@
  * positions into triangles that other placements share.
  */
 
-import { AnimationClip, AnimationMixer, EventDispatcher, Timer, Vector3, LoopRepeat, LoopOnce, PropertyBinding } from 'three';
+import { AnimationClip, AnimationMixer, EventDispatcher, Timer, LoopRepeat, LoopOnce, PropertyBinding } from 'three';
 import { EngineEvents } from '../../EngineEvents.js';
 import { isDeformable } from '../../scene/GeometryExtractor.js';
+import { poseVertices } from '../../scene/MeshPose.js';
 import { createLogger } from '../../Logger.js';
 
 const log = createLogger( 'animation' );
@@ -85,6 +86,27 @@ function boundWith( root, find, bind ) {
 
 }
 
+/** Each triangle's three corners in a row, read from the values of its vertices. */
+function corners( values, indices, out ) {
+
+	if ( ! indices ) {
+
+		out.set( values.length === out.length ? values : values.subarray( 0, out.length ) );
+		return;
+
+	}
+
+	for ( let c = 0, o = 0; o < out.length; c ++, o += 3 ) {
+
+		const v = indices[ c ] * 3;
+		out[ o ] = values[ v ];
+		out[ o + 1 ] = values[ v + 1 ];
+		out[ o + 2 ] = values[ v + 2 ];
+
+	}
+
+}
+
 /** The nodes of `nodes` with no ancestor in it, or null when updating each would cost more than one pass over `root`. */
 function subtreeRoots( nodes, root ) {
 
@@ -118,8 +140,9 @@ export class AnimationManager extends EventDispatcher {
 		this._meshes = null;
 		this._meshTriRanges = null; // { start, count, uniqueVerts, indices }[]
 		this._meshPositions = null; // per-mesh Float32Array(triCount * 9), allocated on first use
-		this._tempVec = new Vector3();
+		this._meshNormals = null; // the same for its normals
 		this._skinnedCache = null; // per-mesh Float32Array for skinned vertex positions
+		this._skinnedNormals = null;
 		this._clipsCache = null;
 		this._savedTimeScale = 1;
 		this.onFinished = null; // callback when a non-looping clip ends
@@ -202,7 +225,6 @@ export class AnimationManager extends EventDispatcher {
 
 		// Precompute per-mesh triangle ranges (must match GeometryExtractor traversal order)
 		this._meshTriRanges = [];
-		this._skinnedCache = [];
 		let offset = 0;
 
 		for ( const mesh of meshes ) {
@@ -221,7 +243,9 @@ export class AnimationManager extends EventDispatcher {
 		// Scratch is per mesh and allocated on first use. One scene-wide output buffer would be
 		// 9 floats × every triangle — 1,030 MB at 30M, past what a renderer can allocate.
 		this._skinnedCache = [];
+		this._skinnedNormals = [];
 		this._meshPositions = [];
+		this._meshNormals = [];
 		this._lastMeshWorld = this._rigid ? null : new Float64Array( meshes.length * 16 ).fill( NaN );
 		this._lastMorphWeights = [];
 
@@ -685,9 +709,14 @@ export class AnimationManager extends EventDispatcher {
 
 			const mesh = this._meshes[ m ];
 			if ( moved[ m ] === 0 ) moved[ m ] = isDeformable( mesh ) && ( mesh.isSkinnedMesh || this._poseChanged( m ) ) ? 1 : - 1;
-			return moved[ m ] > 0 ? this._computeMeshPositions( m ) : null;
+			if ( moved[ m ] < 0 ) return null;
+			this._poseMesh( m );
+			return this._meshPositions[ m ];
 
 		};
+
+		// The normals of the mesh last read, bent with it; null leaves the faces' own (flat shading).
+		reader.normals = m => ( moved[ m ] > 0 ? this._meshNormals[ m ] : null );
 
 		// A mesh that only moves goes by its placement (its triangles may be another mesh's too), once the refit has
 		// landed, so it moves with the bent ones.
@@ -748,82 +777,20 @@ export class AnimationManager extends EventDispatcher {
 	}
 
 	/**
-	 * Skin one mesh into its own buffer. Two phases for indexed geometry: skin the unique
-	 * vertices, then assemble triangles from the index buffer.
+	 * Pose one mesh into its own buffers: the unique vertices, then its triangles' corners.
 	 * @private
 	 */
-	_computeMeshPositions( m ) {
+	_poseMesh( m ) {
 
-		const tempVec = this._tempVec;
 		const mesh = this._meshes[ m ];
 		const { count, uniqueVerts, indices } = this._meshTriRanges[ m ];
-		const skinned = this._scratch( this._skinnedCache, m, uniqueVerts * 3 );
-		const output = this._scratch( this._meshPositions, m, count * 9 );
-
-		const worldMatrix = mesh.matrixWorld;
-
-		// Phase 1: Compute world-space positions for all unique vertices
-		for ( let v = 0; v < uniqueVerts; v ++ ) {
-
-			// getVertexPosition handles morph targets + bone transforms (local space)
-			mesh.getVertexPosition( v, tempVec );
-			// Transform to world space (matches GeometryExtractor behavior)
-			tempVec.applyMatrix4( worldMatrix );
-
-			skinned[ v * 3 ] = tempVec.x;
-			skinned[ v * 3 + 1 ] = tempVec.y;
-			skinned[ v * 3 + 2 ] = tempVec.z;
-
-		}
-
-		// Phase 2: Assemble triangles
-		if ( indices ) {
-
-			for ( let t = 0; t < count; t ++ ) {
-
-				const t3 = t * 3;
-				const i0 = indices[ t3 ] * 3;
-				const i1 = indices[ t3 + 1 ] * 3;
-				const i2 = indices[ t3 + 2 ] * 3;
-				const o = t * 9;
-
-				output[ o ] = skinned[ i0 ];
-				output[ o + 1 ] = skinned[ i0 + 1 ];
-				output[ o + 2 ] = skinned[ i0 + 2 ];
-				output[ o + 3 ] = skinned[ i1 ];
-				output[ o + 4 ] = skinned[ i1 + 1 ];
-				output[ o + 5 ] = skinned[ i1 + 2 ];
-				output[ o + 6 ] = skinned[ i2 ];
-				output[ o + 7 ] = skinned[ i2 + 1 ];
-				output[ o + 8 ] = skinned[ i2 + 2 ];
-
-			}
-
-		} else {
-
-			// Non-indexed: vertices are sequential triplets
-			for ( let t = 0; t < count; t ++ ) {
-
-				const v0 = ( t * 3 ) * 3;
-				const v1 = ( t * 3 + 1 ) * 3;
-				const v2 = ( t * 3 + 2 ) * 3;
-				const o = t * 9;
-
-				output[ o ] = skinned[ v0 ];
-				output[ o + 1 ] = skinned[ v0 + 1 ];
-				output[ o + 2 ] = skinned[ v0 + 2 ];
-				output[ o + 3 ] = skinned[ v1 ];
-				output[ o + 4 ] = skinned[ v1 + 1 ];
-				output[ o + 5 ] = skinned[ v1 + 2 ];
-				output[ o + 6 ] = skinned[ v2 ];
-				output[ o + 7 ] = skinned[ v2 + 1 ];
-				output[ o + 8 ] = skinned[ v2 + 2 ];
-
-			}
-
-		}
-
-		return output;
+		const smooth = mesh.geometry.attributes.normal && mesh.material?.flatShading !== true;
+		const P = this._scratch( this._skinnedCache, m, uniqueVerts * 3 );
+		const N = smooth ? this._scratch( this._skinnedNormals, m, uniqueVerts * 3 ) : null;
+		poseVertices( mesh, P, N );
+		corners( P, indices, this._scratch( this._meshPositions, m, count * 9 ) );
+		if ( N ) corners( N, indices, this._scratch( this._meshNormals, m, count * 9 ) );
+		else this._meshNormals[ m ] = null;
 
 	}
 
@@ -874,8 +841,8 @@ export class AnimationManager extends EventDispatcher {
 		this._mixerRoot = null;
 		this._meshes = null;
 		this._meshTriRanges = null;
-		this._meshPositions = null;
-		this._skinnedCache = null;
+		this._meshPositions = this._meshNormals = null;
+		this._skinnedCache = this._skinnedNormals = null;
 		this._clipsCache = null;
 		this._rigid = false;
 		this._plans = null;

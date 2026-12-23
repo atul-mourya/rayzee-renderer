@@ -86,6 +86,29 @@ describe( 'AssetLoader — caller-owned Object3D is never mutated', () => {
 
 	} );
 
+	it( 'splits a skinned multi-material mesh into skinned parts, leaving the caller\'s alone', async () => {
+
+		const { design } = hostScene();
+		const plain = multiMaterialMesh( 'multi' ), { geometry } = plain;
+		const n = geometry.attributes.position.count;
+		geometry.setAttribute( 'skinIndex', new Uint16BufferAttribute( new Uint16Array( n * 4 ), 4 ) );
+		geometry.setAttribute( 'skinWeight', new Float32BufferAttribute( Float32Array.from( { length: n * 4 }, ( _, i ) => ( i % 4 ? 0 : 1 ) ), 4 ) );
+		const original = new SkinnedMesh( geometry, plain.material ), bone = new Bone();
+		design.add( original, bone );
+		design.updateMatrixWorld( true );
+		original.bind( new Skeleton( [ bone ] ) );
+
+		const loader = newLoader();
+		await loader.loadObject3D( design );
+		const parts = findAll( loader.targetModel, ( o ) => o.isMesh );
+		expect( parts ).toHaveLength( 2 );
+		expect( parts.every( ( m ) => m.isSkinnedMesh && m.material.isMaterial && m.geometry.index.count === 18 && m.skeleton.bones[ 0 ] !== bone ) ).toBe( true );
+		expect( original.material ).toHaveLength( 2 );
+		expect( original.geometry ).toBe( geometry );
+		expect( original.children ).toHaveLength( 0 );
+
+	} );
+
 	it( 'does not rewrite multi-material meshes in the caller tree', async () => {
 
 		const { design } = hostScene();
