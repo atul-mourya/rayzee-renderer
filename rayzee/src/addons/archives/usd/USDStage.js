@@ -344,6 +344,25 @@ class Prim {
 
 	}
 
+	/** An asset-valued attribute's files over time, `[ { time, asset, path, omitted } ]` in order, its one value at time 0. */
+	assetSamples( name ) {
+
+		for ( const [ , spec, layer ] of this.sites ) {
+
+			const prop = spec.props?.get( name );
+			if ( ! prop?.hasValue && ! prop?.timeSamples ) continue;
+			// Samples beat the default beside them, as at any time in OpenUSD.
+			const samples = prop.timeSamples?.size ? [ ...prop.timeSamples ] : [[ 0, prop.value ]];
+			const { files } = this.stage;
+			return samples.filter( ( [ , asset ] ) => typeof asset === 'string' && asset )
+				.map( ( [ time, asset ] ) => ( { time, asset, path: files.resolve( asset, layer.path ), omitted: files.isOmitted( asset, layer.path ) } ) );
+
+		}
+
+		return [];
+
+	}
+
 	propertyNames() {
 
 		const names = new Set();
@@ -450,6 +469,9 @@ export class USDStage {
 		const meta = this.root.layers[ 0 ].meta;
 		this.upAxis = meta.upAxis ?? 'Y';
 		this.metersPerUnit = meta.metersPerUnit ?? 0.01;
+		this.timeCodesPerSecond = meta.timeCodesPerSecond ?? meta.framesPerSecond ?? 24;
+		this.startTime = meta.startTimeCode ?? null;
+		this.endTime = meta.endTimeCode ?? null;
 		this.defaultPrim = meta.defaultPrim ?? '';
 		this.renderSettingsPath = meta.renderSettingsPrimPath ?? '';
 		this.pseudoRoot = new Prim( this, '/', this.rootNode( this.root, identity, 'local', 0 ) );

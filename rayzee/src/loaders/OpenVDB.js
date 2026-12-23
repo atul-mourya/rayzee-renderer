@@ -166,16 +166,17 @@ const TEMPERATURE = /^(temperature|temp)$/i, FLAME = /^(flame|flames|fire|heat|e
 /**
  * An OpenVDB or NanoVDB file as a volume in a group named after it, its grids picked by `pickGrids`.
  * @param {ArrayBuffer|Uint8Array} buffer
- * @param {{ name?: string, maxVoxels?: number }} [options]
+ * @param {{ name?: string, maxVoxels?: number, fields?: Object<string, string>, up?: 'y'|'z' }} [options] - `fields`:
+ *   see `pickGrids`; `up`: the file's vertical axis, where its scene says
  * @returns {Group}
  */
-export function volumeFromOpenVDB( buffer, { name = 'volume', maxVoxels } = {} ) {
+export function volumeFromOpenVDB( buffer, { name = 'volume', maxVoxels, fields = null, up = null } = {} ) {
 
-	const { grids, metadata, up } = readVDB( buffer );
-	const picked = pickGrids( grids, name );
+	const file = readVDB( buffer );
+	const picked = pickGrids( file.grids, name, fields );
 	const frame = frameGrids( picked.density?.toVolumeGrid( { maxVoxels } ) ?? null, picked.glow?.toVolumeGrid( { maxVoxels } ) ?? null );
 	if ( ! frame ) throw new Error( `VDB: "${name}" holds no voxel` );
-	return volumeGroup( frame.grid, frame.emission, picked, name, { up: up ?? upAxisOf( metadata ), peak: picked.glow?.maxValue() ?? 0 } );
+	return volumeGroup( frame.grid, frame.emission, picked, name, { up: up ?? file.up ?? upAxisOf( file.metadata ), peak: picked.glow?.maxValue() ?? 0 } );
 
 }
 
@@ -191,13 +192,18 @@ function frameGrids( density, glow ) {
 /**
  * The grids a file's volume is made of: `density`, the grid called density (else the first fog volume), and `glow`, a
  * temperature grid (`blackbody`) or else a flame grid. Either may be null, not both: a fire alone has no density.
+ * `fields` names what each grid is for (`{ density: 'soot' }`), the rest left out; without it a grid's own name does. Where
+ * one field is named and the file holds one grid, that is it, whatever it is called.
  */
-export function pickGrids( grids, name = 'volume' ) {
+export function pickGrids( grids, name = 'volume', fields = null ) {
 
-	const scalar = grids.filter( ( g ) => g.scalar && ! g.parent && g.gridClass !== 'level set' );
-	const density = scalar.find( ( g ) => /^density$/i.test( g.name ) ) ?? scalar.find( ( g ) => g.gridClass === 'fog volume' && ! TEMPERATURE.test( g.name ) && ! FLAME.test( g.name ) ) ?? null;
-	const temperature = scalar.find( ( g ) => TEMPERATURE.test( g.name ) );
-	const glow = temperature ?? scalar.find( ( g ) => FLAME.test( g.name ) ) ?? null;
+	const only = grids.length === 1 && fields && Object.keys( fields ).length === 1 ? grids[ 0 ] : null;
+	const named = fields ? Object.entries( fields ).map( ( [ as, grid ] ) => ( { as, g: grids.find( ( g ) => g.name === grid ) ?? only } ) ) : grids.map( ( g ) => ( { as: g.name, g } ) );
+	const scalar = named.filter( ( { g } ) => g?.scalar && ! g.parent && g.gridClass !== 'level set' );
+	const pick = ( test ) => scalar.find( test )?.g ?? null;
+	const density = pick( ( { as } ) => /^density$/i.test( as ) ) ?? pick( ( { as, g } ) => g.gridClass === 'fog volume' && ! TEMPERATURE.test( as ) && ! FLAME.test( as ) );
+	const temperature = pick( ( { as } ) => TEMPERATURE.test( as ) );
+	const glow = temperature ?? pick( ( { as } ) => FLAME.test( as ) );
 	if ( ! density && ! glow ) throw new Error( `VDB: "${name}" has no density, temperature or flame grid (its grids: ${grids.map( ( g ) => `${g.name} (${g.valueType})` ).join( ', ' )})` );
 	return { density, glow, blackbody: !! temperature };
 
@@ -211,7 +217,7 @@ export function pickGrids( grids, name = 'volume' ) {
 export function readVolumeFrame( bytes, { density, emission, maxVoxels, maxSide, factor = 1 } ) {
 
 	const { grids } = readVDB( bytes );
-	const read = ( name ) => ( name ? grids.find( ( g ) => g.name === name )?.toVolumeGrid( { maxVoxels, maxSide, factor } ) ?? null : null );
+	const read = ( name ) => grids.find( ( g ) => g.name === name )?.toVolumeGrid( { maxVoxels, maxSide, factor } ) ?? null;
 	return frameGrids( read( density ), read( emission ) ) ?? { grid: null, emission: null, factor };
 
 }

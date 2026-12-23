@@ -146,6 +146,9 @@ const grid = new VolumeGrid( { width, height, depth, data /* Float32Array */, tr
   kelvin. A file Houdini, Maya and the like
   wrote stays as it is; any other (Blender, EmberGen: Z-up, and they name no creator) is stood upright
   (`rotation.x = −π/2`). Level sets and vector grids are not read.
+- **In a USD scene.** A `Volume` prim's OpenVDB files (`OpenVDBAsset`), as Blender and Houdini export them, load placed as
+  the scene places them; files over time play as a sequence. The scene's volume material is not read: set `density`,
+  `color` and the rest as above.
 - **NanoVDB.** `.nvdb` files as any version of NanoVDB writes them (pbrt-v4's, OpenVDB 12 and later's), zipped,
   Blosc-compressed, uncompressed or a raw grid buffer; float, double, half and quantised (Fp4, Fp8, Fp16, FpN) grids.
   Grids are picked and glow as an OpenVDB file's do. A NanoVDB file names no creator, so it is kept as it is (Y-up:

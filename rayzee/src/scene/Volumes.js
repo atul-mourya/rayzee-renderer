@@ -539,11 +539,22 @@ export function packBoxes( boxes, limit ) {
 export function packVolumes( volumes, { maxVoxels = MAX_VOLUME_VOXELS, maxDimension = 2048 } = {} ) {
 
 	const halved = [];
-	const sources = volumes.slice( 0, MAX ).map( ( volume ) => {
+	const sources = [];
+	// Copies of one volume (the same grids, the same sequence) read one slot.
+	const placed = volumes.slice( 0, MAX ).map( ( volume ) => {
 
-		// Packed while it has one, glowing or not: a strength through 0 rewrites a header, not the atlas.
-		const { grid, emission } = unifyGrids( volume.grid, volume.emissionGrid ?? null );
-		return { volume, grid, emission, source: volume.grid, sourceEmission: emission ? volume.emissionGrid : null, reserve: volume.reserve ?? null };
+		const { grid: source, emissionGrid = null, sequence = null } = volume;
+		let shared = sources.find( ( s ) => s.source === source && s.sourceEmission === emissionGrid && s.sequence === sequence );
+		if ( ! shared ) {
+
+			// Packed while it has one, glowing or not: a strength through 0 rewrites a header, not the atlas.
+			const { grid, emission } = unifyGrids( source, emissionGrid );
+			sources.push( shared = { volume, grid, emission, source, sourceEmission: emissionGrid, sequence, reserve: null } );
+
+		}
+
+		if ( volume.reserve ) shared.reserve = volume.reserve.map( ( n, k ) => Math.max( n, shared.reserve?.[ k ] ?? 0 ) );
+		return shared;
 
 	} );
 
@@ -577,10 +588,10 @@ export function packVolumes( volumes, { maxVoxels = MAX_VOLUME_VOXELS, maxDimens
 
 	const { size, origins } = packBoxes( boxes, maxDimension );
 	const data = new Uint16Array( size[ 0 ] * size[ 1 ] * size[ 2 ] * channels );
-	const entries = sources.map( ( s, v ) => {
+	sources.forEach( ( s, v ) => {
 
-		const entry = {
-			volume: s.volume, source: s.source, sourceEmission: s.sourceEmission, cell: s.cell, slot: s.slot,
+		const entry = s.entry = {
+			source: s.source, sourceEmission: s.sourceEmission, cell: s.cell, slot: s.slot,
 			atlas: origins[ 2 * v ].map( ( o ) => o + BORDER ), majorant: origins[ 2 * v + 1 ],
 		};
 		const frame = packVolumeFrame( entry, s.grid, s.emission, channels );
@@ -597,10 +608,10 @@ export function packVolumes( volumes, { maxVoxels = MAX_VOLUME_VOXELS, maxDimens
 
 		write( frame.voxelSize, frame.voxelOrigin, frame.voxels );
 		write( frame.majorantSize, frame.majorantOrigin, frame.majorants );
-		return entry;
 
 	} );
 
+	const entries = placed.map( ( s, v ) => ( { ...s.entry, volume: volumes[ v ] } ) );
 	return { size, channels, data, entries, halved };
 
 }

@@ -18,6 +18,8 @@ import { artisticEdgeTint, conductorReflectance, edgeTintOf, setMetalEdgeTint, E
 import { dilate, srgbByte } from '../pbrt/PBRTTextureBake.js';
 import { compileGraph, nodeInputs, imageSampler, bakeGraphRows, bakeMeshRows, packGraph, simplifyGraph } from './MaterialXGraph.js';
 import { timeSlicer } from '../../../Platform.js';
+import { VOLUME_LAYOUT } from '../../../scene/BufferLayout.js';
+import { MAX_VOLUME_VOXELS } from '../../../scene/Volumes.js';
 
 const DEG = Math.PI / 180;
 const GRID = 1 / 255;
@@ -27,7 +29,7 @@ const VERTEX_COLOR_TRIANGLES = 20e6;
 const LIGHT_TYPES = new Set( [ 'RectLight', 'DiskLight', 'SphereLight', 'DistantLight', 'DomeLight', 'DomeLight_1', 'CylinderLight' ] );
 // The _1 versions (OpenUSD 24.05) give a cylinder or capsule a radius at each end.
 const GPRIMS = new Set( [ 'Sphere', 'Cube', 'Cylinder', 'Cone', 'Capsule', 'Plane', 'Cylinder_1', 'Capsule_1' ] );
-const SKIPPED = new Set( [ 'Material', 'Shader', 'NodeGraph', 'GeomSubset', 'Volume', 'OpenVDBAsset', 'Field3DAsset', 'SkelAnimation', 'BlendShape' ] );
+const SKIPPED = new Set( [ 'Material', 'Shader', 'NodeGraph', 'GeomSubset', 'OpenVDBAsset', 'Field3DAsset', 'SkelAnimation', 'BlendShape' ] );
 const PTEX = /\.(ptx|ptex)$/i;
 // A file name with a tile in it: UDIM's number (1001 + u + 10 v) or MaterialX's u and v counted from 1.
 const UDIM = /<(udim|uvtile)>/i, UDIM_FIRST = 1001, UDIM_LAST = 1100;
@@ -878,6 +880,8 @@ export class USDSceneReader {
 		this._cameraPrims = new Map();
 		this.renderSettings = [];
 		this.lights = [];
+		this.volumes = [];
+		this._volumes = new Map(); // by their files and fields: null where one could not be read
 		this.domes = [];
 		this.prototypes = new Map();
 		this._surfaces = new Map();
@@ -895,6 +899,7 @@ export class USDSceneReader {
 		this._nextSpecId = 0;
 		this.dry = false;
 		this.cost = null;
+		this.volumeCount = 1;
 		this.placementRates = new Map();
 		this.curveRates = new Map();
 		this.fitNote = null;
@@ -926,7 +931,7 @@ export class USDSceneReader {
 		}
 
 		this.timings = { countMs: counted - start, walkMs: walked - counted, shareMs: performance.now() - walked };
-		return { ir: this.ir, cameras: this.cameras, lights: this.lights, dome: this.pickDome(), render, cost: this.cost };
+		return { ir: this.ir, cameras: this.cameras, lights: this.lights, volumes: this.volumes, dome: this.pickDome(), render, cost: this.cost };
 
 	}
 
@@ -952,13 +957,15 @@ export class USDSceneReader {
 	async fit() {
 
 		this.dry = true;
-		this.cost = { mesh: 0, curves: 0, placements: 0, scatter: 0, counted: new Set(), curveSets: new Map(), instancers: new Map() };
+		this.cost = { mesh: 0, curves: 0, placements: 0, scatter: 0, counted: new Set(), volumes: new Set(), curveSets: new Map(), instancers: new Map() };
 		await this.walk();
 		this.dry = false;
 		this.prototypes.clear();
 
 		const { mesh, curves, placements, scatter, curveSets, instancers } = this.cost;
+		this.volumeCount = Math.max( 1, this.cost.volumes.size );
 		delete this.cost.counted;
+		delete this.cost.volumes;
 		delete this.cost.curveSets;
 		delete this.cost.instancers;
 		if ( placements > this.maxPlacements ) this.placementRates = fill( instancers, ( this.maxPlacements - ( placements - scatter ) ) * 0.98 );
@@ -1006,6 +1013,7 @@ export class USDSceneReader {
 
 			},
 			place: ( proto, matrix ) => this.placePrototype( proto, matrix ),
+			volume: ( volume, matrix ) => this.placeVolume( volume, matrix ),
 			instancer: ( spec, matrix ) => this.placeInstancer( spec, matrix ),
 		};
 
@@ -1023,6 +1031,7 @@ export class USDSceneReader {
 
 			},
 			place: ( inner, matrix ) => proto.nested.push( { proto: inner, matrix: matrix.clone() } ),
+			volume: ( volume, matrix ) => proto.nested.push( { volume, matrix: matrix.clone() } ),
 			instancer: ( spec, matrix ) => proto.nested.push( { instancer: spec, matrix: matrix.clone() } ),
 		};
 
@@ -1037,19 +1046,15 @@ export class USDSceneReader {
 		if ( purpose === 'guide' || purpose === 'proxy' ) return;
 
 		const type = prim.typeName;
-		if ( SKIPPED.has( type ) ) {
-
-			if ( type === 'Volume' ) this.warnOnce( 'volume', 'USD volumes are not rendered — skipped' );
-			return;
-
-		}
+		if ( SKIPPED.has( type ) ) return;
 
 		const { matrix: local, reset } = localTransform( prim );
 		const matrix = reset ? local : new Matrix4().multiplyMatrices( parent, local );
 		const bindings = this.bindingsOf( prim, ctx.bindings );
 		const binding = boundMaterial( bindings );
 
-		if ( prim.meta( 'instanceable' ) === true && prim.childNames().length ) {
+		// A Volume's children are its fields: nothing to share a prototype of (`volume` shares the voxels).
+		if ( prim.meta( 'instanceable' ) === true && type !== 'Volume' && prim.childNames().length ) {
 
 			const proto = await this.instancePrototype( prim, bindings );
 			if ( proto ) out.place( proto, matrix );
@@ -1082,6 +1087,10 @@ export class USDSceneReader {
 			if ( this.dry ) return;
 			if ( out.isWorld ) this.light( prim, type, matrix );
 			else this.warnOnce( 'protoLight', 'USD lights inside instanced prims are not placed — skipped' );
+
+		} else if ( type === 'Volume' ) {
+
+			await this.volume( prim, matrix, out, binding );
 
 		} else if ( type === 'NurbsPatch' || type === 'NurbsCurves' || type === 'Points' || type === 'HermiteCurves' ) {
 
@@ -1250,9 +1259,25 @@ export class USDSceneReader {
 
 			const m = new Matrix4().multiplyMatrices( matrix, nested.matrix );
 			if ( nested.proto ) this.placePrototype( nested.proto, m );
+			else if ( nested.volume ) this.placeVolume( nested.volume, m );
 			else this.placeInstancer( nested.instancer, m );
 
 		}
+
+	}
+
+	placeVolume( volume, matrix ) {
+
+		if ( this.volumes.length >= VOLUME_LAYOUT.MAX ) {
+
+			this.volumesPast();
+			return;
+
+		}
+
+		const placed = volume.clone();
+		placed.applyMatrix4( matrix );
+		this.volumes.push( placed );
 
 	}
 
@@ -2731,6 +2756,8 @@ export class USDSceneReader {
 		this._cameraPrims = new Map();
 		this.renderSettings = [];
 		this.lights = [];
+		this.volumes = [];
+		this._volumes = new Map();
 		this.domes = [];
 		this.prototypes = new Map();
 		this._surfaces = new Map();
@@ -4504,6 +4531,170 @@ export class USDSceneReader {
 		}
 
 		return { width, height, aspect };
+
+	}
+
+	/**
+	 * A Volume prim: the grids its `field:` relationships name (OpenVDBAsset prims) as one of the engine's volumes, in
+	 * the files' own space under the fields' transform; files over time (`filePath.timeSamples`) as a sequence on the
+	 * timeline. Volumes of the same files share their voxels.
+	 */
+	async volume( prim, matrix, out, binding ) {
+
+		const read = []; // what each field is for, the grid it names, its prim and its files over time
+		for ( const property of prim.propertyNames() ) {
+
+			const [ target ] = property.startsWith( 'field:' ) ? prim.targets( property ) : [];
+			const asset = target && await this.stage.primAt( target );
+			if ( ! asset ) continue;
+			if ( asset.typeName !== 'OpenVDBAsset' ) {
+
+				this.warnOnce( `volume:type:${asset.typeName}`, `USD ${asset.typeName} volume fields are not read (OpenVDBAsset is)` );
+				continue;
+
+			}
+
+			const files = asset.assetSamples( 'filePath' );
+			if ( ! files.length ) continue;
+			if ( files.some( ( f ) => f.path ) ) read.push( { as: property.slice( 6 ), grid: asset.value( 'fieldName' ) || property.slice( 6 ), prim: asset, files } );
+			else if ( files.every( ( f ) => f.omitted ) ) this.stage.omittedArcs += this.dry ? 0 : 1;
+			else this.warnOnce( `volume:${files[ 0 ].asset}`, `USD volume file "${files[ 0 ].asset}" not found` );
+
+		}
+
+		if ( ! read.length ) return;
+		// One run of files a volume, the density's: a simulator writes every grid of a frame into one.
+		const main = read.find( ( f ) => f.as === 'density' ) ?? read[ 0 ];
+		const paths = new Set( main.files.map( ( f ) => f.path ) );
+		const beside = read.filter( ( f ) => f.files.some( ( { path } ) => path && paths.has( path ) ) );
+		const elsewhere = read.filter( ( f ) => ! beside.includes( f ) ).map( ( f ) => f.as );
+		if ( elsewhere.length ) this.warnOnce( `volume:files:${prim.path}`, `USD volume "${prim.path}": ${elsewhere.join( ', ' )} in other files than its ${main.as} — not read` );
+		if ( binding ) this.warnOnce( 'volume:material', 'USD volume materials are not read — each volume takes the engine\'s own look' );
+
+		// UsdVol: a grid stands where its field prim does, whatever volume draws it.
+		const placed = await Promise.all( beside.map( ( f ) => this.fieldTransform( prim, f.prim ) ) );
+		const own = placed[ beside.indexOf( main ) ];
+		if ( placed.some( ( m ) => ! m.equals( own ) ) ) this.warnOnce( `volume:placed:${prim.path}`, `USD volume "${prim.path}": its fields stand apart — all take its ${main.as}'s place` );
+
+		const fields = Object.fromEntries( beside.map( ( f ) => [ f.as, f.grid ] ) );
+		const steps = this.volumeSteps( main.files, prim.path );
+		const key = JSON.stringify( [ fields, steps ] );
+		if ( this.dry ) {
+
+			this.cost.volumes.add( key );
+			return;
+
+		}
+
+		if ( ! this._volumes.has( key ) ) {
+
+			if ( this._volumes.size >= VOLUME_LAYOUT.MAX ) {
+
+				this.volumesPast();
+				return;
+
+			}
+
+			this._volumes.set( key, await this.readVolume( prim, fields, steps ) );
+
+		}
+
+		const volume = this._volumes.get( key );
+		if ( ! volume ) return;
+		const copy = volume.clone();
+		copy.name = prim.name;
+		out.volume( copy, new Matrix4().multiplyMatrices( matrix, own ) );
+
+	}
+
+	volumesPast() {
+
+		this.warnOnce( 'volumes', `USD volumes past the first ${VOLUME_LAYOUT.MAX} are left out` );
+
+	}
+
+	/** A field prim's transform as seen from its volume's: under it as a rule, though it may stand anywhere. */
+	async fieldTransform( volume, field ) {
+
+		const names = ( prim ) => prim.path.split( '/' ).filter( Boolean );
+		const from = names( volume ), to = names( field );
+		let shared = 0;
+		while ( shared < Math.min( from.length, to.length ) && from[ shared ] === to[ shared ] ) shared ++;
+		const down = async ( path ) => {
+
+			let matrix = new Matrix4();
+			for ( let i = shared; i < path.length; i ++ ) {
+
+				const prim = await this.stage.primAt( `/${path.slice( 0, i + 1 ).join( '/' )}` );
+				const { matrix: local, reset } = prim ? localTransform( prim ) : { matrix: new Matrix4() };
+				matrix = reset ? local : matrix.multiply( local );
+
+			}
+
+			return matrix;
+
+		};
+
+		const asset = await down( to );
+		return from.length > shared ? ( await down( from ) ).invert().multiply( asset ) : asset;
+
+	}
+
+	/**
+	 * A volume's files as a sequence plays them: each once, and the one every step of `fps` shows, a sample held until the
+	 * next as USD holds it; from the stage's start to its end where it says them. One file is a still.
+	 */
+	volumeSteps( files, path ) {
+
+		const missing = files.filter( ( f ) => ! f.path && ! f.omitted );
+		if ( missing.length ) this.warnOnce( `volume:missing:${path}`, `USD volume "${path}": ${missing.length} of its ${files.length} files not found (the first is "${missing[ 0 ].asset}") — the one before each is held` );
+		const found = files.filter( ( f ) => f.path );
+		const { startTime, endTime, timeCodesPerSecond } = this.stage;
+		const start = startTime ?? found[ 0 ].time, end = Math.max( start, Math.min( endTime ?? Infinity, found[ found.length - 1 ].time ) );
+		const inside = found.filter( ( f, i ) => i === 0 || f.time <= end ).filter( ( f, i, all ) => i === all.length - 1 || all[ i + 1 ].time > start );
+		const paths = [ ...new Set( inside.map( ( f ) => f.path ) ) ];
+		if ( paths.length === 1 ) return { paths };
+
+		let step = Infinity;
+		for ( let i = 1; i < files.length; i ++ ) step = Math.min( step, files[ i ].time - files[ i - 1 ].time );
+		const order = [];
+		for ( let k = 0, i = 0; start + k * step <= end + step * 1e-3; k ++ ) {
+
+			while ( i + 1 < inside.length && inside[ i + 1 ].time <= start + ( k + 1e-3 ) * step ) i ++;
+			order.push( paths.indexOf( inside[ i ].path ) );
+
+		}
+
+		return { paths, order: order.every( ( p, k ) => p === k ) && order.length === paths.length ? null : order, fps: timeCodesPerSecond / step };
+
+	}
+
+	async readVolume( prim, fields, { paths, order, fps } ) {
+
+		// Nothing here holds the reader: a sequence's files are read for as long as the scene lives.
+		const { files } = this.stage;
+		// Half the engine's voxels among the volumes: a sequence's place has room to grow.
+		const maxVoxels = Math.floor( MAX_VOLUME_VOXELS / 2 / Math.min( this.volumeCount, VOLUME_LAYOUT.MAX ) );
+		const name = prim.name;
+		try {
+
+			if ( paths.length > 1 ) {
+
+				const { volumeSequenceFromOpenVDB } = await import( '../../../loaders/OpenVDBSequence.js' );
+				const frames = paths.map( ( path ) => () => files.read( path ) );
+				return ( await volumeSequenceFromOpenVDB( frames, { name, fields, up: 'y', fps, order, maxVoxels } ) ).children[ 0 ];
+
+			}
+
+			const { volumeFromOpenVDB } = await import( '../../../loaders/OpenVDB.js' );
+			return volumeFromOpenVDB( await files.read( paths[ 0 ] ), { name, fields, up: 'y', maxVoxels: maxVoxels * 2 } ).children[ 0 ];
+
+		} catch ( error ) {
+
+			this.warn( `USD volume "${prim.path}": ${error.message}` );
+			return null;
+
+		}
 
 	}
 

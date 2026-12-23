@@ -74,8 +74,8 @@ three.js's `Box3.setFromObject` sees none.
 
 ## OpenVDB
 
-`loaders/OpenVDB.js`, core because two add-ons import it on first use: formats (`vdbFormat`, `.vdb`) and, later,
-archives (USD's `OpenVDBAsset`). It reads the header and grid descriptors, then a grid's topology and buffers when
+`loaders/OpenVDB.js`, core because two add-ons import it on first use: formats (`vdbFormat`, `.vdb`) and
+archives (pbrt's media, USD's `OpenVDBAsset`). It reads the header and grid descriptors, then a grid's topology and buffers when
 asked: any tree configuration, float, half or double values, the per-node inactive-value flags and selection masks,
 Zip (fflate's `unzlibSync`), Blosc (LZ4 or zlib streams, byte shuffle; split or not) or no compression, file versions
 213–225, and the linear maps (uniform scale, scale + translate, translation, affine, unitary). A frustum map, instanced
@@ -122,6 +122,30 @@ pruned interior costs as many steps as coarse voxels (OpenVDB.js still adds tile
 - **Up axis**: a NanoVDB file names no creator. Those in circulation (that explosion, OpenVDB's sample volumes
   converted) are Houdini's, Y-up, so a file is kept as it is; pbrt's scene turns the explosion 90° into its Z-up world.
 
+## USD volumes
+
+A USD `Volume` prim (`USDScene.volume`, `addons/archives/usd/`) names each grid by a relationship, `field:density` →
+an `OpenVDBAsset` with a `filePath` and a `fieldName`. The relationship's name says what the grid is for (`pickGrids`'
+`fields`), so only the grids a file asks for are read; a prim with no `fieldName` takes the grid called as the
+relationship, and a volume with one field takes a file's only grid whatever it is called.
+- **Placed** by its field prims, as UsdVol says: under the volume as a rule, but one field may serve several volumes
+  from elsewhere (`fieldTransform`). In the file's own space: no turn for the up axis (the stage says which way is up).
+- **Over time**: `filePath.timeSamples` with more than one file is a sequence. Its step is the samples' smallest gap at
+  the stage's `timeCodesPerSecond`; each sample is held until the next (`FrameSequence`'s `order`), from the stage's
+  start time code to its end. A missing file leaves the one before it on, and is counted in a warning. A layer's own
+  rate and offset are not applied.
+- **Copies** (volumes of the same files, instanceable prims, point instancers) share their grids or sequence, and one
+  slot of the atlas (`packVolumes`), up to the 16 volumes the engine draws; files past the 16th are not read. Volumes of
+  different files split the voxel budget.
+- **One run of files a volume**, the density's; a field that starts later in the same files counts. Fields in other
+  files, `Field3DAsset` and a volume's material are said, not read.
+- A .vdb beside a USD layer is never taken for the scene (`_mainModelPath`).
+
+Checked: a Mantaflow fire as Blender 5.1 exports it (text and crate, still and 24 frames) renders pixel for pixel as the
+.vdb placed there by hand (`tests/gpu/volumeRender.test.js`). The Moana island's `deepWaterVolume` loads (1868 × 21 × 436)
+and barely shows: it lies inside the water, and volumes are traced outside glass only. The sea alone, 48 spp from two
+views: 1 % of values move, by at most 7 of 255, the mean by under 0.1.
+
 ## pbrt's grid media
 
 pbrt-v4's `nanovdb`, `uniformgrid` and `cloud` media inside a shape (`MediumInterface "smoke" ""`) become volumes
@@ -152,8 +176,8 @@ pbrt-v4's `nanovdb`, `uniformgrid` and `cloud` media inside a shape (`MediumInte
 - **Only where nothing but `interface` bounds it**: volumes are traced outside glass and subsurface media, so a medium
   inside glass (or any surface) stays that surface's, left clear as before; and only directly placed shapes count, not
   an object instance's.
-- The steps give the page a turn (`_tick`). A scene with a volume is not stored as a graph (the codec has no volume; it
-  refuses the scene rather than drop it).
+- The steps give the page a turn (`_tick`). A scene whose volume glows by a ramp or plays files over time is not stored
+  as a graph (the codec refuses it rather than drop it); any other volume is, its grids whole.
 
 Measured against a pbrt-v4 build (260 × 360, 1024 spp, firefly clamp off): with a
 plain sky and a diffuse floor the sky matches to 0.1 %, the smoke and floor to 0–1 %, the fire 4.5–5.8 % bright,

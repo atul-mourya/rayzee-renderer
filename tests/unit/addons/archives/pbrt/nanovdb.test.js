@@ -91,7 +91,7 @@ describe( 'pbrt grid media as volumes', () => {
 		expect( sum( volume.grid.data ) ).toBeCloseTo( sum( density.data ), 2 );
 		expect( parameters.unused ).toEqual( {} );
 		expect( warnings.join( '\n' ) ).not.toMatch( /smoke/ );
-		// A stored graph would drop it: such a scene is not stored.
+		// Its glow is a function: such a scene is not stored.
 		expect( () => encodeSceneGraph( group ) ).toThrow( SceneGraphUnsupported );
 
 	} );

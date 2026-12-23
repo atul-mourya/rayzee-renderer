@@ -158,6 +158,25 @@ describe( 'volumes', () => {
 
 	} );
 
+	it( 'packs copies of one volume once, each an entry of its own, and apart once one changes', () => {
+
+		const a = new Volume( VolumeGrid.fromFunction( 12, ( x ) => x + 1 ), { emissionGrid: VolumeGrid.fromFunction( 12, () => 2 ) } );
+		const b = a.clone(), other = new Volume( VolumeGrid.fromFunction( 12, ( x ) => x + 1 ) );
+		const packed = packVolumes( [ a, other, b ], { maxVoxels: 12 ** 3 * 2 } );
+		expect( packed.halved ).toEqual( [] );
+		expect( packed.entries.map( ( e ) => e.volume ) ).toEqual( [ a, other, b ] );
+		expect( packed.entries[ 2 ].atlas ).toBe( packed.entries[ 0 ].atlas );
+		expect( packed.entries[ 1 ].atlas ).not.toEqual( packed.entries[ 0 ].atlas );
+		b.emissionGrid = null;
+		expect( new Set( packVolumes( [ a, b ] ).entries.map( ( e ) => e.atlas ) ).size ).toBe( 2 );
+		// A copy with more room asked for: the slot they share has it.
+		const c = a.clone();
+		c.reserve = [ 20, 20, 20 ];
+		a.reserve = [ 14, 30, 14 ];
+		expect( packVolumes( [ c, a ] ).entries[ 0 ].slot ).toEqual( [ 20, 30, 20 ] );
+
+	} );
+
 	it( 'writes world → grid rows that put the grid where its object is', () => {
 
 		const volume = new Volume( VolumeGrid.fromFunction( [ 10, 6, 4 ], () => 1 ), { density: 2, anisotropy: 0.4, color: 0x808080 } );

@@ -5,7 +5,7 @@
  */
 
 import { it, expect, beforeAll, afterAll } from 'vitest';
-import { Group, Mesh, SphereGeometry, MeshPhysicalMaterial, Color, Vector3 } from 'three';
+import { Group, Matrix4, Mesh, SphereGeometry, MeshPhysicalMaterial, Color, Vector3 } from 'three';
 import { readFileSync } from 'node:fs';
 import { VideoRenderManager } from '@/core/viewer/animation/VideoRenderManager.js';
 import { describeGPU } from './gpu.js';
@@ -14,6 +14,7 @@ import { NodeWorker } from '@/core/node/NodeWorker.js';
 import { configurePlatform } from '@/core/Platform.js';
 import { openHeadless } from '@/core/viewer/Headless.js';
 import { Volume, VolumeGrid } from '@/core/scene/Volumes.js';
+import { volumeFromOpenVDB } from '@/core/loaders/OpenVDB.js';
 
 const ROOT = new URL( '../../', import.meta.url );
 const SIZE = 32;
@@ -191,6 +192,100 @@ describeGPU( 'volumes in the engine', () => {
 			onFrame: async () => void shown.push( volume.sequence.current ),
 		} );
 		expect( shown ).toEqual( [ 0, 1, 2, 3 ] );
+
+	}, 120000 );
+
+	it( 'plays copies of one USD sequence out of one slot, as two of their own look', async () => {
+
+		const file = ( bytes, path ) => Object.defineProperty( new File( [ bytes ], path.split( '/' ).pop() ), 'webkitRelativePath', { value: path } );
+		const run = [ 1, 2, 3, 4 ].map( ( n ) => `seq_000${n}.vdb` );
+		const at = ( name, y ) => `def Volume "${name}"\n{\n    double3 xformOp:translate = (0, ${y}, 0)\n    uniform token[] xformOpOrder = ["xformOp:translate"]\n    rel field:density = </${name}/density>\n`
+			+ `    def OpenVDBAsset "density"\n    {\n        token fieldName = "density"\n        asset filePath.timeSamples = { ${run.map( ( f, i ) => `${i + 1}: @${f}@` ).join( ', ' )} }\n    }\n}\n`;
+		await app.loadFile( { files: [ file( `#usda 1.0\n( upAxis = "Y" )\n${at( 'low', - 0.6 )}${at( 'high', 0.6 )}`, 's/s.usda' ), ...run.map( ( f ) => file( readFileSync( new URL( `../unit/loaders/fixtures/vdb/${f}`, import.meta.url ) ), `s/${f}` ) ) ] } );
+		app.environmentManager.params.solidSkyColor.setRGB( 1, 1, 1 );
+		await app.environmentManager.setMode( 'color' );
+		app.camera.position.set( 0.5, 0, 4 );
+		app.camera.lookAt( 0.5, 0, 0 );
+		const pt = app.stages.pathTracer;
+		const volumes = pt.volumes;
+		expect( app.sequences ).toEqual( [ volumes[ 0 ].sequence ] );
+		for ( const v of volumes ) v.density = 30;
+		await app.updateVolumes();
+
+		const play = async () => {
+
+			const images = [];
+			for ( const k of [ 0, 1, 2, 3, 1 ] ) {
+
+				app.timeline.seek( k / 24 + 1e-4 );
+				await app.timeline.settled();
+				images.push( await render( 4 ) );
+
+			}
+
+			return images;
+
+		};
+
+		const shared = await play(), size = ( { width, height, depth } ) => width * height * depth;
+		const small = size( pt._volumeAtlas.image );
+		const { grid } = volumes[ 1 ];
+		volumes[ 1 ].grid = new VolumeGrid( { ...grid } );
+		await app.updateVolumes();
+		expect( size( pt._volumeAtlas.image ) ).toBeGreaterThan( small * 1.5 );
+		expect( shared[ 0 ] ).not.toEqual( shared[ 2 ] );
+		// Voxels elsewhere in the atlas are filtered with another rounding.
+		const own = await play();
+		own.forEach( ( image, k ) => expect( image.reduce( ( worst, v, i ) => Math.max( worst, Math.abs( v - shared[ k ][ i ] ) ), 0 ) ).toBeLessThan( 1e-3 ) );
+
+	}, 120000 );
+
+	it( 'draws a USD volume, as Blender exports one, as its .vdb placed there by hand', async () => {
+
+		const vdb = readFileSync( new URL( '../unit/loaders/fixtures/vdb/mantaflow.vdb', import.meta.url ) );
+		const grids = [ 'density', 'temperature' ];
+		const usda = `#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "fire"
+{
+    float3 xformOp:rotateXYZ = (0, 0, 30)
+    float3 xformOp:scale = (1, 1, 1.5)
+    double3 xformOp:translate = (-0.7, -2.7, -1.5)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+    def Volume "fire"
+    {
+${grids.map( ( g ) => `        custom rel field:${g} = </fire/fire/${g}>\n        def OpenVDBAsset "${g}"\n        {\n            token fieldName = "${g}"\n            asset filePath = @./volumes/fire.vdb@\n        }` ).join( '\n' )}
+    }
+}
+`;
+		const file = ( bytes, path ) => Object.defineProperty( new File( [ bytes ], path.split( '/' ).pop() ), 'webkitRelativePath', { value: path } );
+		const look = async () => {
+
+			app.environmentManager.params.solidSkyColor.setRGB( 0.3, 0.5, 1 );
+			await app.environmentManager.setMode( 'color' );
+			app.camera.position.set( 0, 1, 4 );
+			app.camera.lookAt( 0, 1, 0 );
+			return render( 32 );
+
+		};
+
+		await app.loadFile( { files: [ file( usda, 'scene/fire.usda' ), file( vdb, 'scene/volumes/fire.vdb' ) ] } );
+		expect( app.stages.pathTracer.volumes ).toHaveLength( 1 );
+		const usd = await look();
+
+		const alone = volumeFromOpenVDB( vdb, { up: 'y' } );
+		alone.applyMatrix4( new Matrix4().makeRotationX( - Math.PI / 2 ).multiply( new Matrix4().makeTranslation( - 0.7, - 2.7, - 1.5 ) ).multiply( new Matrix4().makeRotationZ( Math.PI / 6 ) ).scale( new Vector3( 1, 1, 1.5 ) ) );
+		await app.loadObject3D( new Group().add( alone ), 'alone' );
+		const byHand = await look();
+
+		let worst = 0, drawn = 0;
+		for ( let i = 0; i < usd.length; i ++ ) worst = Math.max( worst, Math.abs( usd[ i ] - byHand[ i ] ) );
+		for ( let i = 0; i < usd.length; i += 4 ) if ( Math.abs( usd[ i ] - 0.3 ) > 0.03 ) drawn ++;
+		expect( drawn ).toBeGreaterThan( 100 );
+		expect( worst ).toBeLessThan( 1e-3 );
 
 	}, 120000 );
 

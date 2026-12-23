@@ -218,7 +218,7 @@ export async function loadUSDScene( args ) {
 
 	}
 
-	for ( const object of [ ...read.cameras, ...read.lights ] ) built.group.add( object );
+	for ( const object of [ ...read.cameras, ...read.lights, ...read.volumes ] ) built.group.add( object );
 
 	// MaterialX settings stay editable for as long as one of the materials that have them does.
 	if ( args.keepMaterialX ) {

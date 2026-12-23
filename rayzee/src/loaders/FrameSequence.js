@@ -55,15 +55,17 @@ export class FrameSequence {
 	 * @param {number} [options.fps=24]
 	 * @param {number} [options.ahead=2] - frames decoded past the one shown
 	 * @param {number} [options.shown=-1] - the frame its owner already shows, decoded apart
+	 * @param {number[]} [options.order] - the frame each step of `fps` shows, where some last longer than one
 	 * @param {string} [options.name]
 	 */
-	constructor( { frames, decode, release = null, fps = 24, ahead = 2, shown = - 1, name = 'sequence' } ) {
+	constructor( { frames, decode, release = null, fps = 24, ahead = 2, shown = - 1, order = null, name = 'sequence' } ) {
 
 		if ( ! frames?.length ) throw new Error( 'FrameSequence: no frames' );
 		this.name = name;
 		this.fps = fps;
 		this.ahead = ahead;
 		this._frames = frames;
+		this._order = order;
 		this._decode = decode;
 		this._release = release;
 		/** @type {Map<number, Promise<*>>} */
@@ -86,14 +88,15 @@ export class FrameSequence {
 	/** Seconds the frames last at `fps`. */
 	get duration() {
 
-		return this._frames.length / this.fps;
+		return ( this._order ?? this._frames ).length / this.fps;
 
 	}
 
 	/** The frame shown at `time` seconds, the last one held past the end. */
 	frameAt( time ) {
 
-		return Math.min( this._frames.length - 1, Math.max( 0, Math.floor( time * this.fps + 1e-6 ) ) );
+		const step = Math.min( ( this._order ?? this._frames ).length - 1, Math.max( 0, Math.floor( time * this.fps + 1e-6 ) ) );
+		return this._order ? this._order[ step ] : step;
 
 	}
 

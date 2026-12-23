@@ -17,6 +17,7 @@ import { inspectBVH } from '../bvh/bvhInvariants.js';
 import { GeometryExtractor, resolveMaterialTextures } from '@/core/scene/GeometryExtractor.js';
 import { TextureCreator } from '@/core/materials/TextureCreator.js';
 import { MATERIAL_DEFAULTS } from '@/core/EngineDefaults.js';
+import { Volume, VolumeGrid } from '@/core/scene/Volumes.js';
 
 vi.mock( '@/core/bvh/BVHWorker.js?worker&inline', async () => {
 
@@ -222,6 +223,37 @@ describe( 'SceneGraphCodec', () => {
 		expect( r.isRectAreaLight ).toBe( true );
 		expect( [ r.intensity, r.width, r.height, r.userData.shape ] ).toEqual( [ 4, 2.5, 0.75, 'disk' ] );
 		expect( [ r.position.toArray(), r.quaternion.toArray() ] ).toEqual( [[ 0, 3, 0 ], panel.quaternion.toArray() ] );
+
+	} );
+
+	it( 'stores still volumes, copies sharing their grids, and refuses one playing files or glowing by a function', async () => {
+
+		const transform = new Matrix4().makeScale( 0.1, 0.1, 0.2 ).setPosition( 1, - 2, 3 );
+		const grid = ( name, k ) => new VolumeGrid( { width: 3, height: 2, depth: 2, data: Float32Array.from( { length: 12 }, ( _, i ) => i * k ), transform, name } );
+		const fire = new Volume( grid( 'density', 0.5 ), { density: 3, color: 0x336699, anisotropy: 0.4, emissionGrid: grid( 'temperature', 0.1 ), emissionStrength: 2, emissionColor: 0xff8800, blackbody: true, temperature: 2500, emissionFromAbsorption: true } );
+		fire.name = 'fire';
+		fire.visible = false;
+		fire.position.set( 1, 2, 3 );
+		const copy = fire.clone(), smoke = new Volume( grid( 'density', 1 ) );
+		const area = storage.area( 'scenes' );
+		const encoded = encodeSceneGraph( new Group().add( fire, copy, smoke ) );
+		expect( encoded.sections ).toHaveLength( 3 );
+		const writer = await area.create( 'volumes' );
+		await writeSceneGraph( writer, encoded );
+		await writer.commit();
+		const entry = await area.open( 'volumes' );
+		const { root } = await decodeSceneGraph( await entry.json( 'graph.json' ), await entry.file( 'data.bin' ), { loadTexture: async () => null } );
+		entry.release();
+
+		const [ f, c, s ] = root.children;
+		const plain = ( v ) => [ v.type, v.name, v.visible, v.position.toArray(), v.density, v.color.toArray(), v.anisotropy, v.emissionStrength, v.emissionColor.toArray(), v.blackbody, v.temperature, v.emissionFromAbsorption, ...[ v.grid, v.emissionGrid ].map( ( g ) => g && [ g.name, g.width, g.height, g.depth, [ ...g.data ], g.transform.toArray() ] ) ];
+		expect( [ f, c, s ].map( plain ) ).toEqual( [ fire, copy, smoke ].map( plain ) );
+		expect( c.grid ).toBe( f.grid );
+
+		smoke.sequence = {};
+		expect( () => encodeSceneGraph( new Group().add( smoke ) ) ).toThrow( SceneGraphUnsupported );
+		fire.emissionRamp = () => [ 1, 1, 1 ];
+		expect( () => encodeSceneGraph( new Group().add( fire ) ) ).toThrow( SceneGraphUnsupported );
 
 	} );
 

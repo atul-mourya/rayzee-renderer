@@ -51,10 +51,10 @@ function busyError( app, where ) {
 
 }
 
-/** The scene's frame sequences: its volumes'. */
+/** The scene's frame sequences: its volumes', copies playing one. */
 export function sceneSequences( app ) {
 
-	return app.meshScene ? collectVolumes( app.meshScene ).map( v => v.sequence ).filter( Boolean ) : [];
+	return app.meshScene ? [ ...new Set( collectVolumes( app.meshScene ).map( v => v.sequence ).filter( Boolean ) ) ] : [];
 
 }
 

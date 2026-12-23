@@ -79,6 +79,35 @@ const fromPlain = ( g ) => g && new VolumeGrid( { ...g, transform: new Matrix4()
 // The frames read at load to learn the run's extent: the first, the last and three between.
 const SAMPLES = 5;
 
+const sampled = ( n ) => [ ...new Set( Array.from( { length: SAMPLES }, ( _, k ) => Math.round( k * ( n - 1 ) / ( SAMPLES - 1 ) ) ) ) ];
+
+/** The run's grids: the first sampled frame's that has both a density and a glow, else what the sampled ones have between them. */
+async function pickRun( frames, first, name, fields ) {
+
+	let picked = null, failure = null;
+	for ( const i of sampled( frames.length ) ) {
+
+		try {
+
+			const { density, glow, blackbody } = pickGrids( ( i === 0 ? first : readVDB( new Uint8Array( await frames[ i ]() ) ) ).grids, name, fields );
+			picked = { density: picked?.density ?? density, glow: picked?.glow ?? glow, blackbody: picked?.glow ? picked.blackbody : blackbody };
+
+		} catch ( error ) {
+
+			failure ??= error;
+
+		}
+
+		// Most files name every grid in every frame. One asked for by name may start later.
+		if ( picked?.density && ( picked.glow || ! fields || Object.keys( fields ).length < 2 ) ) break;
+
+	}
+
+	if ( ! picked ) throw failure;
+	return picked;
+
+}
+
 /**
  * The index box the run's frames take, from the active boxes the sampled files record for the picked grids (one map
  * across the run: a simulator's are), null where none records one; the hottest glow among them; and the first sampled
@@ -86,8 +115,7 @@ const SAMPLES = 5;
  */
 async function sampleExtent( frames, first, names, glow ) {
 
-	const n = frames.length;
-	const picks = [ ...new Set( Array.from( { length: SAMPLES }, ( _, k ) => Math.round( k * ( n - 1 ) / ( SAMPLES - 1 ) ) ) ) ];
+	const picks = sampled( frames.length );
 	const lo = [ Infinity, Infinity, Infinity ], hi = [ - Infinity, - Infinity, - Infinity ];
 	let peak = 0, lit = - 1;
 	for ( const i of picks ) {
@@ -117,25 +145,26 @@ async function sampleExtent( frames, first, names, glow ) {
 
 /**
  * A run of .vdb or .nvdb frames as a volume in a group named `name`: the first frame read now (the first holding anything, where
- * the run starts empty), the rest as the timeline reaches them. Grids are picked by the first frame's names, as `volumeFromOpenVDB` picks them. A few frames are sampled for
- * the run's extent: the camera frames it whole, its frames are read at one resolution, and its place on the GPU is
+ * the run starts empty), the rest as the timeline reaches them. Grids are picked as `volumeFromOpenVDB` picks them (see `pickRun`). A few
+ * frames are sampled for the run's extent: the camera frames it whole, its frames are read at one resolution, and its place on the GPU is
  * sized once.
  * @param {Array<function(): Promise<ArrayBuffer|Uint8Array>>} frames - each frame's reader, in order
- * @param {{ name?: string, fps?: number }} [options]
+ * @param {{ name?: string, fps?: number, order?: number[], maxVoxels?: number, fields?: Object<string, string>, up?: 'y'|'z' }} [options] -
+ *   `order`: see FrameSequence; `maxVoxels`: a frame's, at most; the rest as `volumeFromOpenVDB`'s
  * @returns {Promise<import('three').Group>}
  */
-export async function volumeSequenceFromOpenVDB( frames, { name = 'volume', fps = 24 } = {} ) {
+export async function volumeSequenceFromOpenVDB( frames, { name = 'volume', fps = 24, order = null, maxVoxels = FRAME_VOXELS, fields = null, up = null } = {} ) {
 
 	const bytes = new Uint8Array( await frames[ 0 ]() );
 	const file = readVDB( bytes );
-	const picked = pickGrids( file.grids, name );
-	const names = [ picked.density?.name, picked.glow?.name ].filter( Boolean );
-	const request = { density: picked.density?.name ?? null, emission: picked.glow?.name ?? null, maxVoxels: FRAME_VOXELS, maxSide: FRAME_SIDE, factor: 1 };
+	const picked = await pickRun( frames, file, name, fields );
+	const names = [ picked.density?.name, picked.glow?.name ].filter( ( n ) => n !== undefined );
+	const request = { density: picked.density?.name ?? null, emission: picked.glow?.name ?? null, maxVoxels, maxSide: FRAME_SIDE, factor: 1 };
 	const { box: extent, peak, lit } = await sampleExtent( frames, bytes, names, picked.glow?.name );
 	if ( extent ) {
 
 		const size = extent.min.map( ( v, k ) => extent.max[ k ] - v + 1 );
-		while ( size.reduce( ( p, v ) => p * Math.ceil( v / request.factor ), 1 ) > FRAME_VOXELS || Math.max( ...size ) / request.factor > FRAME_SIDE ) request.factor *= 2;
+		while ( size.reduce( ( p, v ) => p * Math.ceil( v / request.factor ), 1 ) > maxVoxels || Math.max( ...size ) / request.factor > FRAME_SIDE ) request.factor *= 2;
 
 	}
 
@@ -149,8 +178,9 @@ export async function volumeSequenceFromOpenVDB( frames, { name = 'volume', fps 
 	}
 
 	request.factor = Math.max( request.factor, first.factor );
-	const empty = () => new VolumeGrid( { width: 1, height: 1, depth: 1, data: new Float32Array( 1 ), transform: ( picked.density ?? picked.glow ).transform ?? new Matrix4() } );
-	const group = volumeGroup( first.grid ?? empty(), first.emission, picked, name, { up: file.up ?? upAxisOf( file.metadata ), peak } );
+	const toWorld = ( picked.density ?? picked.glow ).transform ?? new Matrix4();
+	const empty = first.grid ? null : new VolumeGrid( { width: 1, height: 1, depth: 1, data: new Float32Array( 1 ), transform: toWorld } );
+	const group = volumeGroup( first.grid ?? empty, first.emission, picked, name, { up: up ?? file.up ?? upAxisOf( file.metadata ), peak } );
 	const volume = group.children[ 0 ];
 	volume.reserve = growReserve( volume );
 	if ( extent ) {
@@ -158,14 +188,13 @@ export async function volumeSequenceFromOpenVDB( frames, { name = 'volume', fps 
 		const f = request.factor;
 		const size = extent.min.map( ( v, k ) => Math.ceil( ( extent.max[ k ] - v + 1 ) / f ) );
 		volume.reserve = volume.reserve.map( ( n, k ) => Math.max( n, Math.ceil( size[ k ] * 1.1 ) ) );
-		const toWorld = ( picked.density ?? picked.glow ).transform ?? new Matrix4();
 		volume.extent = new Box3( new Vector3( ...extent.min ).subScalar( 0.5 ), new Vector3( ...extent.max ).addScalar( 0.5 ) ).applyMatrix4( toWorld );
 
 	}
 
 	const decode = hasWorkers() ? decodeInWorker : async ( b, r ) => readVolumeFrame( b, r );
 	volume.sequence = new FrameSequence( {
-		frames, fps, name, shown,
+		frames, fps, order, name, shown,
 		// Frames read coarser once one needed it stay so: a resolution changing back and forth would flicker.
 		decode: async ( frame ) => {
 

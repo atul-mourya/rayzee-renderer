@@ -10,8 +10,9 @@
 
 import {
 	AnimationClip, BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh,
-	MaterialLoader, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, DirectionalLight, PointLight, SpotLight, RectAreaLight,
+	MaterialLoader, Matrix4, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, DirectionalLight, PointLight, SpotLight, RectAreaLight,
 } from 'three';
+import { Volume, VolumeGrid } from '../../scene/Volumes.js';
 
 export const SCENE_GRAPH_FORMAT = 3;
 // What the engine reads off a material that three.js does not serialise (colours go through exactColors).
@@ -35,6 +36,7 @@ const TEXTURE_PROPS = [
 ];
 
 const LIGHT_PROPS = [ 'intensity', 'distance', 'decay', 'angle', 'penumbra', 'width', 'height' ];
+const VOLUME_PROPS = [ 'density', 'anisotropy', 'emissionStrength', 'blackbody', 'temperature', 'emissionFromAbsorption' ];
 const OBJECT_PROPS = [ 'name', 'visible', 'castShadow', 'receiveShadow', 'frustumCulled', 'renderOrder', 'matrixAutoUpdate' ];
 
 export class SceneGraphUnsupported extends Error {
@@ -61,6 +63,8 @@ function kindOf( object ) {
 	if ( object.isRectAreaLight ) return 'RectAreaLight';
 	if ( object.isLight || object.isPoints || object.isLine || object.isSprite || object.isLOD ) return null;
 	if ( object.isGroup ) return 'Group';
+	// A sequence reads files of its own, a ramp is a function: neither is stored.
+	if ( object.isVolume ) return object.sequence || object.emissionRamp ? null : 'Volume';
 	return object.constructor === Object3D ? 'Object3D' : null;
 
 }
@@ -207,6 +211,7 @@ export function encodeSceneGraph( root, { environment = null, animations = [], s
 	const nodes = [];
 	// Instanced meshes sharing one matrix attribute are placed as one object; stored once, they come back shared.
 	const instanceSections = new Map();
+	const grids = new Map(); // copies of one volume share its grids
 	const geometries = new Map();
 	const materials = new Map();
 	const textures = new Map();
@@ -268,6 +273,22 @@ export function encodeSceneGraph( root, { environment = null, animations = [], s
 
 		}
 
+		if ( type === 'Volume' ) {
+
+			const gridOf = ( grid ) => {
+
+				if ( grid && ! grids.has( grid ) ) grids.set( grid, { index: grids.size, record: {
+					width: grid.width, height: grid.height, depth: grid.depth, name: grid.name, transform: grid.transform.toArray(), section: sections.add( grid.data ),
+				} } );
+				return grid ? grids.get( grid ).index : null;
+
+			};
+
+			node.volume = { color: object.color.toArray(), emissionColor: object.emissionColor.toArray(), grid: gridOf( object.grid ), emissionGrid: gridOf( object.emissionGrid ) };
+			for ( const prop of VOLUME_PROPS ) node.volume[ prop ] = object[ prop ];
+
+		}
+
 		const index = nodes.push( node ) - 1;
 		for ( const child of object.children ) visit( child, index );
 
@@ -283,6 +304,7 @@ export function encodeSceneGraph( root, { environment = null, animations = [], s
 	const manifest = {
 		v: SCENE_GRAPH_FORMAT,
 		nodes,
+		grids: Array.from( grids.values(), ( g ) => g.record ),
 		geometries: [ ...geometries.values() ].map( ( g ) => encodeGeometry( g, sections ) ),
 		textures: [ ...textures.values() ].map( ( t ) => encodeTexture( t, sections ) ),
 		materials: [ ...materials.values() ].map( ( m ) => encodeMaterial( m, meta ) ),
@@ -389,6 +411,7 @@ function sectionsOf( manifest ) {
 
 	}
 
+	for ( const g of manifest.grids ?? [] ) all.push( g.section );
 	for ( const g of manifest.geometries ) {
 
 		for ( const a of Object.values( g.attributes ) ) all.push( a.section );
@@ -529,6 +552,7 @@ export async function decodeSceneGraph( manifest, data, { loadTexture } ) {
 
 	}
 
+	const grids = ( manifest.grids ?? [] ).map( ( g ) => new VolumeGrid( { ...g, data: section( g.section ), transform: new Matrix4().fromArray( g.transform ) } ) );
 	const built = [];
 	for ( const node of manifest.nodes ) {
 
@@ -557,6 +581,16 @@ export async function decodeSceneGraph( manifest, data, { loadTexture } ) {
 			case 'PointLight': object = new PointLight(); break;
 			case 'SpotLight': object = new SpotLight(); break;
 			case 'RectAreaLight': object = new RectAreaLight(); break;
+			case 'Volume': {
+
+				const { grid, emissionGrid, color, emissionColor, ...options } = node.volume;
+				object = new Volume( grids[ grid ], { ...options, emissionGrid: emissionGrid === null ? null : grids[ emissionGrid ] } );
+				object.color.fromArray( color );
+				object.emissionColor.fromArray( emissionColor );
+				break;
+
+			}
+
 			default: object = new Object3D();
 
 		}

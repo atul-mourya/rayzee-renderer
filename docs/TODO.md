@@ -134,8 +134,8 @@
 
 ### Rendering
 - [ ] Explore neural textures: example <https://cornell-neural.utsubo.io/>
-- [ ] Volumes, what is left (docs/design/VOLUMES.md): USD `OpenVDBAsset` (Moana ocean); pbrt's `rgbgrid` medium, its
-  camera medium; scenes with a volume stored as graphs; inside glass and subsurface; coloured extinction; NEE
+- [ ] Volumes, what is left (docs/design/VOLUMES.md): a USD volume's material; pbrt's `rgbgrid` medium, its
+  camera medium; scenes with a sequence or a pbrt fire stored as graphs; inside glass and subsurface; coloured extinction; NEE
   toward glowing volumes; NRD guides; picking; sparse bricks.
 - [ ] Introduce Sequenced HRDIs - https://mattepaint.com/gallery/hdri/skies/
 - [ ] **Fog and light shafts** ROADMAP: "Fog and homogeneous participating media", "Volumetric lighting and shadows";
@@ -252,7 +252,8 @@
 - [ ] **Meshes past a budget are still cut in read order** — with storage the budgets are 120M / 60M and the whole island
   fits (the spill turns on by itself); without storage (a private window) the budget is 45M and a quarter of the meshes
   are cut.
-- [ ] **Ocean** — clear turquoise in RenderMan from `deepWaterVolume.vdb` and PxrSurface's diffuse transmission; dark here.
+- [ ] **Ocean** — clear turquoise in RenderMan from `deepWaterVolume.vdb` and PxrSurface's diffuse transmission; dark here
+  (the volume loads, but volumes are not drawn inside water).
 - [ ] **PxrSurface's specular, unchecked** — RenderMan's primary specular is likely off unless authored (its face and
   edge colours default to black), while the importer keeps the engine's default specular on. No `PxrSurface.args` here
   to confirm; Moana's one PxrSurface (the ocean) authors its specular, so nothing local changes.

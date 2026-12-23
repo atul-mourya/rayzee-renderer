@@ -742,10 +742,19 @@ export class PathTracerStage extends RenderStage {
 	 */
 	async updateVolumeFrames( volumes ) {
 
-		const grow = [];
+		const grow = [], written = [];
 		for ( const volume of volumes ) {
 
 			const entry = this._volumeEntries.find( ( e ) => e.volume === volume );
+			// A copy's slot, written for the one before it.
+			const twin = entry && written.find( ( e ) => e.atlas === entry.atlas && e.source === volume.grid && e.sourceEmission === ( volume.emissionGrid ?? null ) );
+			if ( twin ) {
+
+				Object.assign( entry, twin, { volume } );
+				continue;
+
+			}
+
 			const { grid, emission } = entry ? unifyGrids( volume.grid, volume.emissionGrid ?? null ) : {};
 			const frame = entry && packVolumeFrame( entry, grid, emission, this._volumeChannels );
 			if ( ! frame ) {
@@ -757,6 +766,7 @@ export class PathTracerStage extends RenderStage {
 
 			entry.source = volume.grid;
 			entry.sourceEmission = emission ? volume.emissionGrid : null;
+			written.push( entry );
 			const texel = this._volumeChannels * 2;
 			await writeTextureBox( this.renderer, this._volumeAtlas, frame.voxelOrigin, frame.voxelSize, frame.voxels, texel );
 			await writeTextureBox( this.renderer, this._volumeAtlas, frame.majorantOrigin, frame.majorantSize, frame.majorants, texel );

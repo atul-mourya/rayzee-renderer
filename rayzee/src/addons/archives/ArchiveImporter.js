@@ -1562,8 +1562,10 @@ export class ArchiveImporter {
 		const root = top !== undefined && paths.every( p => p.startsWith( top + '/' ) ) ? top + '/' : '';
 		const models = paths.filter( p => p.split( '.' ).pop().toLowerCase() === 'obj' || this.loader.getFileFormat( p )?.type === 'model' );
 		if ( models.length === 0 ) return null;
-		// A MaterialX document is a scene only where nothing else is: beside a model it is that model's materials.
-		const rank = p => p.split( '/' ).length * 2 + ( /\.(gltf|glb)$/i.test( p ) ? 0 : 1 ) + ( MATERIALX.test( p ) ? 1e6 : 0 );
+		// A MaterialX document is a scene only where nothing else is: beside a model it is that model's materials. So is a
+		// volume beside a USD layer, which names its files.
+		const usd = paths.some( p => USD_LAYER.test( p ) );
+		const rank = p => p.split( '/' ).length * 2 + ( /\.(gltf|glb)$/i.test( p ) ? 0 : 1 ) + ( MATERIALX.test( p ) ? 1e6 : usd && /\.n?vdb$/i.test( p ) ? 1e5 : 0 );
 		const have = new Set( paths );
 		const main = MAIN_MODEL_FILES.map( name => root + name ).find( p => have.has( p ) );
 		const path = main ?? models.reduce( ( best, p ) => ( rank( p ) < rank( best ) ? p : best ) );

@@ -585,7 +585,8 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   its sun's width. With `enableColorTemperature` the light's `colorTemperature` (1000–10000 K, default 6500) becomes the
   engine's light temperature (`userData.temperature`, editable apart from the colour), UsdLux's blackbody of luminance 1
   times the colour: the engine's curve is within 0.005 of OpenUSD's `BlackbodyTemperatureAsRgb` from 2300 to 10000 K.
-  Not on a dome light (its hue is not applied either).
+  Not on a dome light (its hue is not applied either). `Volume` prims become the engine's volumes
+  ([VOLUMES.md](VOLUMES.md), "USD volumes").
 - **Fallbacks are OpenUSD's** (`usdFallbacks.test.js`): every UsdLux light, the camera, each gprim, UsdPreviewSurface,
   UsdUVTexture and the MaterialX OpenPBR, Standard Surface and glTF PBR surfaces read bare must translate as with every
   input written at OpenUSD 25.08's fallback (UsdLux / UsdGeom schemas, the Sdr registry with MaterialX's library), also
