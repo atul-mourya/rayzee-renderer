@@ -325,14 +325,17 @@ class Prim {
 
 	}
 
-	/** An asset-valued attribute as the file it names, resolved against the layer that authored the value. */
-	assetPath( name ) {
+	/**
+	 * An asset-valued attribute as the file it names, resolved against the layer that authored the value; `rename` makes
+	 * the name of a pattern (UDIM) a file's.
+	 */
+	assetPath( name, rename = null ) {
 
 		for ( const [ , spec, layer ] of this.sites ) {
 
 			const prop = spec.props?.get( name );
 			if ( ! prop?.hasValue ) continue;
-			const value = prop.value;
+			const value = rename && typeof prop.value === 'string' ? rename( prop.value ) : prop.value;
 			return typeof value === 'string' && value ? { asset: value, path: this.stage.files.resolve( value, layer.path ) } : null;
 
 		}

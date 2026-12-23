@@ -337,13 +337,15 @@ class MaterialXEditor {
 		builder.reopenPools();
 		try {
 
-			const fresh = ( await reader.buildSurface( path ) )?.material;
-			if ( ! fresh ) throw new Error( `MaterialX material "${path}" could not be read again` );
-			const looks = [];
+			const read = new Map(), looks = [];
 			for ( const ref of this.materials.get( path ) ) {
 
 				const material = ref.deref();
 				if ( ! material ) continue;
+				const tile = reader.materialUdims.get( material );
+				if ( ! read.has( tile ) ) read.set( tile, ( await reader.forTile( tile ).buildSurface( path ) )?.material );
+				const fresh = read.get( tile );
+				if ( ! fresh ) throw new Error( `MaterialX material "${path}" could not be read again` );
 				// A copy baked per mesh, or a material whose new graphs read the surface, bakes for its geometry.
 				const copy = reader.meshCopies.get( material );
 				const from = copy ? ( await reader.mtlxMeshMaterial( { type: 'usd', material: fresh }, copy.params, copy.key ) ).material : fresh;

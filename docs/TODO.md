@@ -256,7 +256,7 @@
 - [ ] **PxrSurface's specular, unchecked** — RenderMan's primary specular is likely off unless authored (its face and
   edge colours default to black), while the importer keeps the engine's default specular on. No `PxrSurface.args` here
   to confirm; Moana's one PxrSurface (the ocean) authors its specular, so nothing local changes.
-- [ ] Skeletal animation, NURBS and points prims, UDIM textures, and `.usdz` through this importer.
+- [ ] Skeletal animation, NURBS and points prims, and `.usdz` through this importer.
 
 ## Scene scale (after grouped placements and buffer parts, 2026-10-08)
 

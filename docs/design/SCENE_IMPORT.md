@@ -450,7 +450,13 @@ USDLoader. Each layer is read only when composition reaches it (`USDFiles` over 
   OpenUSD's own answers (`usdOpenUSDParity.test.js`, from Blender's `pxr`). ⚠️ The builder frees a shape's
   arrays after merging it, so an array is handed over once (`own()`). Materials: PxrDisneyBsdf (Burley 2015 as pbrt-v3
   reads it: clear coat ×0.25, thin diffTrans ÷2), PxrSurface's main lobes, UsdPreviewSurface with UsdUVTexture; connections
-  followed through PxrColorCorrect's gamma, PxrBlend (bottom input), primvar readers and node graphs. MaterialX
+  followed through PxrColorCorrect's gamma, PxrBlend (bottom input), primvar readers and node graphs, and a
+  UsdUVTexture's coordinates through UsdTransform2d, a UV matrix (scaled, turned, moved, in that order). UDIM names (`<UDIM>`,
+  MaterialX's `<UVTILE>`) are read a tile at a time, so the engine needs no tile lookup: a mesh is split by the tile the
+  middle of each face lies on, its uvs start from that tile's corner, and its material is the prim read again by a view
+  of the reader that knows the tile (`forTile`), bakes included (over the tile's own square of uv). A tile's image ends at
+  its edges (clamped). A tile without a file takes the texture's fallback. An image placed by a transform keeps the tile of
+  the mesh's own uvs, as MaterialX defines it; OpenUSD's Storm looks the tile up after a UsdTransform2d (warned). MaterialX
   (`outputs:mtlx:surface`, read ahead of a preview surface beside it): OpenPBR (Blender's Principled BSDF), Standard
   Surface, glTF PBR and UsdPreviewSurface map parameter to parameter; a `surface` over a BSDF graph (Blender's other
   shaders) is read as its lobes say — diffuse, conductor (colour from `artistic_ior`'s reflectivity), dielectric (T or RT

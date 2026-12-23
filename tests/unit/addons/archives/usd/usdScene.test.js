@@ -1339,6 +1339,82 @@ ${node( 'out', 'ND_max_float', [ link( 'in1', 'x10' ), link( 'in2', 'b' ) ] )}` 
 
 	} );
 
+	it( 'places a preview surface\'s textures by UsdTransform2d, each its own: scaled, then turned, then moved', async () => {
+
+		const { group } = await load( { 'root.usda': usda( `def Mesh "a"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (0, 1)] ( interpolation = "vertex" )
+    rel material:binding = </M>
+}
+def Material "M"
+{
+    token outputs:surface.connect = </M/S.outputs:surface>
+    def Shader "S"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </M/C.outputs:rgb>
+        float inputs:roughness.connect = </M/R.outputs:g>
+        normal3f inputs:normal.connect = </M/N.outputs:rgb>
+        token outputs:surface
+    }
+    def Shader "C"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @c.png@
+        float2 inputs:st.connect = </M/T1.outputs:result>
+        float3 outputs:rgb
+    }
+    def Shader "R"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @r.png@
+        float2 inputs:st.connect = </M/T2.outputs:result>
+        float outputs:g
+    }
+    def Shader "N"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @n.png@
+        float2 inputs:st.connect = </M/T1.outputs:result>
+        float3 outputs:rgb
+    }
+    def Shader "T1"
+    {
+        uniform token info:id = "UsdTransform2d"
+        float2 inputs:in.connect = </M/P.outputs:result>
+        float2 inputs:scale = (4, 2)
+        float2 inputs:translation = (0.25, 0.5)
+        float inputs:rotation = 90
+        float2 outputs:result
+    }
+    def Shader "T2"
+    {
+        uniform token info:id = "UsdTransform2d"
+        float2 inputs:in.connect = </M/T1.outputs:result>
+        float2 inputs:scale = (2, 2)
+        float2 outputs:result
+    }
+    def Shader "P"
+    {
+        uniform token info:id = "UsdPrimvarReader_float2"
+        string inputs:varname = "st"
+        float2 outputs:result
+    }
+}` ), 'c.png': '', 'r.png': '', 'n.png': '' }, 'root.usda', { resolveImage: async () => new Texture() } );
+		const [ { material } ] = meshes( group );
+		const at = ( map, u, v ) => new Vector3( u, v, 1 ).applyMatrix3( map.matrix );
+		// (1, 0) scaled to (4, 0), turned a quarter to (0, 4), moved.
+		expect( at( material.map, 1, 0 ).distanceTo( new Vector3( 0.25, 4.5, 1 ) ) ).toBeLessThan( 1e-9 );
+		expect( at( material.map, 0, 1 ).distanceTo( new Vector3( - 1.75, 0.5, 1 ) ) ).toBeLessThan( 1e-9 );
+		expect( at( material.roughnessMap, 1, 0 ).distanceTo( new Vector3( 0.5, 9, 1 ) ) ).toBeLessThan( 1e-9 );
+		expect( at( material.normalMap, 1, 0 ).distanceTo( new Vector3( 0.25, 4.5, 1 ) ) ).toBeLessThan( 1e-9 );
+		expect( material.map.matrixAutoUpdate ).toBe( false );
+
+	} );
+
 	it( 'takes the scale of the channel it reads (UsdUVTexture\'s scale is per channel)', async () => {
 
 		const { material } = await materialOf( scene( `    token outputs:surface.connect = </mat/preview.outputs:surface>
@@ -1568,23 +1644,29 @@ def Mesh "plain"
     def Shader "s"
     {
         uniform token info:id = "UsdPreviewSurface"
-        color3f inputs:diffuseColor.connect = </mat/place.outputs:result>
+        color3f inputs:diffuseColor.connect = </mat/t.outputs:rgb>
     }
     def Shader "t"
     {
         uniform token info:id = "UsdUVTexture"
         asset inputs:file = @./wood.png@
+        float2 inputs:st.connect = </mat/place.outputs:result>
     }
     def Shader "place"
     {
         uniform token info:id = "UsdTransform2d"
-        float2 inputs:in.connect = </mat/t.outputs:rgb>
+        float2 inputs:in.connect = </mat/st.outputs:result>
         float2 inputs:scale = (4, 4)
+    }
+    def Shader "st"
+    {
+        uniform token info:id = "UsdPrimvarReader_float2"
+        string inputs:varname = "st"
     }`, shared ), images );
 
 		const [ placed, plain ] = meshes( result.group ).map( m => m.material.map );
-		expect( placed.repeat.toArray() ).toEqual( [ 4, 4 ] );
-		expect( plain.repeat.toArray() ).toEqual( [ 1, 1 ] );
+		plain.updateMatrix();
+		expect( [ placed, plain ].map( ( map ) => [ map.matrix.elements[ 0 ], map.matrix.elements[ 4 ] ] ) ).toEqual( [[ 4, 4 ], [ 1, 1 ]] );
 
 	} );
 

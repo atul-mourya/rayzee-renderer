@@ -9,7 +9,8 @@ import {
 	Matrix4, Quaternion, Vector3, Euler, Color, MeshPhysicalMaterial, DoubleSide, PerspectiveCamera, OrthographicCamera,
 	RectAreaLight, DirectionalLight, PointLight, SpotLight, SRGBColorSpace, NoColorSpace, RepeatWrapping,
 	ClampToEdgeWrapping, MirroredRepeatWrapping, BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry,
-	CapsuleGeometry, PlaneGeometry, LatheGeometry, Vector2, DataTexture, RGBAFormat,
+	CapsuleGeometry, PlaneGeometry, LatheGeometry, Vector2, DataTexture, RGBAFormat, Matrix3, BufferGeometry,
+	BufferAttribute,
 } from 'three';
 import { cloneMaterial, lensEffects } from '../pbrt/PBRTSceneBuilder.js';
 import { mixMaterials } from '../pbrt/PBRTMaterials.js';
@@ -28,6 +29,10 @@ const LIGHT_TYPES = new Set( [ 'RectLight', 'DiskLight', 'SphereLight', 'Distant
 const GPRIMS = new Set( [ 'Sphere', 'Cube', 'Cylinder', 'Cone', 'Capsule', 'Plane', 'Cylinder_1', 'Capsule_1' ] );
 const SKIPPED = new Set( [ 'Material', 'Shader', 'NodeGraph', 'GeomSubset', 'Volume', 'OpenVDBAsset', 'Field3DAsset', 'SkelAnimation', 'BlendShape' ] );
 const PTEX = /\.(ptx|ptex)$/i;
+// A file name with a tile in it: UDIM's number (1001 + u + 10 v) or MaterialX's u and v counted from 1.
+const UDIM = /<(udim|uvtile)>/i, UDIM_FIRST = 1001, UDIM_LAST = 1100;
+const tileOf = ( number ) => ( number ? [ ( number - UDIM_FIRST ) % 10, Math.floor( ( number - UDIM_FIRST ) / 10 ) ] : [ 0, 0 ] );
+const tileName = ( asset, number ) => asset.replace( UDIM, ( _, kind ) => ( kind.toLowerCase() === 'udim' ? number : `u${tileOf( number )[ 0 ] + 1}_v${tileOf( number )[ 1 ] + 1}` ) );
 const WRAP = { repeat: RepeatWrapping, mirror: MirroredRepeatWrapping, clamp: ClampToEdgeWrapping, black: ClampToEdgeWrapping };
 
 /**
@@ -75,6 +80,8 @@ const MTLX_BAKED = new Set( [ 'open_pbr_surface', 'standard_surface', 'gltf_pbr'
 const MTLX_ADDRESS = { periodic: 'repeat', mirror: 'mirror', clamp: 'clamp', constant: 'black' };
 // A UV set's placement as an affine map, u' = a·u + b·v + c and v' = d·u + e·v + f.
 const UV_IDENTITY = [ 1, 0, 0, 0, 1, 0 ];
+const isIdentity = ( m ) => m.every( ( v, i ) => Math.abs( v - UV_IDENTITY[ i ] ) < 1e-9 );
+const MTLX_IMAGE = new Set( [ 'image', 'tiledimage' ] );
 const isNum = v => typeof v === 'number';
 const isValue = v => isNum( v ) || Array.isArray( v );
 const each = ( v, f ) => ( isNum( v ) ? f( v ) : v.map( f ) );
@@ -540,6 +547,53 @@ function triangulate( mesh, faces ) {
 
 }
 
+/** The smooth normals of triangles sharing their points, as three.js's computeVertexNormals has them. */
+function pointNormals( { P, index } ) {
+
+	const g = new BufferGeometry();
+	g.setAttribute( 'position', new BufferAttribute( P, 3 ) );
+	g.setIndex( new BufferAttribute( index, 1 ) );
+	g.computeVertexNormals();
+	return g.attributes.normal.array;
+
+}
+
+/** `built` (triangulate) with a UDIM tile's corner as its uvs' origin; `some` of a mesh's faces keep only their vertices. */
+function atTile( built, [ u, v ], some ) {
+
+	const { P, N, C, index } = built;
+	let count = P.length / 3, old = null;
+	if ( some ) {
+
+		const at = new Int32Array( count ).fill( - 1 );
+		old = [];
+		for ( const i of index ) if ( at[ i ] < 0 ) at[ i ] = old.push( i ) - 1;
+		count = old.length;
+		for ( let t = 0; t < index.length; t ++ ) index[ t ] = at[ index[ t ] ];
+
+	}
+
+	const pick = ( from, n ) => {
+
+		if ( ! from || ! old ) return from;
+		const out = new Float32Array( count * n );
+		for ( let i = 0; i < count; i ++ ) for ( let c = 0; c < n; c ++ ) out[ i * n + c ] = from[ old[ i ] * n + c ];
+		return out;
+
+	};
+
+	const uv = old ? pick( built.uv, 2 ) : Float32Array.from( built.uv );
+	for ( let i = 0; i < count; i ++ ) {
+
+		uv[ 2 * i ] -= u;
+		uv[ 2 * i + 1 ] -= v;
+
+	}
+
+	return { P: pick( P, 3 ), N: pick( N, 3 ), C: pick( C, 3 ), uv, index };
+
+}
+
 /**
  * A mesh as Ptex numbers its faces: a quad is one face, any other polygon one a corner (its corner, the midpoints
  * beside it and its centre, in that order: OpenSubdiv's sub-faces, whose points are added). `faceIndices` holds each
@@ -815,6 +869,7 @@ export class USDSceneReader {
 		// baked for: what MaterialX settings edits read again (MaterialXEditor).
 		this.keepMaterialX = keepMaterialX;
 		this.materialPaths = new WeakMap();
+		this.materialUdims = new WeakMap(); // and the UDIM tile it was read for
 		this.meshCopies = new WeakMap();
 		this._mtlxMeshBaked = new WeakMap();
 		this.warn = warn;
@@ -830,6 +885,8 @@ export class USDSceneReader {
 		this._wrappers = new WeakMap();
 		this._ptexMaterials = new Map();
 		this._images = new Map();
+		// The UDIM tile a surface is read for, `{ number }`, on that read's own view of the reader (forTile).
+		this._tile = null;
 		this._handed = new WeakSet();
 		this._warned = new Set();
 		this._protoCount = 0;
@@ -1321,7 +1378,8 @@ export class USDSceneReader {
 
 	}
 
-	meshParams( prim, faces, { uvSet, ptex = false, colors = null } ) {
+	/** A mesh's arrays as triangulate reads them; null without any. */
+	meshData( prim, { uvSet, ptex = false, colors = null } ) {
 
 		const points = prim.value( 'points' );
 		const counts = prim.value( 'faceVertexCounts' );
@@ -1330,19 +1388,74 @@ export class USDSceneReader {
 
 		const offsets = new Int32Array( counts.length );
 		for ( let f = 1; f < counts.length; f ++ ) offsets[ f ] = offsets[ f - 1 ] + counts[ f - 1 ];
-		if ( ! faces ) {
+		const normals = primvar( prim, 'normals' ) ?? ( prim.value( 'normals' )?.length ? { values: prim.value( 'normals' ), interpolation: prim.propertyMeta( 'normals', 'interpolation' ) ?? 'vertex', indices: null } : null );
+		const uv = ptex ? null : primvar( prim, uvSet ) ?? ( uvSet === 'st' ? primvar( prim, 'uv' ) ?? primvar( prim, 'st0' ) ?? primvar( prim, 'UVMap' ) : null );
+		return { points, counts, offsets, fvi, leftHanded: prim.value( 'orientation' ) === 'leftHanded', normals, uv, colors };
 
-			const holes = new Set( prim.value( 'holeIndices' ) ?? [] );
-			faces = [];
-			for ( let f = 0; f < counts.length; f ++ ) if ( ! holes.has( f ) ) faces.push( f );
+	}
+
+	/** The faces of a mesh that are not holes. */
+	meshFaces( prim, count ) {
+
+		const holes = new Set( prim.value( 'holeIndices' ) ?? [] );
+		const faces = [];
+		for ( let f = 0; f < count; f ++ ) if ( ! holes.has( f ) ) faces.push( f );
+		return faces;
+
+	}
+
+	/**
+	 * A mesh (its `faces`, or every one) by the UDIM tile each face's uvs lie on, as `{ tile, faces }`; `faces` stays
+	 * null where one tile has the whole mesh.
+	 */
+	meshTiles( prim, faces, look ) {
+
+		const mesh = this.meshData( prim, look );
+		if ( ! mesh?.uv ) return [ { tile: UDIM_FIRST, faces } ];
+		const { counts, offsets, fvi, uv } = mesh;
+		const tiles = new Map(), every = faces ?? this.meshFaces( prim, counts.length );
+		let across = false;
+		for ( const f of every ) {
+
+			let u = 0, v = 0, u0 = Infinity, u1 = - Infinity, v0 = Infinity, v1 = - Infinity;
+			for ( let k = 0; k < counts[ f ]; k ++ ) {
+
+				const e = elementAt( uv, f, offsets[ f ] + k, fvi[ offsets[ f ] + k ] ) * 2;
+				const x = uv.values[ e ], y = uv.values[ e + 1 ];
+				u += x; u0 = Math.min( u0, x ); u1 = Math.max( u1, x );
+				v += y; v0 = Math.min( v0, y ); v1 = Math.max( v1, y );
+
+			}
+
+			// The middle of the face: its corners may lie on the tile's edge.
+			const at = ( sum ) => Math.min( 9, Math.max( 0, Math.floor( sum / counts[ f ] ) || 0 ) );
+			const i = at( u ), j = at( v ), tile = UDIM_FIRST + i + 10 * j;
+			across ||= u0 < i - 0.01 || u1 > i + 1.01 || v0 < j - 0.01 || v1 > j + 1.01;
+			if ( ! tiles.has( tile ) ) tiles.set( tile, [] );
+			tiles.get( tile ).push( f );
 
 		}
 
-		const normals = primvar( prim, 'normals' ) ?? ( prim.value( 'normals' )?.length ? { values: prim.value( 'normals' ), interpolation: prim.propertyMeta( 'normals', 'interpolation' ) ?? 'vertex', indices: null } : null );
-		const uv = ptex ? null : primvar( prim, uvSet ) ?? ( uvSet === 'st' ? primvar( prim, 'uv' ) ?? primvar( prim, 'st0' ) ?? primvar( prim, 'UVMap' ) : null );
-		const mesh = { points, counts, offsets, fvi, leftHanded: prim.value( 'orientation' ) === 'leftHanded', normals, uv, colors };
-		const built = ptex ? ptexTriangulate( mesh, faces ) : triangulate( mesh, faces );
+		if ( across ) this.warnOnce( `udim:across:${prim.path}`, `USD mesh "${prim.path}" has faces over several UDIM tiles — each is drawn from the tile its middle lies on` );
+		if ( tiles.size === 1 ) return [ { tile: tiles.keys().next().value, faces } ];
+		// Smooth across the tiles' borders where the builder would smooth each part alone.
+		const N = mesh.normals || perCorner( uv ) || perCorner( mesh.colors?.pv ) ? null : pointNormals( triangulate( mesh, every ) );
+		return [ ...tiles ].sort( ( a, b ) => a[ 0 ] - b[ 0 ] ).map( ( [ tile, own ] ) => ( { tile, faces: own, N } ) );
+
+	}
+
+	/**
+	 * The triangles of a mesh (its `faces`, or every one) as its `look` reads them (materialFor); at a UDIM `tile`, with
+	 * that tile as their unit uv square and, where the mesh has none, the normals `N` of its points.
+	 */
+	meshParams( prim, { faces = null, tile = null, N = null, ...look } ) {
+
+		const mesh = this.meshData( prim, look );
+		if ( ! mesh ) return null;
+		const every = faces ?? this.meshFaces( prim, mesh.counts.length );
+		let built = look.ptex ? ptexTriangulate( mesh, every ) : triangulate( mesh, every );
 		if ( built.index.length === 0 ) return null;
+		if ( tile && built.uv ) built = atTile( { ...built, N: built.N ?? N }, tileOf( tile ), faces !== null );
 		const params = { P: param( this.own( built.P ), 'point3' ), indices: param( built.index, 'integer' ) };
 		if ( built.N ) params.N = param( this.own( built.N ), 'normal' );
 		if ( built.uv ) params.uv = param( this.own( built.uv ), 'point2' );
@@ -1386,24 +1499,20 @@ export class USDSceneReader {
 
 		if ( subsets.length === 0 ) {
 
-			const look = await this.materialFor( binding, prim, true );
-			const { material } = look;
-			const key = this.geometryKey( prim, look );
-			const known = this._geometries.get( key );
-			if ( known ) {
+			for ( const look of await this.materialTiles( binding, prim, null ) ) {
 
-				const shape = this.shape( prim, 'trianglemesh', known.params, await this.mtlxMeshMaterial( material, known.params, key ) );
-				known.shapes.push( shape );
+				const { material, tile } = look;
+				const key = `${this.geometryKey( prim, look )}${tile ? `|${tile}` : ''}`;
+				const known = this._geometries.get( key );
+				const params = known?.params ?? this.meshParams( prim, look );
+				if ( ! params ) continue;
+				const shape = this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) );
+				if ( known ) known.shapes.push( shape );
+				else this._geometries.set( key, { params, shapes: [ shape ] } );
 				out.shape( shape, matrix );
-				return;
 
 			}
 
-			const params = this.meshParams( prim, null, look );
-			if ( ! params ) return;
-			const shape = this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) );
-			this._geometries.set( key, { params, shapes: [ shape ] } );
-			out.shape( shape, matrix );
 			return;
 
 		}
@@ -1427,13 +1536,26 @@ export class USDSceneReader {
 
 		for ( const group of groups ) {
 
-			const look = await this.materialFor( group.binding, prim, true );
-			const { material } = look;
-			const params = this.meshParams( prim, group.faces, look );
-			const key = `${this.geometryKey( prim, look )}|${group.faces[ 0 ]}|${group.faces.length}`;
-			if ( params ) out.shape( this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( material, params, key ) ), matrix );
+			for ( const look of await this.materialTiles( group.binding, prim, group.faces ) ) {
+
+				const params = this.meshParams( prim, look );
+				const key = `${this.geometryKey( prim, look )}|${look.faces[ 0 ]}|${look.faces.length}`;
+				if ( params ) out.shape( this.shape( prim, 'trianglemesh', params, await this.mtlxMeshMaterial( look.material, params, key ) ), matrix );
+
+			}
 
 		}
+
+	}
+
+	/** What a mesh's `faces` (null: every one) are drawn with: one material, or one a UDIM tile they lie on. */
+	async materialTiles( path, prim, faces ) {
+
+		const one = await this.materialFor( path, prim, true );
+		if ( ! one.udim ) return [ { ...one, tile: null, faces } ];
+		const parts = [];
+		for ( const part of this.meshTiles( prim, faces, one ) ) parts.push( { ...await this.materialFor( path, prim, true, part.tile ), ...part } );
+		return parts;
 
 	}
 
@@ -1572,12 +1694,13 @@ export class USDSceneReader {
 	// ── materials ────────────────────────────────────────────────
 
 	/**
-	 * A prim's material, and what its geometry is read with: the uv set, whether Ptex numbers its faces, and the primvar
-	 * its points take their colours from. `faces` when the prim is a polygon mesh, which can have the last two.
+	 * A prim's material, and what its geometry is read with: the uv set, whether Ptex numbers its faces, the primvar its
+	 * points take their colours from and the UDIM tiles its textures have. `faces` when the prim is a polygon mesh, which
+	 * can have all of these.
 	 */
-	async materialFor( path, prim, faces = false ) {
+	async materialFor( path, prim, faces = false, tile = null ) {
 
-		const surface = path ? await this.surface( path ) : null;
+		const surface = path ? await this.surface( path, tile ) : null;
 		let material = surface?.material ?? null;
 		let ptex = false, colors = null;
 		const own = ( name, exponent ) => {
@@ -1607,7 +1730,7 @@ export class USDSceneReader {
 
 		let wrapper = this._wrappers.get( material );
 		if ( ! wrapper ) this._wrappers.set( material, wrapper = { type: 'usd', material } );
-		return { material: wrapper, uvSet: surface?.uvSet ?? 'st', ptex, colors };
+		return { material: wrapper, uvSet: surface?.uvSet ?? 'st', ptex, colors, udim: surface?.udim ?? null };
 
 	}
 
@@ -1670,19 +1793,40 @@ export class USDSceneReader {
 
 	}
 
-	async surface( path ) {
+	/**
+	 * A Material prim's surface; one with UDIM images is read for one `tile` at a time (none said: the first with
+	 * files), its number in `udim`.
+	 */
+	async surface( path, tile = null ) {
 
-		if ( this._surfaces.has( path ) ) return this._surfaces.get( path );
-		const pending = this.buildSurface( path ).then( surface => {
+		const key = tile ? `${path}|${tile}` : path;
+		if ( this._surfaces.has( key ) ) return this._surfaces.get( key );
+		if ( tile && ( await this.surface( path ) )?.udim === tile ) return this.surface( path );
+		const reader = this.forTile( tile );
+		const pending = reader.buildSurface( path ).then( surface => {
 
+			if ( surface && reader._tile.named ) surface.udim = reader._tile.number;
 			// Named for its Material prim, as other importers name theirs.
 			if ( surface?.material && ! surface.material.name ) surface.material.name = path.slice( path.lastIndexOf( '/' ) + 1 );
-			if ( surface?.material && this.keepMaterialX ) this.materialPaths.set( surface.material, path );
+			if ( surface?.material && this.keepMaterialX ) {
+
+				this.materialPaths.set( surface.material, path );
+				if ( surface.udim ) this.materialUdims.set( surface.material, surface.udim );
+
+			}
+
 			return surface;
 
 		} );
-		this._surfaces.set( path, pending );
+		this._surfaces.set( key, pending );
 		return pending;
+
+	}
+
+	/** This reader, taking UDIM images from `tile`, or from the first one it finds. */
+	forTile( tile = null ) {
+
+		return Object.create( this, { _tile: { value: { number: tile, named: false } } } );
 
 	}
 
@@ -1802,9 +1946,15 @@ export class USDSceneReader {
 
 			case 'UsdTransform2d': {
 
+				// Texture coordinates scaled, then turned counter-clockwise, then moved; texture() places its image by them.
 				const input = await this.term( prim, 'in', hops + 1 );
-				if ( ! input?.texture ) return input;
-				return { ...input, transform: { scale: prim.value( 'inputs:scale' ), translation: prim.value( 'inputs:translation' ), rotation: prim.value( 'inputs:rotation' ) } };
+				const [ scale, translation, rotation ] = await Promise.all( [ 'scale', 'translation', 'rotation' ].map( async ( n ) => ( await this.term( prim, n, hops + 1 ) )?.value ) );
+				const [ sx, sy ] = scale ?? [ 1, 1 ], [ tx, ty ] = translation ?? [ 0, 0 ];
+				const c = Math.cos( ( rotation ?? 0 ) * DEG ), k = Math.sin( ( rotation ?? 0 ) * DEG );
+				const own = new Matrix3().set( c * sx, - k * sy, tx, k * sx, c * sy, ty, 0, 0, 1 );
+				if ( input?.transform ) own.multiply( new Matrix3().set( ...input.transform.matrix, 0, 0, 1 ) );
+				const e = own.elements, matrix = [ e[ 0 ], e[ 3 ], e[ 6 ], e[ 1 ], e[ 4 ], e[ 7 ] ];
+				return { ...input, transform: isIdentity( matrix ) ? undefined : { matrix } };
 
 			}
 
@@ -1830,6 +1980,31 @@ export class USDSceneReader {
 
 	}
 
+	/**
+	 * An image prim's file. One naming a tile (`<UDIM>`, `<UVTILE>`) is that of the tile the surface is read for, and
+	 * before a mesh has said which, of the first there is.
+	 */
+	imageFile( prim ) {
+
+		const file = prim.assetPath( 'inputs:file' );
+		if ( ! file || ! UDIM.test( file.asset ) ) return file;
+		const tile = this._tile;
+		const at = ( number ) => ( { ...prim.assetPath( 'inputs:file', ( asset ) => tileName( asset, number ) ), udim: true } );
+		if ( tile ) tile.named = true;
+		if ( tile?.number ) return at( tile.number );
+		for ( let n = UDIM_FIRST; n <= UDIM_LAST; n ++ ) {
+
+			const found = at( n );
+			if ( ! found.path ) continue;
+			if ( tile ) tile.number = n;
+			return found;
+
+		}
+
+		return file;
+
+	}
+
 	/** An asset input as the file it names, followed through connections to the prim that authored it. */
 	async assetInput( prim, name, hops ) {
 
@@ -1849,7 +2024,7 @@ export class USDSceneReader {
 
 	async texture( prim, channel, hops ) {
 
-		const file = prim.assetPath( 'inputs:file' );
+		const file = this.imageFile( prim );
 		const fallback = prim.value( 'inputs:fallback' );
 		if ( ! file?.path ) {
 
@@ -1859,24 +2034,22 @@ export class USDSceneReader {
 		}
 
 		if ( PTEX.test( file.path ) ) return { ptex: { path: file.path, power: prim.value( 'inputs:sourceColorSpace' ) === 'raw' ? [ 1, 1, 1 ] : 'srgb' }, primvar: 'displayColor' };
-		if ( /<udim>/i.test( file.asset ) ) {
-
-			this.warnOnce( 'udim', 'USD UDIM textures are not supported — skipped' );
-			return null;
-
-		}
-
 		const st = await this.term( prim, 'st', hops + 1 );
+		// A tile ends at its image's edges.
+		const wrap = file.udim && ( st?.transform ? 'repeat' : 'clamp' );
+		if ( file.udim && st?.transform ) this.warnOnce( `udim:${prim.path}`, `USD texture "${file.asset}" is placed by a UsdTransform2d — its tile is chosen by the mesh's own uvs` );
 		return {
 			texture: {
 				path: file.path,
 				uvSet: st?.primvar ?? 'st',
-				wrapS: prim.value( 'inputs:wrapS' ) ?? 'repeat',
-				wrapT: prim.value( 'inputs:wrapT' ) ?? 'repeat',
+				wrapS: wrap || ( prim.value( 'inputs:wrapS' ) ?? 'repeat' ),
+				wrapT: wrap || ( prim.value( 'inputs:wrapT' ) ?? 'repeat' ),
+				udim: file.udim,
 				colorSpace: prim.value( 'inputs:sourceColorSpace' ) ?? 'auto',
 				scale: prim.value( 'inputs:scale' ) ?? null,
 			},
 			channel,
+			transform: st?.transform,
 		};
 
 	}
@@ -1951,7 +2124,7 @@ export class USDSceneReader {
 			const map = await this.termMap( term, term.texture.colorSpace !== 'raw' );
 			if ( map ) {
 
-				mat[ mapSlot ] = this.transformTexture( map, term.transform );
+				mat[ mapSlot ] = this.transformTexture( map, term.transform, term.texture.udim );
 				const scale = this.termTint( term );
 				mat[ slot ].setRGB( scale?.[ 0 ] ?? 1, scale?.[ 1 ] ?? 1, scale?.[ 2 ] ?? 1 );
 				surface.uvSet = term.texture.uvSet;
@@ -1970,7 +2143,7 @@ export class USDSceneReader {
 			if ( isValue( term?.value ) ) return { rgb: isNum( term.value ) ? [ term.value, term.value, term.value ] : term.value.slice( 0, 3 ) };
 			if ( ! term?.texture ) return null;
 			const map = await this.termMap( term, srgb && term.texture.colorSpace !== 'raw' );
-			return map && { texture: this.transformTexture( map, term.transform ), tint: this.termTint( term ) };
+			return map && { texture: this.transformTexture( map, term.transform, term.texture.udim ), tint: this.termTint( term ) };
 
 		};
 
@@ -1983,6 +2156,7 @@ export class USDSceneReader {
 
 		}
 
+		if ( [ fg, bg, mix ].some( ( t ) => t?.texture?.udim && ! t.transform ) ) baked.wrapS = baked.wrapT = ClampToEdgeWrapping;
 		mat[ mapSlot ] = baked;
 		mat[ slot ].setRGB( 1, 1, 1 );
 		surface.uvSet = [ fg, bg, mix ].find( ( t ) => t?.texture )?.texture.uvSet ?? surface.uvSet;
@@ -2058,7 +2232,7 @@ export class USDSceneReader {
 
 			if ( map ) {
 
-				mat[ mapSlot ] = this.transformTexture( map, term.transform );
+				mat[ mapSlot ] = this.transformTexture( map, term.transform, term.texture.udim );
 				mat[ slot ] = factor;
 				surface.uvSet = term.texture.uvSet;
 
@@ -2069,22 +2243,16 @@ export class USDSceneReader {
 	}
 
 	/** The map placed by `transform`: a copy, since the image cache shares one texture between every material using it. */
-	transformTexture( map, transform ) {
+	transformTexture( map, transform, udim = false ) {
 
-		if ( ! transform ) return map;
+		const [ u, v ] = tileOf( this._tile?.number );
+		// A mesh's uvs at a tile start from its corner: a UDIM image is that square, and what else is placed stays put.
+		const moves = ( u > 0 || v > 0 ) && ( transform || ! ( udim || ( map.wrapS === RepeatWrapping && map.wrapT === RepeatWrapping ) ) );
+		if ( ! transform && ! moves ) return map;
 		const placed = map.clone();
-		if ( transform.matrix ) {
-
-			const [ a, b, c, d, e, f ] = transform.matrix;
-			placed.matrixAutoUpdate = false;
-			placed.matrix.set( a, b, c, d, e, f, 0, 0, 1 );
-			return placed;
-
-		}
-
-		if ( transform.scale ) placed.repeat.set( transform.scale[ 0 ], transform.scale[ 1 ] );
-		if ( transform.translation ) placed.offset.set( transform.translation[ 0 ], transform.translation[ 1 ] );
-		if ( transform.rotation ) placed.rotation = transform.rotation * DEG;
+		placed.matrixAutoUpdate = false;
+		if ( transform ) placed.matrix.set( ...transform.matrix, 0, 0, 1 );
+		if ( moves ) placed.matrix.multiply( new Matrix3().makeTranslation( u, v ) );
 		return placed;
 
 	}
@@ -2315,7 +2483,7 @@ export class USDSceneReader {
 			const map = await this.image( normal.texture, false );
 			if ( map ) {
 
-				mat.normalMap = map;
+				mat.normalMap = this.transformTexture( map, normal.transform, normal.texture.udim );
 				surface.uvSet = normal.texture.uvSet;
 
 			}
@@ -2510,18 +2678,11 @@ export class USDSceneReader {
 
 	async mtlxImage( prim, id, node, hops ) {
 
-		const file = prim.assetPath( 'inputs:file' );
+		const file = this.imageFile( prim );
 		if ( ! file?.path ) {
 
 			if ( file?.asset ) this.warnOnce( `tex:${file.asset}`, `USD texture "${file.asset}" not found` );
 			return this.term( prim, 'default', hops + 1 );
-
-		}
-
-		if ( /<udim>/i.test( file.asset ) ) {
-
-			this.warnOnce( 'udim', 'USD UDIM textures are not supported — skipped' );
-			return null;
 
 		}
 
@@ -2536,26 +2697,26 @@ export class USDSceneReader {
 		}
 
 		const mono = /_float$/.test( id );
-		return {
-			texture: { ...this.mtlxImageFile( prim ), uvSet: st?.uv?.set ?? st?.primvar ?? 'st' },
-			channel: mono ? 'r' : 'rgb',
-			mono,
-			transform: m.every( ( v, i ) => Math.abs( v - UV_IDENTITY[ i ] ) < 1e-9 ) ? null : { matrix: m },
-		};
+		const transform = isIdentity( m ) ? null : { matrix: m };
+		const texture = { ...this.mtlxImageFile( prim ), uvSet: st?.uv?.set ?? st?.primvar ?? 'st' };
+		// A tile ends at its image's edges, unless its image is placed on it.
+		if ( texture.udim && ! transform ) texture.wrapS = texture.wrapT = 'clamp';
+		return { texture, channel: mono ? 'r' : 'rgb', mono, transform };
 
 	}
 
 	/** An image node's file and how it is read, its coordinates aside; null where it names none this reads. */
 	mtlxImageFile( prim ) {
 
-		const file = prim.assetPath( 'inputs:file' );
-		if ( ! file?.path || /<udim>/i.test( file.asset ) ) return null;
+		const file = this.imageFile( prim );
+		if ( ! file?.path ) return null;
 		const space = prim.propertyMeta( 'inputs:file', 'colorSpace' ) ?? prim.value( 'inputs:file:colorSpace' );
 		return {
 			path: file.path,
 			uvSet: 'st',
-			wrapS: MTLX_ADDRESS[ prim.value( 'inputs:uaddressmode' ) ] ?? 'repeat',
-			wrapT: MTLX_ADDRESS[ prim.value( 'inputs:vaddressmode' ) ] ?? 'repeat',
+			wrapS: file.udim ? 'repeat' : MTLX_ADDRESS[ prim.value( 'inputs:uaddressmode' ) ] ?? 'repeat',
+			wrapT: file.udim ? 'repeat' : MTLX_ADDRESS[ prim.value( 'inputs:vaddressmode' ) ] ?? 'repeat',
+			udim: file.udim,
 			colorSpace: ! space ? 'auto' : /srgb/i.test( space ) ? 'sRGB' : 'raw',
 			scale: null,
 		};
@@ -2733,6 +2894,8 @@ export class USDSceneReader {
 		if ( ( kind === 'uv' || kind === 'texture' ) && normal?.kind !== 'world' && mtlxNodes( raw ).includes( branch.node ) ) return this.output( branch.node.prim, branch.output, 1 );
 		const program = compileGraph( inner );
 		if ( program.unsupported.size ) return null;
+		// Images in tiles split the mesh, though a graph baked per mesh reads them only then.
+		for ( const node of mtlxNodes( root ) ) if ( MTLX_IMAGE.has( node.category ) ) this.imageFile( node.prim );
 		if ( kind === 'constant' ) {
 
 			if ( normal ) return null;
@@ -2799,7 +2962,7 @@ export class USDSceneReader {
 	async mtlxImages( root, srgb ) {
 
 		const images = new Map();
-		await Promise.all( mtlxNodes( root ).filter( ( n ) => n.category === 'image' || n.category === 'tiledimage' ).map( async ( node ) => {
+		await Promise.all( mtlxNodes( root ).filter( ( n ) => MTLX_IMAGE.has( n.category ) ).map( async ( node ) => {
 
 			const spec = this.mtlxImageFile( node.prim );
 			const texture = spec && await this.image( spec, false );
@@ -2834,7 +2997,7 @@ export class USDSceneReader {
 	 */
 	mtlxBake( term, use ) {
 
-		const key = `${term.graph.node.name}|${term.graph.output}|${use}`;
+		const key = `${term.graph.node.name}|${term.graph.output}|${use}|${this._tile?.number ?? ''}`;
 		if ( ! this._mtlxBakes.has( key ) ) this._mtlxBakes.set( key, this.mtlxBakeGraph( term.graph, use ) );
 		return this._mtlxBakes.get( key );
 
@@ -2869,12 +3032,16 @@ export class USDSceneReader {
 		}
 
 		if ( ! from ) place = null;
+		// The square baked is the tile's.
+		const [ u, v ] = tileOf( this._tile?.number ), square = [ ...from ?? UV_IDENTITY ];
+		square[ 2 ] += u;
+		square[ 5 ] += v;
 		// A colour past 1 (an emission) is kept as a map up to 1 times a factor, its peak over a 64² grid.
 		let gain = 1;
 		if ( use === 'color' || use === 'coloralpha' ) for ( let j = 0; j < 64; j ++ ) for ( let i = 0; i < 64; i ++ ) {
 
-			const v = at( from ?? UV_IDENTITY, ( i + 0.5 ) / 64, ( j + 0.5 ) / 64 );
-			for ( let k = 0; k < Math.min( 3, v.length ); k ++ ) if ( v[ k ] > gain && Number.isFinite( v[ k ] ) ) gain = v[ k ];
+			const c = at( square, ( i + 0.5 ) / 64, ( j + 0.5 ) / 64 );
+			for ( let k = 0; k < Math.min( 3, c.length ); k ++ ) if ( c[ k ] > gain && Number.isFinite( c[ k ] ) ) gain = c[ k ];
 
 		}
 
@@ -2895,7 +3062,7 @@ export class USDSceneReader {
 		const side = ( n ) => Math.max( 1, Math.ceil( Math.min( MTLX_BAKE_MAX, Math.ceil( n ) ) / ( this.mtlxDraft ? 2 : 1 ) ) );
 		const width = side( sizes.length ? widest * ( place ? 1 : stretch ) * inner : place ? 512 : 1024 );
 		const height = side( sizes.length ? tallest * ( place ? 1 : stretch ) * inner : place ? 512 : 1024 );
-		const bake = { width, height, from: from ?? UV_IDENTITY, use, gain };
+		const bake = { width, height, from: square, use, gain };
 		const perRow = use === 'height' ? width : width * 4;
 		let data = use === 'height' ? new Float32Array( perRow * height ) : new Uint8Array( perRow * height );
 		const bands = await this.bakes.bakeGraphInWorkers( this.mtlxMessage( root, images, bake ), height, width * height );
@@ -2950,7 +3117,8 @@ export class USDSceneReader {
 		map.flipY = true;
 		map.name = `${root.node.name.slice( root.node.name.lastIndexOf( '/' ) + 1 )} (baked)`;
 		map.colorSpace = use === 'color' || use === 'coloralpha' ? SRGBColorSpace : NoColorSpace;
-		map.wrapS = map.wrapT = RepeatWrapping;
+		// A tile's square ends at its edges.
+		map.wrapS = map.wrapT = this._tile?.number && ( ! place || isIdentity( place ) ) ? ClampToEdgeWrapping : RepeatWrapping;
 		if ( place ) {
 
 			map.matrixAutoUpdate = false;
@@ -2969,10 +3137,11 @@ export class USDSceneReader {
 		const images = await this.mtlxImages( term.graph, false );
 		if ( [ ...images.values() ].includes( null ) ) return null;
 		const program = compileGraph( term.graph, { image: this.mtlxSamplers( images ) } );
+		const [ u, v ] = tileOf( this._tile?.number );
 		let sum = 0;
 		for ( let j = 0; j < 32; j ++ ) for ( let i = 0; i < 32; i ++ ) {
 
-			program.point.uv[ 0 ] = ( i + 0.5 ) / 32; program.point.uv[ 1 ] = ( j + 0.5 ) / 32;
+			program.point.uv[ 0 ] = u + ( i + 0.5 ) / 32; program.point.uv[ 1 ] = v + ( j + 0.5 ) / 32;
 			sum += program.run()[ 0 ];
 
 		}
@@ -3000,7 +3169,8 @@ export class USDSceneReader {
 
 		let jobs = this._mtlxMeshJobs.get( surface.material );
 		if ( ! jobs ) this._mtlxMeshJobs.set( surface.material, jobs = [] );
-		jobs.push( job );
+		// Baked later by this view of the reader, whose tile the graph's images are.
+		jobs.push( { ...job, reader: this } );
 
 	}
 
@@ -3050,7 +3220,7 @@ export class USDSceneReader {
 				const surface = this.mtlxSurfaceOf( mat );
 				for ( const job of jobs ) {
 
-					const map = await this.mtlxBakeMesh( job.term, job.use, params );
+					const map = await job.reader.mtlxBakeMesh( job.term, job.use, params );
 					if ( map ) this.mtlxPlace( mat, job, map, surface );
 
 				}
@@ -3058,6 +3228,7 @@ export class USDSceneReader {
 				if ( this.keepMaterialX && this.materialPaths.has( wrapper.material ) ) {
 
 					this.materialPaths.set( mat, this.materialPaths.get( wrapper.material ) );
+					if ( this.materialUdims.has( wrapper.material ) ) this.materialUdims.set( mat, this.materialUdims.get( wrapper.material ) );
 					this.meshCopies.set( mat, { key, params: meshParamsCopy( params ) } );
 
 				}
@@ -3100,7 +3271,10 @@ export class USDSceneReader {
 	 */
 	async mtlxBakeMesh( term, use, params ) {
 
-		const P = params.P?.value, I = params.indices?.value, UV = params.uv?.value, N = params.N?.value;
+		const P = params.P?.value, I = params.indices?.value, N = params.N?.value;
+		// The graph reads the mesh's own uvs, not its tile's unit square.
+		const corner = tileOf( this._tile?.number ), own = params.uv?.value;
+		const UV = own && ( corner[ 0 ] || corner[ 1 ] ) ? own.map( ( x, i ) => x + corner[ i % 2 ] ) : own;
 		if ( ! P || ! I || ! UV ) {
 
 			this.warnOnce( 'mtlx:meshuv', 'MaterialX graphs over a surface\'s position bake into its uvs: a mesh without uvs keeps the defaults' );
@@ -3199,7 +3373,7 @@ export class USDSceneReader {
 		map.name = `${root.node.name.slice( root.node.name.lastIndexOf( '/' ) + 1 )} (baked on a mesh)`;
 		map.flipY = true;
 		map.colorSpace = use === 'color' ? SRGBColorSpace : NoColorSpace;
-		map.wrapS = map.wrapT = RepeatWrapping;
+		map.wrapS = map.wrapT = this._tile?.number ? ClampToEdgeWrapping : RepeatWrapping;
 		map.needsUpdate = true;
 		return { map, uvSet: 'st', range, gain };
 
@@ -3451,7 +3625,7 @@ export class USDSceneReader {
 		}
 
 		if ( ! term?.texture ) return;
-		const map = this.transformTexture( await this.image( term.texture, false ), term.transform );
+		const map = this.transformTexture( await this.image( term.texture, false ), term.transform, term.texture.udim );
 		if ( ! map ) return;
 		if ( term.bump !== undefined ) {
 
@@ -3485,7 +3659,7 @@ export class USDSceneReader {
 
 		}
 
-		const map = this.transformTexture( await this.image( term.texture, false ), term.transform );
+		const map = this.transformTexture( await this.image( term.texture, false ), term.transform, term.texture.udim );
 		if ( ! map ) return;
 		mat.clearcoatNormalMap = map;
 		mat.clearcoatNormalScale.set( term.normalScale ?? 1, term.normalScale ?? 1 );
@@ -3630,7 +3804,7 @@ export class USDSceneReader {
 		if ( amount?.texture ) {
 
 			const mask = await this.termMap( amount, false );
-			baked = mask && await this.bakes?.bakeMaterialMix( bg.material, fg.material, this.transformTexture( mask, amount.transform ), 'MaterialX mix of surfaces' );
+			baked = mask && await this.bakes?.bakeMaterialMix( bg.material, fg.material, this.transformTexture( mask, amount.transform, amount.texture.udim ), 'MaterialX mix of surfaces' );
 			if ( baked ) t = baked.mean;
 			else this.warnOnce( 'mtlx:mixsurface', 'MaterialX mixes of surfaces driven by a texture are read as an even split' );
 
@@ -3949,7 +4123,7 @@ export class USDSceneReader {
 			if ( mask ) {
 
 				const [ fg, bg ] = await Promise.all( [ this.lobeSurface( shader, top.prim, 'inputs:fg' ), this.lobeSurface( shader, top.prim, 'inputs:bg' ) ] );
-				const baked = await this.bakes.bakeMaterialMix( bg.material, fg.material, this.transformTexture( mask, amount.transform ), 'MaterialX BSDF mix' );
+				const baked = await this.bakes.bakeMaterialMix( bg.material, fg.material, this.transformTexture( mask, amount.transform, amount.texture.udim ), 'MaterialX BSDF mix' );
 				if ( baked ) return { ...( baked.mean < 0.5 ? bg : fg ), material: mixMaterials( new MeshPhysicalMaterial( { side: DoubleSide } ), bg.material, fg.material, baked.mean, baked ) };
 
 			}

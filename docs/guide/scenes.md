@@ -99,7 +99,10 @@ materials, cameras, lights and the dome light as the environment. Each layer is 
 `.usdz` stays with three.js's loader (`usdFormat`). Ptex colour maps (`PxrPtexture`, and pbrt's `ptex` texture) are
 read when their `.ptx` files are in the folder or archive, within `ptexMemory` (see the options below); without them a
 Ptex input takes the mesh's `displayColor`. A `displayColor` given per point, face or corner is kept as vertex colours
-(past 20M triangles a scene's meshes take their mean instead). `sceneSource` is `{ kind: 'local-folder', folder: { name, size, lastModified, sample, files }, key }`
+(past 20M triangles a scene's meshes take their mean instead). Textures in UDIM tiles (`skin.<UDIM>.png`, and
+MaterialX's `skin.<UVTILE>.png`) are read tile by tile: a mesh over several becomes a mesh a tile, each with a material
+of its own.
+`sceneSource` is `{ kind: 'local-folder', folder: { name, size, lastModified, sample, files }, key }`
 — `sample` hashes every file's path, size and date, so any change inside the folder changes it — and
 `sceneSourceFolder` hands the files back, as `{ name, files: [{ path, file }] }`.
 
