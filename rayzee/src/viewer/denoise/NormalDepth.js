@@ -198,7 +198,8 @@ export class NormalDepth extends RenderStage {
 		this._wrapModes = !! this.pathTracer?._compiledWrapModes;
 		const resources = {
 			srgbBuckets: buildBucketTextureNodes( null ), linearBuckets: this._linearBuckets,
-			shadowAlbedoMaps: null, goboMaps: null, iesProfiles: null, alphaShadows: null, wrapModes: this._wrapModes,
+			shadowAlbedoMaps: null, goboMaps: null, iesProfiles: null, alphaShadows: null, metalEdgeTint: false,
+			wrapModes: this._wrapModes,
 		};
 		const camWorld = this.cameraWorldMatrix;
 		const camProjInv = this.cameraProjectionMatrixInverse;

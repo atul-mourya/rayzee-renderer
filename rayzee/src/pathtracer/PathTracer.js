@@ -645,6 +645,7 @@ export class PathTracer extends PathTracerStage {
 			if ( ! this._compiledWrapModes && this.materialData.hasWrapModes() ) this._outputsChanged = true;
 			if ( ! this._compiledEmissionMaps && this.materialData.hasEmissionMaps() ) this._outputsChanged = true;
 			if ( ! this._compiledRelativeIOR && this.materialData.hasRelativeIOR() ) this._outputsChanged = true;
+			if ( ! this._compiledMetalEdgeTint && this.materialData.hasMetalEdgeTint() ) this._outputsChanged = true;
 			if ( ! this._compiledClearcoatNormals && this._clearcoatNormalsNeeded() ) this._outputsChanged = true;
 
 		}
@@ -2218,6 +2219,7 @@ export class PathTracer extends PathTracerStage {
 			wrapModes: this._compiledWrapModes = this.materialData.hasWrapModes(),
 			emissionMaps: this._compiledEmissionMaps = this.materialData.hasEmissionMaps(),
 			relativeIOR: this._compiledRelativeIOR = this.materialData.hasRelativeIOR(),
+			metalEdgeTint: this._compiledMetalEdgeTint = this.materialData.hasMetalEdgeTint(),
 			clearcoatNormals: this._compiledClearcoatNormals = this._clearcoatNormalsNeeded(),
 			regularize: this._regularizeNeeded(),
 			fog: this._fogNeeded() ? {

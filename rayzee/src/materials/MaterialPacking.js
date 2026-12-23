@@ -1,6 +1,6 @@
 import { ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter } from 'three';
 import { MATERIAL_DEFAULTS as D } from '../EngineDefaults.js';
-import { MATERIAL_DATA_LAYOUT as M, normalizeAttenuationDistance } from '../scene/BufferLayout.js';
+import { MATERIAL_DATA_LAYOUT as M, METAL_EDGE_TINT, normalizeAttenuationDistance } from '../scene/BufferLayout.js';
 
 // The first 8 Matrix3 elements; the GPU rebuilds the 9th (always 1).
 const IDENTITY_UV = [ 1, 0, 0, 0, 1, 0, 0, 0 ];
@@ -66,6 +66,9 @@ function num( value, fallback ) {
 }
 
 const greenSign = ( scale, up ) => ( up && Number.isFinite( scale ) ? - Math.abs( scale ) : scale );
+
+/** The RELATIVE_IOR lane: whether the IOR is relative, and whether specularColor tints the metal's edge. */
+export const packIORFlags = ( relativeIOR, metalEdgeTint ) => ( num( relativeIOR, 0 ) > 0.5 ? 1 : 0 ) + ( metalEdgeTint ? METAL_EDGE_TINT : 0 );
 
 function mapIndex( value ) {
 
@@ -203,6 +206,6 @@ export function packMaterial( data, base, mat ) {
 	s( M.BUMP_DISTANCE, mat.bumpDistance, D.bumpDistance );
 	data[ base + M.BUMP_MAP_WIDTH ] = num( mat.bumpMapSize?.[ 0 ], 0 );
 	data[ base + M.BUMP_MAP_HEIGHT ] = num( mat.bumpMapSize?.[ 1 ], 0 );
-	s( M.RELATIVE_IOR, mat.relativeIOR, D.relativeIOR );
+	data[ base + M.RELATIVE_IOR ] = packIORFlags( mat.relativeIOR ?? D.relativeIOR, mat.metalEdgeTint ?? D.metalEdgeTint );
 
 }

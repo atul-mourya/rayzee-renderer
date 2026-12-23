@@ -134,6 +134,7 @@ exports[`defaults that shape pixels — a change here says how renders change in
     100,
     400,
   ],
+  "metalEdgeTint": 0,
   "metalness": 0,
   "normalScale": [
     1,

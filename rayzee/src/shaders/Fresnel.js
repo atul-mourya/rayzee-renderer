@@ -32,6 +32,21 @@ export const fresnelSchlick = Fn( ( [ cosTheta, F0 ] ) => {
 
 } );
 
+// OpenPBR's F82-tint: Schlick's curve from the metal's head-on colour, times `tint` at cos θ = 1/7 (82°), where a
+// measured metal dips below it. White is Schlick's. The CPU twin is metalReflectance (addons/archives/pbrt/MetalFresnel.js).
+const EDGE_SCHLICK = ( 6 / 7 ) ** 5;
+const EDGE_SCALE = 1 / ( ( 1 / 7 ) * ( 6 / 7 ) ** 6 );
+
+const metalEdgeDip = Fn( ( [ cosTheta, F0, tint ] ) => {
+
+	const c = clamp( cosTheta, 0.0, 1.0 );
+	const m = float( 1.0 ).sub( c );
+	return F0.add( vec3( 1.0 ).sub( F0 ).mul( EDGE_SCHLICK ) ).mul( vec3( 1.0 ).sub( tint ) ).mul( c.mul( pow5( m ) ).mul( m ).mul( EDGE_SCALE ) );
+
+} );
+
+export const fresnelMetal = Fn( ( [ cosTheta, F0, tint ] ) => clamp( fresnelSchlick( cosTheta, F0 ).sub( metalEdgeDip( cosTheta, F0, tint ) ), vec3( 0.0 ), vec3( 1.0 ) ) );
+
 export const fresnel0ToIor = Fn( ( [ fresnel0 ] ) => {
 
 	const sqrtF0 = sqrt( fresnel0 );

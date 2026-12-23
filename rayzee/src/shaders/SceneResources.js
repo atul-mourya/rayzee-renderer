@@ -23,6 +23,7 @@
  * @property {boolean} [emissionMaps] - some emitting material has an emission map; false = light sampling takes each
  *   triangle's flat emission
  * @property {boolean} [relativeIOR] - some transmissive or subsurface material has a relative IOR; false = every IOR is absolute
+ * @property {boolean} [metalEdgeTint] - some material's specularColor tints its metal's edge; false = every metal is Schlick's
  * @property {boolean} [regularize] - path regularization (path tracing only): past a rough bounce, smooth lobes are drawn
  *   rougher; false = every lobe as authored
  * @property {?Object} [fog] - the fog's uniforms ( density, color, anisotropy, boxMin, boxMax, falloff, floor ) while it has a density
@@ -160,5 +161,12 @@ export function usesRegularization( builder ) {
 export function usesRelativeIOR( builder ) {
 
 	return builder.context[ KEY ]?.relativeIOR ?? true;
+
+}
+
+/** Whether the kernel being built reads metals' edge tints. Outside a scene kernel (a test) it does. */
+export function usesMetalEdgeTint( builder ) {
+
+	return builder.context[ KEY ]?.metalEdgeTint ?? true;
 
 }

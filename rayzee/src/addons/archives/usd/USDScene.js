@@ -13,6 +13,7 @@ import {
 } from 'three';
 import { cloneMaterial, lensEffects } from '../pbrt/PBRTSceneBuilder.js';
 import { mixMaterials } from '../pbrt/PBRTMaterials.js';
+import { artisticEdgeTint, conductorReflectance, edgeTintOf, setMetalEdgeTint, EDGE_COSINE } from '../pbrt/MetalFresnel.js';
 import { dilate, srgbByte } from '../pbrt/PBRTTextureBake.js';
 import { compileGraph, nodeInputs, imageSampler, bakeGraphRows, bakeMeshRows, packGraph, simplifyGraph } from './MaterialXGraph.js';
 import { timeSlicer } from '../../../Platform.js';
@@ -3572,6 +3573,28 @@ export class USDSceneReader {
 
 	}
 
+	/**
+	 * A metal's edge, from `specular_color` × its weight: OpenPBR's tint at 82° as it stands, Standard Surface's
+	 * (`artistic`) the edge colour of an artistic index, its tint found from that index's Fresnel. Where the metalness or
+	 * the colour varies, one specularColor serves metal and dielectric: OpenPBR's as it stands (the weight is the
+	 * dielectric's own there), while an artistic edge is no tint, so the metal keeps Schlick's curve.
+	 */
+	mtlxMetalEdge( mat, metalness, color, weight, artistic = false ) {
+
+		if ( isNum( metalness?.value ) ? metalness.value <= 0 : ! metalness ) return;
+		const plain = ! color || isValue( color.value );
+		if ( plain && metalness.value >= 1 ) {
+
+			const edge = mat.specularColor.toArray().map( v => Math.min( 1, v * weight ) );
+			// A mapped base has no one colour: its edge is a bright metal's.
+			const base = mat.map ? [ 0.8, 0.8, 0.8 ] : mat.color.toArray();
+			mat.specularColor.setRGB( 1, 1, 1 );
+			setMetalEdgeTint( mat, artistic ? edge.map( ( v, i ) => artisticEdgeTint( base[ i ], v ) ) : edge );
+
+		} else if ( ! artistic && ( ! plain || mat.specularColor.toArray().some( v => v !== 1 ) ) ) mat.metalEdgeTint = true;
+
+	}
+
 	/** A diffuse roughness input as a constant; one a texture drives is not read. */
 	mtlxDiffuseRoughness( term ) {
 
@@ -3643,11 +3666,14 @@ export class USDSceneReader {
 		mat.color.setRGB( 0.8, 0.8, 0.8 );
 		await this.mtlxWeighted( mat, 'color', await t( 'base_color' ), await num( 'base_weight', 1 ), surface, 'map' );
 		mat.metalness = 0;
-		await this.applyScalar( mat, 'metalness', await t( 'base_metalness' ), surface, 'metalnessMap', 'b' );
+		const metalness = await t( 'base_metalness' );
+		await this.applyScalar( mat, 'metalness', metalness, surface, 'metalnessMap', 'b' );
 		mat.roughness = 0.3;
 		await this.applyScalar( mat, 'roughness', await t( 'specular_roughness' ), surface, 'roughnessMap', 'g' );
-		mat.specularIntensity = Math.min( 1, await num( 'specular_weight', 1 ) );
-		await this.applyColor( mat, 'specularColor', await t( 'specular_color' ), surface, 'specularColorMap' );
+		const specularWeight = await num( 'specular_weight', 1 ), specularColor = await t( 'specular_color' );
+		mat.specularIntensity = Math.min( 1, specularWeight );
+		await this.applyColor( mat, 'specularColor', specularColor, surface, 'specularColorMap' );
+		this.mtlxMetalEdge( mat, metalness, specularColor, specularWeight );
 		mat.ior = await num( 'specular_ior', 1.5 );
 		mat.anisotropy = await num( 'specular_roughness_anisotropy', 0 );
 		mat.diffuseRoughness = this.mtlxDiffuseRoughness( await t( 'base_diffuse_roughness' ) );
@@ -3746,11 +3772,14 @@ export class USDSceneReader {
 		mat.color.setRGB( 0.8, 0.8, 0.8 );
 		await this.mtlxWeighted( mat, 'color', await t( 'base_color' ), await num( 'base', 1 ), surface, 'map' );
 		mat.metalness = 0;
-		await this.applyScalar( mat, 'metalness', await t( 'metalness' ), surface, 'metalnessMap', 'b' );
+		const metalness = await t( 'metalness' );
+		await this.applyScalar( mat, 'metalness', metalness, surface, 'metalnessMap', 'b' );
 		mat.roughness = 0.2;
 		await this.applyScalar( mat, 'roughness', await t( 'specular_roughness' ), surface, 'roughnessMap', 'g' );
-		mat.specularIntensity = Math.min( 1, await num( 'specular', 1 ) );
-		await this.applyColor( mat, 'specularColor', await t( 'specular_color' ), surface, 'specularColorMap' );
+		const specularWeight = await num( 'specular', 1 ), specularColor = await t( 'specular_color' );
+		mat.specularIntensity = Math.min( 1, specularWeight );
+		await this.applyColor( mat, 'specularColor', specularColor, surface, 'specularColorMap' );
+		this.mtlxMetalEdge( mat, metalness, specularColor, specularWeight, true );
 		mat.ior = await num( 'specular_IOR', 1.5 );
 		mat.anisotropy = await num( 'specular_anisotropy', 0 );
 		mat.anisotropyRotation = await num( 'specular_rotation', 0 ) * Math.PI * 2;
@@ -3999,6 +4028,15 @@ export class USDSceneReader {
 
 		}
 
+		// The metal's edge has specularColor where it is the larger share (a dielectric's tint has it otherwise).
+		const metals = lobes.filter( l => l.kind === 'conductor' && l.w > 0 );
+		const metalWeight = metals.reduce( ( s, l ) => s + l.w, 0 );
+		if ( metalWeight > 0 && metalWeight >= sum( [ 'reflection' ] ) ) {
+
+			setMetalEdgeTint( mat, [ 0, 1, 2 ].map( i => metals.reduce( ( s, l ) => s + ( l.edge?.[ i ] ?? 1 ) * l.w, 0 ) / metalWeight ) );
+
+		}
+
 		const sheen = lobes.find( l => l.kind === 'sheen' );
 		if ( sheen ) {
 
@@ -4093,17 +4131,26 @@ export class USDSceneReader {
 			case 'conductor_bsdf': {
 
 				const ior = await t( 'ior' );
-				let color = ior?.artistic?.reflectivity ?? null;
+				let color = ior?.artistic?.reflectivity ?? null, tint = null;
+				const triple = v => ( isNum( v ) ? [ v, v, v ] : v );
+				if ( color && isValue( color.value ) ) {
+
+					const edge = triple( ior.artistic.edge?.value ) ?? [ 0.998, 0.981, 0.751 ];
+					tint = triple( color.value ).map( ( r, i ) => artisticEdgeTint( r, edge[ i ] ) );
+
+				}
+
 				if ( ! color ) {
 
 					// F0 from a complex index: ((n − 1)² + k²) / ((n + 1)² + k²) per channel.
 					const n = isValue( ior?.value ) ? ior.value : [ 0.18, 0.42, 1.37 ];
 					const k = ( await t( 'extinction' ) )?.value ?? [ 3.42, 2.35, 1.77 ];
-					color = { value: zip( n, k, ( a, b ) => ( ( a - 1 ) ** 2 + b * b ) / ( ( a + 1 ) ** 2 + b * b ) ) };
+					color = { value: zip( n, k, ( a, b ) => conductorReflectance( a, b, 1 ) ) };
+					tint = triple( zip( n, k, ( a, b ) => edgeTintOf( conductorReflectance( a, b, 1 ), conductorReflectance( a, b, EDGE_COSINE ) ) ) );
 
 				}
 
-				lobes.push( { kind: 'conductor', w: weight, color, roughness: await alphaRoughness(), normal: await t( 'normal' ) } );
+				lobes.push( { kind: 'conductor', w: weight, color, edge: tint, roughness: await alphaRoughness(), normal: await t( 'normal' ) } );
 				return;
 
 			}
@@ -4118,7 +4165,7 @@ export class USDSceneReader {
 
 					// A Schlick lobe as bright as a metal's is one; a dim one is a dielectric's specular.
 					const color0 = ( await t( 'color0' ) )?.value ?? [ 1, 1, 1 ];
-					if ( mean( color0 ) > 0.2 && mode === 'R' ) lobes.push( { kind: 'conductor', w: weight, color: { value: color0 }, roughness, normal } );
+					if ( mean( color0 ) > 0.2 && mode === 'R' ) lobes.push( { kind: 'conductor', w: weight, color: { value: color0 }, edge: ( await t( 'color82' ) )?.value, roughness, normal } );
 					else lobes.push( { kind: mode === 'R' ? 'reflection' : 'transmission', w: weight, tint: [ 1, 1, 1 ], color: { value: [ 1, 1, 1 ] }, ior: 1.5, roughness, normal } );
 					return;
 

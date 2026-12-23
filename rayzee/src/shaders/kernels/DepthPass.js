@@ -55,7 +55,7 @@ export class DepthPass {
 		const owned = stage.materialData.srgbBuckets ?? [];
 		const resources = {
 			srgbBuckets: buildBucketTextureNodes( owned ), linearBuckets: buildBucketTextureNodes( null ),
-			shadowAlbedoMaps: null, goboMaps: null, iesProfiles: null, alphaShadows: null,
+			shadowAlbedoMaps: null, goboMaps: null, iesProfiles: null, alphaShadows: null, metalEdgeTint: false,
 			wrapModes: stage.materialData.hasWrapModes?.() ?? false,
 		};
 		const kernel = withSceneResources( this._kernel( nodes, storage( materials, 'vec4', materials.count ).toReadOnly(), storage( attribute, 'float', width * height ) ), resources )

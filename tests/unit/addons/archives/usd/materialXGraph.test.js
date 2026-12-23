@@ -785,6 +785,10 @@ ${quad( 2 )}
     <output name="r" type="float" nodename="x" />`, surface( '<input name="specular_IOR" type="float" nodegraph="NG" output="r" />' ) ) );
 		expect( ior.material.ior ).toBe( plain.ior );
 		expect( ior.warnings.some( ( w ) => /specular_IOR/.test( w ) ) ).toBe( true );
+		// An input the edge of a metal reads too is baked once, and not said to be left unread.
+		const edge = await load( doc( graph, surface( '<input name="specular_color" type="color3" nodegraph="NG" output="pattern" />' ) ) );
+		expect( edge.material.specularColorMap ).toBeTruthy();
+		expect( edge.warnings.filter( ( w ) => /specular_color/.test( w ) ) ).toEqual( [] );
 		// With uvs each copy bakes, under the weight the surface puts on its colour.
 		const baked = ( await load( doc( graph, surface( '<input name="base_color" type="color3" nodegraph="NG" output="pattern" />' ) ) ) ).material;
 		expect( baked.map ).toBeTruthy();

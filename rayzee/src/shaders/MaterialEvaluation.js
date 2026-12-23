@@ -5,11 +5,11 @@ import {
 
 import { DotProducts, DFGResult, BaseFresnel } from './Struct.js';
 import { PI_INV, MIN_CLEARCOAT_ROUGHNESS, computeDotProductsAniso, coatNormal } from './Common.js';
-import { fresnelSchlick, fresnelDielectric, dielectricFresnelWeight } from './Fresnel.js';
-import { materialLayers, usesClearcoatNormals } from './SceneResources.js';
+import { fresnelSchlick, fresnelMetal, fresnelDielectric, dielectricFresnelWeight } from './Fresnel.js';
+import { materialLayers, usesClearcoatNormals, usesMetalEdgeTint } from './SceneResources.js';
 import {
 	DistributionGGX, SheenDistribution, VisibilitySheen, VisibilityGGXSmithCorrelated,
-	sheenDirectionalAlbedo, evaluateSpecularDFG, baseFresnelParams,
+	sheenDirectionalAlbedo, evaluateSpecularDFG, baseFresnelParams, edgeTintOfMetal,
 	computeAnisoAlphas, DistributionGGXAniso, VisibilityGGXAniso, diffuseEON,
 } from './MaterialProperties.js';
 import { evalIridescence } from './MaterialProperties.js';
@@ -82,9 +82,10 @@ const makeEvaluateMaterialResponse = ( deltaOnly ) => Fn( ( [ material, dots ], 
 
 		} );
 
-		// Dielectric on the exact Fresnel curve, metal and iridescence on Schlick.
+		// Dielectric on the exact Fresnel curve, metal on Schlick's (with its edge tint), iridescence on Schlick's.
 		const Fd = mix( bf.f0, vec3( bf.f90 ), dielectricFresnelWeight( dots.VoH, bf.eta ) );
-		const Fbase = mix( Fd, fresnelSchlick( dots.VoH, bf.F0m ), material.metalness );
+		const Fm = usesMetalEdgeTint( builder ) ? fresnelMetal( dots.VoH, bf.F0m, edgeTintOfMetal( material ) ) : fresnelSchlick( dots.VoH, bf.F0m );
+		const Fbase = mix( Fd, Fm, material.metalness );
 		const F = ( layers.iridescence ? mix( Fbase, fresnelSchlick( dots.VoH, iridF ), material.iridescence ) : Fbase ).toVar();
 
 		// Single-scatter specular BRDF (anisotropic when material.anisotropy > 0; the aniso

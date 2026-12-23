@@ -7,7 +7,7 @@ import {
 	RayTracingMaterial,
 	ShadowMaterial,
 } from './Struct.js';
-import { usesClearcoatNormals, usesBumpMaps, usesRelativeIOR } from './SceneResources.js';
+import { usesClearcoatNormals, usesBumpMaps, usesRelativeIOR, usesMetalEdgeTint } from './SceneResources.js';
 
 // Spawn point for a ray leaving a surface, Cycles' classic ray_offset: within 1 unit of the origin,
 // 1e-5 along n; beyond, 32 float ULPs per axis toward n. A fixed 1 mm let rays slip out of
@@ -564,8 +564,9 @@ export const getMaterial = Fn( ( [ materialIndex, materialBuffer ], builder ) =>
 	const data34 = vec4( 0.0 ).toVar();
 	const bumped = data9.g.greaterThanEqual( 0.0 );
 	const crosses = data2.g.greaterThan( 0.0 ).or( data27.a.greaterThan( 0.0 ) );
-	const bumps = usesBumpMaps( builder ), relative = usesRelativeIOR( builder );
-	if ( bumps || relative ) If( bumps && relative ? bumped.or( crosses ) : bumps ? bumped : crosses, () => {
+	const metal = data0.a.greaterThan( 0.0 );
+	const reads = [ usesBumpMaps( builder ) && bumped, usesRelativeIOR( builder ) && crosses, usesMetalEdgeTint( builder ) && metal ].filter( Boolean );
+	if ( reads.length ) If( reads.reduce( ( a, b ) => a.or( b ) ), () => {
 
 		data34.assign( getDatafromStorageBuffer( materialBuffer, materialIndex, int( S.BUMP ), int( MATERIAL_SLOTS ) ) );
 

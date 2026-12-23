@@ -1526,6 +1526,7 @@ export class GeometryExtractor {
 			bumpScale: pick( 'bumpScale' ),
 			bumpDistance: pick( 'bumpDistance' ),
 			relativeIOR: pick( 'relativeIOR' ),
+			metalEdgeTint: pick( 'metalEdgeTint' ),
 			displacementScale: pick( 'displacementScale' ),
 			displacementBias: pick( 'displacementBias' ),
 

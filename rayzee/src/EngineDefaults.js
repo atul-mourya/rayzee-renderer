@@ -140,6 +140,8 @@ export const MATERIAL_DEFAULTS = deepFreeze( {
 	// 1: `ior` is the ratio across the surface, inside over outside (pbrt, Mitsuba, Cycles), and only a surface with a
 	// volume changes the medium a ray is in. 0: an absolute index, tracked through nested glass (glTF).
 	relativeIOR: 0,
+	// 1: `specularColor` also tints a metal's reflection toward its edge (OpenPBR's F82 tint). 0: metals ignore it (glTF).
+	metalEdgeTint: 0,
 	displacementScale: 1,
 	displacementBias: 0,
 	transparent: 0,

@@ -36,6 +36,7 @@ const FEATURES = {
 	transmissionMaps: ( pt ) => ( pt.materialData.hasTransmissionMaps = () => true ),
 	bumpMaps: ( pt ) => ( pt.materialData.hasBumpMaps = () => true ),
 	relativeIOR: ( pt ) => ( pt.materialData.hasRelativeIOR = () => true ),
+	metalEdgeTint: ( pt ) => ( pt.materialData.hasMetalEdgeTint = () => true ),
 	wrapModes: ( pt ) => ( pt.materialData.hasWrapModes = () => true ),
 	emissionMaps: ( pt ) => ( pt.materialData.hasEmissionMaps = () => true ),
 	seeThroughAlpha: ( pt ) => ( pt.materialData.seeThroughLevel = () => 1 ),

@@ -10,10 +10,11 @@ import { diffuseGroundMaterial, classifyMaterial } from '@/core/shaders/Common.j
 import { RayTracingMaterial, MaterialClassification, BRDFWeights, MaterialCache, DirectionSample } from '@/core/shaders/Struct.js';
 import { calculateBRDFWeightsFromMaterial } from '@/core/shaders/MaterialProperties.js';
 import { generateSampledDirection, DELTA_PDF } from '@/core/shaders/PathTracerCore.js';
+import { metalReflectance } from '@/core/addons/archives/pbrt/MetalFresnel.js';
 
 const COS = [ 1, 0.8, 0.5, 0.2 ];
 
-async function sample( renderer, metalness ) {
+async function sample( renderer, metalness, { f0 = 1, tint = 1, flag = 0.25 } = {} ) {
 
 	const views = new Float32Array( COS.flatMap( ( c ) => [ Math.sqrt( 1 - c * c ), 0, c, 0 ] ) );
 	const out = new Float32Array( await evaluate( renderer, COS.length, { V: [ views, 'vec4' ] }, 'vec4', ( a ) => {
@@ -23,6 +24,9 @@ async function sample( renderer, metalness ) {
 		const material = RayTracingMaterial.wrap( diffuseGroundMaterial() ).toVar();
 		material.roughness.assign( 0.0 );
 		material.metalness.assign( metalness );
+		material.color.assign( vec4( f0, f0, f0, 1 ) );
+		material.specularColor.assign( vec3( tint ) );
+		material.relativeIOR.assign( flag );
 
 		const mc = MaterialClassification.wrap( classifyMaterial(
 			material.metalness, material.roughness, material.transmission,
@@ -62,6 +66,22 @@ describeGPU( 'exact mirror lobe', () => {
 			expect( r.throughput ).toBeCloseTo( 1, 3 );
 
 		}
+
+	} );
+
+	it( 'dims a tinted metal toward its edge, and only one that says so', async () => {
+
+		const f0 = 0.573, tint = 0.687; // a pbrt rgb conductor's red
+		const tinted = await sample( renderer, 1, { f0, tint } );
+		const relative = await sample( renderer, 1, { f0, tint, flag: 1.25 } );
+		const plain = await sample( renderer, 1, { f0, tint, flag: 1 } );
+		COS.forEach( ( c, i ) => {
+
+			expect( tinted[ i ].throughput / metalReflectance( f0, tint, c ), `cos ${c}` ).toBeCloseTo( 1, 2 );
+			expect( relative[ i ].throughput ).toBe( tinted[ i ].throughput );
+			expect( plain[ i ].throughput / metalReflectance( f0, 1, c ), `cos ${c}, untinted` ).toBeCloseTo( 1, 2 );
+
+		} );
 
 	} );
 

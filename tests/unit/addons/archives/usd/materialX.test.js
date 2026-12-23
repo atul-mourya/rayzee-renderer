@@ -11,6 +11,7 @@ vi.hoisted( () => {
 } );
 import { USDFiles, USDStage, loadUSDScene, materialXPreview } from '@/core/addons/archives/usd/index.js';
 import { ArchiveImporter } from '@/core/addons/archives/ArchiveImporter.js';
+import { artisticEdgeTint } from '@/core/addons/archives/pbrt/MetalFresnel.js';
 import { localFolder } from '@/core/loaders/ArchiveFormats.js';
 import { IssueLog } from '@/core/EngineIssues.js';
 import { strToU8, zipSync } from 'three/addons/libs/fflate.module.js';
@@ -483,6 +484,34 @@ def Mesh "tri"
 
 	} );
 
+	it( 'gives a metal its edge: OpenPBR\'s specular_color, Standard Surface\'s through its artistic index', async () => {
+
+		const shader = ( node, inputs ) => doc( `<${node} name="S" type="surfaceshader">${inputs}</${node}>
+<surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S" /></surfacematerial>` );
+		const input = ( name, value, type = 'float' ) => `<input name="${name}" type="${type}" value="${value}" />`;
+		const open = ( ...inputs ) => one( shader( 'open_pbr_surface', inputs.join( '' ) ) );
+		const standard = ( ...inputs ) => one( shader( 'standard_surface', inputs.join( '' ) ) );
+		const tint = m => m.specularColor.toArray().map( v => Math.round( v * 1000 ) / 1000 );
+
+		const steel = await open( input( 'base_metalness', 1 ), input( 'specular_color', '0.8, 0.6, 0.4', 'color3' ), input( 'specular_weight', 0.5 ) );
+		expect( [ steel.metalEdgeTint, tint( steel ) ] ).toEqual( [ true, [ 0.4, 0.3, 0.2 ]] );
+		// White, or no metal: nothing to compile in.
+		expect( ( await open( input( 'base_metalness', 1 ) ) ).metalEdgeTint ).toBeUndefined();
+		const plastic = await open( input( 'specular_color', '0.8, 0.6, 0.4', 'color3' ) );
+		expect( [ plastic.metalEdgeTint, tint( plastic ) ] ).toEqual( [ undefined, [ 0.8, 0.6, 0.4 ]] );
+		// Half metal: one colour for both, as it stands.
+		const half = await open( input( 'base_metalness', 0.5 ), input( 'specular_color', '0.8, 0.6, 0.4', 'color3' ) );
+		expect( [ half.metalEdgeTint, tint( half ) ] ).toEqual( [ true, [ 0.8, 0.6, 0.4 ]] );
+
+		const artist = await standard( input( 'metalness', 1 ), input( 'base', 1 ), input( 'base_color', '0.5, 0.5, 0.5', 'color3' ), input( 'specular_color', '0, 0.5, 1', 'color3' ) );
+		expect( tint( artist ) ).toEqual( [ 0, 0.5, 1 ].map( e => Math.round( artisticEdgeTint( 0.5, e ) * 1000 ) / 1000 ) );
+		expect( artist.metalEdgeTint ).toBe( true );
+		// An artistic edge is no tint a dielectric's share could use too: the metal of a mixed surface keeps Schlick's.
+		const mostly = await standard( input( 'metalness', 0.9 ), input( 'specular_color', '0, 0.5, 1', 'color3' ) );
+		expect( [ mostly.metalEdgeTint, tint( mostly ) ] ).toEqual( [ undefined, [ 0, 0.5, 1 ]] );
+
+	} );
+
 	it( 'names a node of several outputs by its category, as artistic_ior\'s nodedef is named', async () => {
 
 		const text = doc( `<artistic_ior name="air" type="multioutput">
@@ -497,6 +526,7 @@ def Mesh "tri"
 		const metal = await one( text );
 		expect( metal.metalness ).toBe( 1 );
 		expect( metal.color.toArray().map( v => Math.round( v * 100 ) / 100 ) ).toEqual( [ 0.9, 0.6, 0.3 ] );
+		[[ 0.9, 1 ], [ 0.6, 0.9 ], [ 0.3, 0.8 ]].forEach( ( [ r, e ], c ) => expect( metal.specularColor.toArray()[ c ] ).toBeCloseTo( artisticEdgeTint( r, e ), 5 ) );
 
 	} );
 

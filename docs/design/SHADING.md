@@ -15,12 +15,20 @@ the shadow terminator, shadow-ray picking, sized lights and fog. CLAUDE.md keeps
   ORM-textured glTF 4.6× too shiny on its non-metal parts.
 - **Fresnel** — every dielectric interface (base layer, clear coat, glass, SSS boundary, glass
   shadows) uses the exact unpolarised Fresnel, `fresnelDielectric` in `shaders/Fresnel.js`, as Cycles
-  does; metals and iridescence stay Schlick. The base keeps KHR_materials_specular's f0/f90 via
+  does; iridescence stays Schlick, and so does a metal without an edge tint (below). The base keeps KHR_materials_specular's f0/f90 via
   `mix( f0, f90, dielectricFresnelWeight )` (`baseFresnelParams`), so specularIntensity 0 removes
   the dielectric reflection. Metals ignore it, as the spec and three.js do, in Fresnel and in lobe
   selection: scaled too, every converted pbrt metal (specular 0) rendered black. The DFG LUT holds
   that weight's albedo in 17 IOR slices beside the Schlick terms — one texture, one extra fetch;
   regenerate with `npm run bench:lut` if a lobe or sampler changes.
+  **Metal edge tint** (`metalEdgeTint`): a measured metal dips below Schlick's curve toward grazing angles (chrome at
+  70°: 0.52, Schlick 0.61), so a metal's `specularColor` can scale its reflectance at 82°, OpenPBR's F82-tint
+  (`fresnelMetal`; CPU twin and the exact conductor in `addons/archives/pbrt/MetalFresnel.js`). Over the hemisphere Schlick is
+  5–6 % bright on a pbrt rgb conductor, chrome, iron or tungsten, the tint within 0.5 %. glTF has metals ignore
+  `specularColor`, so it is a flag, set by the pbrt and MaterialX importers. The flag is 0.25 in `relativeIOR`'s lane
+  (`METAL_EDGE_TINT`), so it takes no material slot, and the code compiles in only while some material has it
+  (`usesMetalEdgeTint`). The energy compensation keeps the head-on colour, as before: a rough tinted metal is up to 2 %
+  bright. A metal's `specularColorMap` tints it texel by texel.
   ⚠️ `DistributionGGX` floors its denominator at 1e-30, not `EPSILON`: at `MIN_ROUGHNESS` the peak
   is ~1e-10, and a 1e-6 floor cut D 8000× while the sampler drew the true lobe (a smooth white
   dielectric read 1.10 in the furnace). `furnace-dielectric-smooth` gates it.

@@ -71,7 +71,7 @@ function sentinel( k ) {
 		dispersion: v(), sheen: u(), sheenRoughness: u(), sheenColor: rgb(),
 		specularIntensity: u(), specularColor: rgb(),
 		iridescence: u(), iridescenceIOR: v(), iridescenceThicknessRange: [ v(), v() ],
-		bumpScale: v(), bumpDistance: v(), relativeIOR: v(), displacementScale: v(), displacementMap: v(), displacementBias: v(),
+		bumpScale: v(), bumpDistance: v(), relativeIOR: v(), metalEdgeTint: k % 2 === 1, displacementScale: v(), displacementMap: v(), displacementBias: v(),
 		mapMatrix: matrix(), normalMapMatrices: matrix(), roughnessMapMatrices: matrix(), metalnessMapMatrices: matrix(),
 		emissiveMapMatrices: matrix(), bumpMapMatrices: matrix(), displacementMapMatrices: matrix(), bumpMapSize: [ v(), v() ],
 		subsurfaceColor: rgb(), subsurface: u(), subsurfaceRadius: rgb(), subsurfaceRadiusScale: v(),
@@ -119,7 +119,7 @@ describe( 'packMaterial', () => {
 		expectAt( M.BUMP_MAP_WIDTH, mat.bumpMapSize[ 0 ] );
 		expectAt( M.BUMP_MAP_HEIGHT, mat.bumpMapSize[ 1 ] );
 		expectAt( M.BUMP_DISTANCE, mat.bumpDistance );
-		expectAt( M.RELATIVE_IOR, mat.relativeIOR );
+		expectAt( M.RELATIVE_IOR, 1.25 ); // both flags
 		expectAt( M.SUBSURFACE, mat.subsurface );
 		expectAt( M.SUBSURFACE_RADIUS + 2, mat.subsurfaceRadius[ 2 ] );
 		expectAt( M.ANISOTROPY_MAP_INDEX, mat.anisotropyMap );
@@ -556,10 +556,25 @@ describe( 'MaterialDataManager', () => {
 		attenuationDistance: 2, dispersion: 0.2, sheen: 0.6, sheenRoughness: 0.3, specularIntensity: 0.7, iridescence: 0.5,
 		iridescenceIOR: 1.6, iridescenceThicknessRange: [ 120, 380 ], clearcoat: 0.4, clearcoatRoughness: 0.2,
 		clearcoatNormalScale: new Vector2( 0.5, 0.5 ), opacity: 0.6, side: DoubleSide, transparent: true, alphaTest: 0.3,
-		depthWrite: false, normalScale: new Vector2( 0.5, - 0.5 ), bumpScale: 0.4, bumpDistance: 0.02, relativeIOR: true,
+		depthWrite: false, normalScale: new Vector2( 0.5, - 0.5 ), bumpScale: 0.4, bumpDistance: 0.02, relativeIOR: true, metalEdgeTint: true,
 		displacementScale: 0.3, displacementBias: 0.1, subsurface: 0.5, subsurfaceRadius: [ 0.5, 0.25, 0.125 ],
 		subsurfaceRadiusScale: 0.3, subsurfaceAnisotropy: 0.2, anisotropy: 0.4, anisotropyRotation: 0.7,
 		diffuseTransmission: 0.3, diffuseRoughness: 0.4,
+	} );
+
+	it( 'keeps a relative IOR and a metal edge tint apart in the lane they share', () => {
+
+		const manager = managerWith( new GeometryExtractor() );
+		manager.updateMaterial( 0, Object.assign( new MeshPhysicalMaterial( { transmission: 1 } ), { relativeIOR: true } ) );
+		const both = () => [ manager.getMaterialProperty( 0, 'relativeIOR' ), manager.getMaterialProperty( 0, 'metalEdgeTint' ), manager.hasRelativeIOR(), manager.hasMetalEdgeTint() ];
+		expect( both() ).toEqual( [ 1, 0, true, false ] );
+		manager.updateMaterialProperty( 0, 'metalEdgeTint', true );
+		expect( both() ).toEqual( [ 1, 1, true, true ] );
+		manager.updateMaterialProperty( 0, 'relativeIOR', false );
+		expect( both() ).toEqual( [ 0, 1, false, true ] );
+		manager.updateMaterialProperty( 0, 'metalEdgeTint', false );
+		expect( both() ).toEqual( [ 0, 0, false, false ] );
+
 	} );
 
 	it( 'writes each property edited on its own as a load of a material with it does', () => {

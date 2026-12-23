@@ -278,7 +278,7 @@ describe( 'SceneGraphCodec', () => {
 				roughness: 0.3, metalness: 0.2, ior: 1.37, opacity: 0.8, transmission: 0.4, thickness: 0.6, attenuationDistance: 2.5,
 				dispersion: 0.1, sheen: 0.5, sheenRoughness: 0.4, specularIntensity: 0.7, clearcoat: 0.3, clearcoatRoughness: 0.2,
 				iridescence: 0.4, iridescenceIOR: 1.6, iridescenceThicknessRange: [ 120, 380 ], bumpScale: 0.5, bumpDistance: 0.02,
-				relativeIOR: true, displacementScale: 0.3, displacementBias: 0.1, transparent: true, alphaTest: 0.25, side: DoubleSide,
+				relativeIOR: true, metalEdgeTint: true, displacementScale: 0.3, displacementBias: 0.1, transparent: true, alphaTest: 0.25, side: DoubleSide,
 				depthWrite: false, emissiveIntensity: 2.5, anisotropy: 0.5, anisotropyRotation: 0.7, diffuseTransmission: 0.3,
 				diffuseRoughness: 0.4, subsurface: 0.6, subsurfaceRadius: [ 0.5, 0.25, 0.125 ], subsurfaceRadiusScale: 0.3,
 				subsurfaceAnisotropy: 0.2, vertexColors: true,

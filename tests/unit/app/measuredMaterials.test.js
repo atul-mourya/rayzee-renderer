@@ -132,6 +132,19 @@ describe( 'the catalogue\'s translucent looks', () => {
 
 } );
 
+describe( 'a catalogue entry put on a material', () => {
+
+	it( 'clears the edge tint an importer gave the metal it replaces', () => {
+
+		const chrome = Object.assign( new MeshPhysicalMaterial( { metalness: 1 } ), { metalEdgeTint: true } );
+		chrome.specularColor.setRGB( 0.69, 0.73, 0.8 );
+		MaterialService.applyMaterialToObject( CATALOG.Gold, chrome );
+		expect( [ chrome.metalEdgeTint, chrome.specularColor.toArray() ] ).toEqual( [ false, [ 1, 1, 1 ]] );
+
+	} );
+
+} );
+
 describe( 'replacing a shared material', () => {
 
 	it( 'puts the new one on every part that shared the old, multi-material parts included, and nowhere else', () => {

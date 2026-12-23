@@ -13,7 +13,7 @@ import {
 	TRIANGLE_DATA_LAYOUT as T, TRI_MATERIAL_MASK, TRI_SIDE_SHIFT, TRI_BLOCKER_SHIFT, TRI_EMIT_SIDE_SHIFT, shadowBlockerBits,
 	MATERIAL_DATA_LAYOUT as M, normalizeAttenuationDistance,
 } from '../scene/BufferLayout.js';
-import { packMaterial, UNIT_RANGE_PROPERTIES, clampUnit, WRAP_CODE_OFFSETS } from './MaterialPacking.js';
+import { packMaterial, packIORFlags, UNIT_RANGE_PROPERTIES, clampUnit, WRAP_CODE_OFFSETS } from './MaterialPacking.js';
 import { resolveMaterialTextures, MATERIAL_VALUE_SOURCE } from '../scene/GeometryExtractor.js';
 import { convertLinearTriple, convertLinearTriples, getWorkingMatrixSpace } from '../color/WorkingMatrix.js';
 import { createLogger, fmt } from '../Logger.js';
@@ -108,7 +108,10 @@ const SCALAR_PROPERTY_OFFSETS = {
 	diffuseRoughness: M.DIFFUSE_ROUGHNESS,
 	bumpDistance: M.BUMP_DISTANCE,
 	relativeIOR: M.RELATIVE_IOR,
+	metalEdgeTint: M.RELATIVE_IOR,
 };
+
+const hasEdgeTint = ( lane ) => lane % 1 > 0.1;
 
 export class MaterialDataManager {
 
@@ -360,7 +363,9 @@ export class MaterialDataManager {
 		if ( offset === undefined ) return undefined;
 
 		const index = materialIndex * M.FLOATS_PER_MATERIAL + offset;
-		return index < data.length ? data[ index ] : undefined;
+		if ( index >= data.length ) return undefined;
+		if ( property === 'metalEdgeTint' ) return hasEdgeTint( data[ index ] ) ? 1 : 0;
+		return property === 'relativeIOR' ? Math.floor( data[ index ] ) : data[ index ];
 
 	}
 
@@ -482,10 +487,20 @@ export class MaterialDataManager {
 		for ( let i = 0; i < this.materialCount; i ++ ) {
 
 			const at = i * M.FLOATS_PER_MATERIAL;
-			if ( data[ at + M.RELATIVE_IOR ] > 0 && ( data[ at + M.TRANSMISSION ] > 0 || data[ at + M.SUBSURFACE ] > 0 ) ) return true;
+			if ( data[ at + M.RELATIVE_IOR ] > 0.5 && ( data[ at + M.TRANSMISSION ] > 0 || data[ at + M.SUBSURFACE ] > 0 ) ) return true;
 
 		}
 
+		return false;
+
+	}
+
+	/** Whether some material's specularColor tints its metal's edge. */
+	hasMetalEdgeTint() {
+
+		const data = this.materialStorageAttr?.array;
+		if ( ! data ) return false;
+		for ( let i = 0; i < this.materialCount; i ++ ) if ( hasEdgeTint( data[ i * M.FLOATS_PER_MATERIAL + M.RELATIVE_IOR ] ) ) return true;
 		return false;
 
 	}
@@ -664,7 +679,8 @@ export class MaterialDataManager {
 				break;
 			case 'bumpScale': data[ stride + M.BUMP_SCALE ] = value; break;
 			case 'bumpDistance': data[ stride + M.BUMP_DISTANCE ] = value; break;
-			case 'relativeIOR': data[ stride + M.RELATIVE_IOR ] = + value; break;
+			case 'relativeIOR': data[ stride + M.RELATIVE_IOR ] = packIORFlags( value, hasEdgeTint( data[ stride + M.RELATIVE_IOR ] ) ); break;
+			case 'metalEdgeTint': data[ stride + M.RELATIVE_IOR ] = packIORFlags( Math.floor( data[ stride + M.RELATIVE_IOR ] ), value ); break;
 			case 'displacementScale': data[ stride + M.DISPLACEMENT_SCALE ] = value; break;
 			case 'displacementBias': data[ stride + M.DISPLACEMENT_BIAS ] = value; break;
 			case 'subsurface': data[ stride + M.SUBSURFACE ] = value; break;
@@ -731,7 +747,7 @@ export class MaterialDataManager {
 		}
 
 		// A material layer, and what shadow rays do at a surface light passes, is compiled in only while some material uses it.
-		if ( MATERIAL_LAYERS.includes( property ) || BLOCKER_PROPS.has( property ) || property === 'relativeIOR' ) this.callbacks.onMaterialFeaturesChanged?.();
+		if ( MATERIAL_LAYERS.includes( property ) || BLOCKER_PROPS.has( property ) || property === 'relativeIOR' || property === 'metalEdgeTint' ) this.callbacks.onMaterialFeaturesChanged?.();
 
 		this._notifyReset();
 

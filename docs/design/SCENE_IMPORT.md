@@ -138,7 +138,11 @@ subtree per element, and the whole thing rarely fits: Moana is 29 GB unpacked.
   them, as pbrt's PiecewiseLinearSpectrum), or a blackbody read as a surface colour (the curve peaking at 1, Wien's λ),
   is what it reflects under a white light as an RGB film shows it: XYZ( r · D65 ) / Y( D65 ) (`reflectanceRGB`), each
   wavelength clamped to [0, 1] as pbrt's materials clamp it; coefficients (σa, σs, mfp, a constant texture) unclamped.
-  A conductor's sampled η and k go through the normal-incidence Fresnel a wavelength at a time. A spectrum string that
+  A conductor's sampled η and k go through the normal-incidence Fresnel a wavelength at a time, and again at 82° for its
+  edge tint (`metalEdgeTint`, SHADING.md); rgb ones a channel at a time, a named metal's tint from a table made the same
+  way, a plain `reflectance` as pbrt's η 1 and k 2√( r / ( 1 − r ) ). A textured reflectance keeps Schlick's curve. A
+  MaterialX metal has its own: OpenPBR's `specular_color` as it stands, Standard Surface's and `artistic_ior`'s through
+  their complex index (a Standard Surface whose metalness or edge colour varies keeps Schlick's curve). A spectrum string that
   is not one of pbrt's exact names (`NAMED_SPECTRUM`) is a file of ( λ, value ) pairs (`#` comments), found from the
   main scene file's folder (pbrt's search directory, not an include's): the parser lists those parameters
   (`ir.spectrumFiles`), the loader reads each file once a load, frames included, and writes its samples into the

@@ -8,7 +8,7 @@
 import {
 	Fn, float, vec2, vec3, vec4, int, uint,
 	bool as tslBool,
-	If, Loop, normalize, max, min, exp, log, clamp, dot, length, select, smoothstep, acos, abs, cross,
+	If, Loop, normalize, max, min, mix, exp, log, clamp, dot, length, select, smoothstep, acos, abs, cross,
 	instanceIndex,
 	sampler,
 	atomicLoad, atomicStore,
@@ -33,7 +33,7 @@ import { triangleSide, emitterSide, sideAccepts } from '../BVHTraversal.js';
 import { visibilityCell } from '../LightVisibility.js';
 import { handleMaterialTransparency, MaterialInteractionResult } from '../MaterialTransmission.js';
 import { sampleChromaticCollision, sampleHenyeyGreenstein, subsurfaceCoefficients, CollisionSample, MediumCoeffs } from '../Subsurface.js';
-import { ALL_MATERIAL_LAYERS, usesClearcoatNormals, usesBumpMaps, usesRelativeIOR, usesRegularization } from '../SceneResources.js';
+import { ALL_MATERIAL_LAYERS, usesClearcoatNormals, usesBumpMaps, usesRelativeIOR, usesMetalEdgeTint, usesRegularization } from '../SceneResources.js';
 import { calculateIndirectLighting } from '../LightsIndirect.js';
 import {
 	IndirectLightingResult, sampleCone, LightSample, DirectionalLight, AreaLight, PointLight, SpotLight,
@@ -43,8 +43,8 @@ import {
 import { sunRadianceToward, sampleSunDisc } from '../Sun.js';
 import { usesVertexColors, applyVertexColor, packVertexColor } from '../VertexColor.js';
 import { regularizePathContribution, generateSampledDirection, computeNDCDepth, handleRussianRoulette, DELTA_PDF } from '../PathTracerCore.js';
-import { evaluateSpecularDFG, baseFresnelParams } from '../MaterialProperties.js';
-import { fresnelDielectric } from '../Fresnel.js';
+import { evaluateSpecularDFG, baseFresnelParams, edgeTintOfMetal } from '../MaterialProperties.js';
+import { fresnelDielectric, fresnelSchlick, fresnelMetal } from '../Fresnel.js';
 import { sampleClearcoat, ClearcoatResult } from '../Clearcoat.js';
 import { refineDisplacedIntersection, DisplacementResult } from '../Displacement.js';
 import {
@@ -1865,6 +1865,8 @@ export function buildShadeKernel( params ) {
 					bf.f0, bf.f90, bf.eta, bf.F0m, material.metalness, vec3( 0.0 ), float( 0.0 ), bf.F0,
 					NoV, max( rawRough, float( 0.02 ) ),
 				) ).E_total );
+				if ( usesMetalEdgeTint( builder ) ) featCarry.mulAssign( mix( vec3( 1.0 ),
+					fresnelMetal( NoV, bf.F0m, edgeTintOfMetal( material ) ).div( max( fresnelSchlick( NoV, bf.F0m ), vec3( 1e-3 ) ) ), material.metalness ) );
 
 			} );
 

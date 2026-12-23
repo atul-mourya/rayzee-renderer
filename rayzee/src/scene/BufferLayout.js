@@ -213,8 +213,8 @@ export const MATERIAL_DATA_LAYOUT = {
 	// map index and scale; read only for a material with diffuse transmission or a coat
 	DIFFUSE_TRANSMISSION_MAP_INDEX: 132, DIFFUSE_TRANSMISSION_COLOR_MAP_INDEX: 133,
 	CLEARCOAT_NORMAL_MAP_INDEX: 134, CLEARCOAT_NORMAL_SCALE: 135,
-	// Slot 34: bumpDistance + the bump map's own width and height + relativeIOR; read only for a bump-mapped material,
-	// or a transmissive one while some material has a relative IOR
+	// Slot 34: bumpDistance + the bump map's own width and height + relativeIOR (0 | 1), plus METAL_EDGE_TINT when
+	// specularColor tints the metal's edge; read only for a bump-mapped material, or while some material uses either flag
 	BUMP_DISTANCE: 136, BUMP_MAP_WIDTH: 137, BUMP_MAP_HEIGHT: 138, RELATIVE_IOR: 139,
 
 	// ── Vec4 slot indices (GPU/TSL side) ─────────────────────────────
@@ -247,10 +247,13 @@ export const MATERIAL_DATA_LAYOUT = {
 		EXT_MAP_INDICES_B: 31, // sheenRoughness, iridescence, iridescenceThickness, specularIntensity map indices
 		EXT_MAP_INDICES_C: 32, // specularColor map index, diffuseTransmissionColor
 		EXT_MAP_INDICES_D: 33, // diffuseTransmission, diffuseTransmissionColor, clearcoatNormal map indices, clearcoatNormalScale
-		BUMP: 34, // bumpDistance, bump map width, height, relativeIOR
+		BUMP: 34, // bumpDistance, bump map width, height, relativeIOR + metal edge tint flag
 	},
 
 };
+
+// Added to the RELATIVE_IOR lane, whose own test is > 0.5.
+export const METAL_EDGE_TINT = 0.25;
 
 // glTF/three.js spell "no volume absorption" as attenuationDistance = Infinity, while the GPU
 // contract is `> 0 = on` (calculateBeerLawAbsorption). Every writer into ATTENUATION_DISTANCE

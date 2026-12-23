@@ -194,6 +194,8 @@ export class MaterialService {
 		ensureAndSet( threeMaterial, 'sheen', completeMaterial.sheen );
 		ensureAndSet( threeMaterial, 'sheenRoughness', completeMaterial.sheenRoughness );
 		ensureAndSet( threeMaterial, 'specularIntensity', completeMaterial.specularIntensity );
+		// The edge tint of the metal it replaces (an importer's), which would tint this one's.
+		ensureAndSet( threeMaterial, 'metalEdgeTint', completeMaterial.metalEdgeTint > 0 );
 		ensureAndSet( threeMaterial, 'clearcoat', completeMaterial.clearcoat );
 		ensureAndSet( threeMaterial, 'clearcoatRoughness', completeMaterial.clearcoatRoughness );
 

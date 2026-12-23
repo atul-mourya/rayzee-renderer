@@ -11,6 +11,7 @@
 import { MeshPhysicalMaterial, Color, DoubleSide } from 'three';
 import { namedScattering } from './PBRTScattering.js';
 import { dipoleReflectance, albedoForReflectance } from '../../../materials/Scattering.js';
+import { conductorReflectance, edgeTintOf, setMetalEdgeTint, EDGE_COSINE } from './MetalFresnel.js';
 import { rec709FromChromaticities } from '../../../color/WhiteBalance.js';
 import { approximated, param, NAMED_SPECTRUM } from './PBRTParser.js';
 import { uvKey } from './PBRTTextureBake.js';
@@ -22,6 +23,19 @@ const AU = [ 1, 0.7657, 0.3360 ], CU = [ 0.9553, 0.6376, 0.5382 ], AG = [ 0.9715
 const METAL_ALBEDO = {
 	au: AU, gold: AU, cu: CU, copper: CU, ag: AG, silver: AG, al: AL, aluminium: AL, aluminum: AL,
 	cuzn: [ 0.9096, 0.7783, 0.4228 ], mgo: [ 0.0720, 0.0731, 0.0749 ], tio2: [ 0.2322, 0.2446, 0.2727 ]
+};
+
+// Their edge tints: the same integral at 82° over Schlick's reflectance there (gold's before it is scaled to 1).
+const METAL_EDGE_TINT = {
+	au: [ 0.9741, 0.9992, 0.9727 ], cu: [ 0.9864, 0.9523, 0.9526 ], ag: [ 0.9854, 0.9890, 0.9998 ], al: [ 0.8798, 0.9082, 0.9341 ],
+	cuzn: [ 0.9520, 0.9787, 1.0208 ], mgo: [ 0.9538, 0.9534, 0.9529 ], tio2: [ 0.8195, 0.8076, 0.7814 ]
+};
+const METAL_NAMES = { gold: 'au', copper: 'cu', silver: 'ag', aluminium: 'al', aluminum: 'al' };
+const setNamedEdge = ( mat, metal ) => {
+
+	const tint = METAL_EDGE_TINT[ METAL_NAMES[ metal ] ?? metal ];
+	if ( tint ) setMetalEdgeTint( mat, tint );
+
 };
 
 const DEFAULT_METAL = [ 0.92, 0.92, 0.92 ];
@@ -777,7 +791,7 @@ const sampled = ( p ) => p?.type === 'spectrum' && typeof p.value[ 0 ] === 'numb
 // A conductor's colour: `reflectance`; else the metal table for a named eta or k — exact for one metal's pair, and
 // standing for that metal's eta and k alike when alone (another metal's, or a number, beside it is unused); else
 // normal-incidence Fresnel of a measured eta and k, copper's for one not given (under `prefix` for a coated
-// conductor). Neither given is copper.
+// conductor). Neither given is copper. Each but a textured reflectance brings its edge tint too, the same Fresnel at 82°.
 async function applyConductorColor( mat, params, ctx, prefix, applyAlbedo, setColor ) {
 
 	const refl = await resolveSpectrum( params, 'reflectance', ctx, null );
@@ -787,6 +801,13 @@ async function applyConductorColor( mat, params, ctx, prefix, applyAlbedo, setCo
 	if ( refl.rgb || refl.texture ) {
 
 		applyAlbedo( refl );
+		// pbrt's index for a plain reflectance: η 1, k 2 √( r / ( 1 − r ) ). A map's texels each have their own.
+		if ( refl.rgb && ! refl.texture ) setMetalEdgeTint( mat, refl.rgb.map( ( v ) => {
+
+			const r = Math.min( 0.9999, Math.max( 0, v ) );
+			return edgeTintOf( r, conductorReflectance( 1, 2 * Math.sqrt( r / ( 1 - r ) ), EDGE_COSINE ) );
+
+		} ) );
 
 	} else if ( isNamedSpectrum( etaP ) || isNamedSpectrum( kP ) ) {
 
@@ -797,10 +818,12 @@ async function applyConductorColor( mat, params, ctx, prefix, applyAlbedo, setCo
 
 			param( params, otherKey );
 			setColor( METAL_ALBEDO[ metal ] );
+			setNamedEdge( mat, metal );
 
 		} else {
 
 			setColor( ( await resolveSpectrum( params, key, ctx, DEFAULT_METAL ) ).rgb || DEFAULT_METAL );
+			if ( METAL_ALBEDO[ metal ] ) setNamedEdge( mat, metal );
 			if ( paired ) approximated( params, otherKey );
 
 		}
@@ -821,12 +844,10 @@ async function applyConductorColor( mat, params, ctx, prefix, applyAlbedo, setCo
 		};
 
 		const eta = await along( etaKey, COPPER_ETA ), k = await along( kKey, COPPER_K );
-		setColor( reflectanceRGB( ( lambda ) => {
-
-			const n = eta( lambda ), kk = k( lambda );
-			return ( ( n - 1 ) ** 2 + kk ** 2 ) / ( ( n + 1 ) ** 2 + kk ** 2 );
-
-		} ) );
+		const seenAt = ( cos ) => reflectanceRGB( ( lambda ) => conductorReflectance( eta( lambda ), k( lambda ), cos ) );
+		const f0 = seenAt( 1 ), f82 = seenAt( EDGE_COSINE );
+		setColor( f0 );
+		setMetalEdgeTint( mat, f0.map( ( v, i ) => edgeTintOf( v, f82[ i ] ) ) );
 
 	} else if ( etaP || kP ) {
 
@@ -841,12 +862,15 @@ async function applyConductorColor( mat, params, ctx, prefix, applyAlbedo, setCo
 		};
 
 		const eta = await measured( etaKey, COPPER_ETA ), k = await measured( kKey, COPPER_K );
-		const fr = ( n, kk ) => ( ( n - 1 ) ** 2 + kk ** 2 ) / ( ( n + 1 ) ** 2 + kk ** 2 );
-		setColor( [ fr( eta[ 0 ], k[ 0 ] ), fr( eta[ 1 ], k[ 1 ] ), fr( eta[ 2 ], k[ 2 ] ) ] );
+		const at = ( cos ) => eta.map( ( n, i ) => conductorReflectance( n, k[ i ], cos ) );
+		const f0 = at( 1 ), f82 = at( EDGE_COSINE );
+		setColor( f0 );
+		setMetalEdgeTint( mat, f0.map( ( v, i ) => edgeTintOf( v, f82[ i ] ) ) );
 
 	} else {
 
 		setColor( METAL_ALBEDO.cu );
+		setNamedEdge( mat, 'cu' );
 
 	}
 
@@ -938,6 +962,16 @@ export function mixMaterials( mat, matA, matB, t, baked = null ) {
 	// MeshPhysicalMaterial's own default is a full specular lobe, which pbrt's diffuse does not have.
 	const specular = ( m ) => m.userData.pbrtSurface?.specularIntensity ?? m.specularIntensity ?? 1;
 	mat.specularIntensity = lerp( specular( matA ), specular( matB ) );
+	// The edge tint of the metal in the mix, each side's by the metal it brings. A dielectric share is tinted with it:
+	// its reflectance head on is 4 %, so under 1 % of the light.
+	if ( matA.metalEdgeTint || matB.metalEdgeTint ) {
+
+		const metalA = surface( matA, 'metalness' ) * ( 1 - t ), metalB = surface( matB, 'metalness' ) * t;
+		const tintOf = ( m ) => ( m.metalEdgeTint ? m.specularColor : new Color( 1, 1, 1 ) );
+		if ( metalA + metalB > 0 ) setMetalEdgeTint( mat, new Color().lerpColors( tintOf( matA ), tintOf( matB ), metalB / ( metalA + metalB ) ).toArray() );
+
+	}
+
 	mat.ior = lerp( matA.ior ?? 1.5, matB.ior ?? 1.5 );
 	mat.transmission = lerp( matA.transmission ?? 0, matB.transmission ?? 0 );
 	mat.thickness = lerp( matA.thickness ?? 0, matB.thickness ?? 0 );

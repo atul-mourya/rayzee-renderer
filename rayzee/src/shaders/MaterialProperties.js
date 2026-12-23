@@ -255,6 +255,9 @@ export const dielectricInterfaceAlbedo = Fn( ( [ NoV, roughness, eta ] ) => {
 
 } );
 
+// A metal's edge tint: its specularColor where the material says so (metalEdgeTint, in relativeIOR's lane), else white.
+export const edgeTintOfMetal = ( material ) => select( material.relativeIOR.fract().greaterThan( 0.1 ), material.specularColor, vec3( 1.0 ) );
+
 // KHR_materials_specular: the dielectric keeps specularColor off its grazing reflectance, and
 // specularIntensity scales both ends, so 0 removes the dielectric reflection entirely. Metals ignore it (spec).
 export const baseFresnelParams = Fn( ( [ material, color ] ) => {
