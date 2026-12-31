@@ -2,6 +2,7 @@ import { Vector3, Quaternion } from 'three';
 import { convertLinearTriple } from '../color/WorkingMatrix.js';
 import { blackbodyToLinearRGB } from '../color/WhiteBalance.js';
 import { LIGHT_FLOATS } from '../pathtracer/UniformManager.js';
+import { areaLightScale } from './AreaLightScale.js';
 import { createLogger } from '../Logger.js';
 
 const log = createLogger( 'lights' );
@@ -167,9 +168,9 @@ export class LightSerializer {
 
 		const position = light.getWorldPosition( new Vector3() );
 		const worldQuaternion = light.getWorldQuaternion( new Quaternion() );
-		const worldScale = light.getWorldScale( new Vector3() );
-		const width = light.width * worldScale.x * 0.5;
-		const height = light.height * worldScale.y * 0.5;
+		const [ scaleX, scaleY ] = areaLightScale( light );
+		const width = light.width * scaleX * 0.5;
+		const height = light.height * scaleY * 0.5;
 
 		let u = new Vector3( width, 0, 0 ).applyQuaternion( worldQuaternion );
 		let v = new Vector3( 0, - height, 0 ).applyQuaternion( worldQuaternion );

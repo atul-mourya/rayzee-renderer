@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { DirectionalLight, Group, PointLight, RectAreaLight, Scene, SpotLight } from 'three';
+import { DirectionalLight, Group, PointLight, RectAreaLight, Scene, SpotLight, Vector3 } from 'three';
 import { LightSerializer } from '@/core/lights/LightSerializer.js';
 import { Logger } from '@/core/Logger.js';
 
@@ -481,6 +481,28 @@ describe( 'LightSerializer with three.js lights', () => {
 		}
 
 		expect( [ serializer.directionalLightCache, serializer.areaLightCache, serializer.pointLightCache, serializer.spotLightCache ].map( c => c.length ) ).toEqual( [ 0, 0, 0, 0 ] );
+
+	} );
+
+	it( 'lights the side an area light faces, also under a mirrored node', () => {
+
+		const faces = ( scale ) => {
+
+			const light = new RectAreaLight( 0xffffff, 1, 2, 3 );
+			const node = new Group();
+			node.scale.set( ...scale );
+			node.add( light );
+			const serializer = new LightSerializer();
+			serializer.addRectAreaLight( light );
+			const d = serializer.areaLightCache[ 0 ].data;
+			return new Vector3( d[ 3 ], d[ 4 ], d[ 5 ] ).cross( new Vector3( d[ 6 ], d[ 7 ], d[ 8 ] ) ).normalize().toArray().map( ( v ) => Math.round( v ) + 0 );
+
+		};
+
+		expect( faces( [ 1, 1, 1 ] ) ).toEqual( [ 0, 0, - 1 ] );
+		expect( faces( [ - 1, 1, 1 ] ) ).toEqual( [ 0, 0, - 1 ] );
+		expect( faces( [ 1, - 1, 1 ] ) ).toEqual( [ 0, 0, - 1 ] );
+		expect( faces( [ 1, 1, - 1 ] ) ).toEqual( [ 0, 0, 1 ] );
 
 	} );
 

@@ -17,6 +17,7 @@ import { getPlatform, hasImageDecoder, timeSlicer, withHostWorker } from '../Pla
 import { loadPlatformImage, platformImagesPlugin, missingImageDecoderPlugin, browserImagesPlugin } from './PlatformImageLoader.js';
 import { diffuseTransmissionPlugin } from './GLTFDiffuseTransmission.js';
 import { areaLightsPlugin, LUMENS_PER_WATT } from './GLTFAreaLights.js';
+import { areaLightScale } from '../lights/AreaLightScale.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from './GLTFAnimationPointer.js';
 import { decodersOnDemand, glbInPlace } from './GLTFDecoders.js';
 import { extractSceneMetadata, withSceneAspect } from './SceneMetadata.js';
@@ -240,9 +241,8 @@ function areaLightPowerFactor( node, width, height, userData ) {
 	if ( ! ( userData.normalize ?? true ) ) return Math.PI;
 
 	const shapeFactor = userData.shape === 'ellipse' || userData.shape === 'disk' ? Math.PI / 4 : 1;
-	const scale = node.getWorldScale( new Vector3() );
-	// abs: a mirrored ancestor decomposes negative; the serializer takes the area as |u × v|.
-	const factor = Math.PI * shapeFactor * Math.abs( width * scale.x * height * scale.y );
+	const [ scaleX, scaleY ] = areaLightScale( node );
+	const factor = Math.PI * shapeFactor * Math.abs( width * scaleX * height * scaleY );
 	return Number.isFinite( factor ) ? factor : Math.PI;
 
 }

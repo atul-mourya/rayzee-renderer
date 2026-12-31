@@ -3,6 +3,7 @@ import {
 	Object3D, MathUtils, Vector3
 } from 'three';
 import { toPortable, fromPortable } from '../Portable.js';
+import { areaLightScale } from './AreaLightScale.js';
 
 // Set on lights a host added, which live in the light scene alone: a rebuild re-transfers the
 // model's lights and keeps these.
@@ -18,7 +19,7 @@ function placeCopy( source, copy, base ) {
 	source.getWorldPosition( copy.position );
 	source.getWorldQuaternion( copy.quaternion );
 	source.getWorldScale( copy.scale );
-	const scale = [ copy.scale.x, copy.scale.y ];
+	const scale = copy.isRectAreaLight ? areaLightScale( source ) : [ copy.scale.x, copy.scale.y ];
 
 	if ( copy.isRectAreaLight ) {
 

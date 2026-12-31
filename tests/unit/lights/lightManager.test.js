@@ -357,6 +357,26 @@ describe( 'LightManager in a three.js scene', () => {
 
 	} );
 
+	it( 'keeps an area light\'s size positive when a mirrored node holds it', () => {
+
+		const { scene, manager } = setup();
+		const model = new Scene();
+		const mirror = new Group();
+		mirror.scale.set( - 2, 1, 1 );
+		const panel = new RectAreaLight( 0xffffff, 5, 1, 3 );
+		mirror.add( panel );
+		model.add( mirror );
+
+		manager.transferSceneLights( model );
+		const [ copy ] = lightsOf( scene );
+		expect( [ copy.width, copy.height ] ).toEqual( [ 2, 3 ] );
+
+		mirror.scale.x = - 4;
+		manager.followSources( [ panel ] );
+		expect( [ copy.width, copy.height ] ).toEqual( [ 4, 3 ] );
+
+	} );
+
 	it( 'moves the copies of lights an animation moved, and their targets, and nothing else', () => {
 
 		const { scene, tracer, manager } = setup();
