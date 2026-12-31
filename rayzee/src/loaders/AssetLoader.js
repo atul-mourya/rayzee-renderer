@@ -16,6 +16,7 @@ import { splitBySurface } from '../scene/MeshPose.js';
 import { getPlatform, hasImageDecoder, timeSlicer, withHostWorker } from '../Platform.js';
 import { loadPlatformImage, platformImagesPlugin, missingImageDecoderPlugin, browserImagesPlugin } from './PlatformImageLoader.js';
 import { diffuseTransmissionPlugin } from './GLTFDiffuseTransmission.js';
+import { areaLightsPlugin, LUMENS_PER_WATT } from './GLTFAreaLights.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from './GLTFAnimationPointer.js';
 import { decodersOnDemand, glbInPlace } from './GLTFDecoders.js';
 import { extractSceneMetadata, withSceneAspect } from './SceneMetadata.js';
@@ -232,9 +233,6 @@ export const cameraClipPlugin = {
 
 	},
 };
-
-// Luminous efficacy glTF, three.js and Blender's exporter all assume (PBR_WATTS_TO_LUMENS).
-const LUMENS_PER_WATT = 683;
 
 // three.js nits → the engine's radiant power, inverting areaLightRadiance.
 function areaLightPowerFactor( node, width, height, userData ) {
@@ -1032,6 +1030,7 @@ export class AssetLoader extends EventDispatcher {
 		else if ( typeof createImageBitmap === 'function' ) loader.register( ( parser ) => browserImagesPlugin( parser, onImageFailure ) );
 		else if ( ! hasImageDecoder() ) loader.register( ( parser ) => missingImageDecoderPlugin( parser, onImageFailure ) );
 		loader.register( ( parser ) => diffuseTransmissionPlugin( parser ) );
+		loader.register( ( parser ) => areaLightsPlugin( parser ) );
 		loader.register( ( parser ) => animationPointerPlugin( parser ) );
 		loader.register( ( parser ) => nodeVisibilityPlugin( parser ) );
 		loader.register( () => cameraClipPlugin );
