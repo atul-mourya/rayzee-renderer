@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { PerspectiveCamera, Scene, Vector3 } from 'three';
+import { Euler, PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three';
 import { AREA_LIGHTS_EXTENSION, LUMENS_PER_WATT } from '@/core/loaders/GLTFAreaLights.js';
 import { AssetLoader } from '@/core/loaders/AssetLoader.js';
 import { ENGINE_DEFAULTS } from '@/core/EngineDefaults.js';
@@ -8,7 +8,7 @@ import { LightSerializer } from '@/core/lights/LightSerializer.js';
 
 const stubControls = () => ( { target: new Vector3(), maxDistance: 0, saveState() {}, update() {} } );
 
-async function load( definition, node = {}, punctual = null, { mesh = false, strict = false } = {} ) {
+async function load( definition, node = {}, punctual = null, { mesh = false, strict = false, tweak = () => {} } = {} ) {
 
 	const json = {
 		asset: { version: '2.0' },
@@ -40,21 +40,25 @@ async function load( definition, node = {}, punctual = null, { mesh = false, str
 
 	}
 
+	tweak( json );
 	const issues = new IssueLog( { strict } );
 	const assets = new AssetLoader( new Scene(), new PerspectiveCamera(), stubControls(), { issues, areaLightIntensityScale: () => ENGINE_DEFAULTS.areaLightIntensityScale } );
 	const { scene } = await ( await assets.createGLTFLoader() ).parseAsync( JSON.stringify( json ), '' );
 	assets.processModelObjects( scene );
 	const lights = scene.getObjectsByProperty( 'isRectAreaLight', true );
-	return { lights, light: lights[ 0 ], bulb: scene.getObjectByProperty( 'isPointLight', true ), issues: issues.list };
+	return { scene, lights, light: lights[ 0 ], bulb: scene.getObjectByProperty( 'isPointLight', true ), issues: issues.list };
 
 }
 
+// `power`: the watts it gives, as areaLightRadiance (LightsSampling.js) makes them.
 const serialized = ( light ) => {
 
 	const serializer = new LightSerializer();
 	serializer.addRectAreaLight( light );
-	const [ , , , ux, uy, uz, vx, vy, vz, r, g, b, power, normalize, spread, shape ] = serializer.areaLightCache[ 0 ].data;
-	return { width: 2 * Math.hypot( ux, uy, uz ), height: 2 * Math.hypot( vx, vy, vz ), color: [ r, g, b ], power, normalize, spread, shape };
+	const [ , , , ux, uy, uz, vx, vy, vz, r, g, b, intensity, normalize, spread, shape ] = serializer.areaLightCache[ 0 ].data;
+	const width = 2 * Math.hypot( ux, uy, uz ), height = 2 * Math.hypot( vx, vy, vz );
+	const area = width * height * ( shape ? Math.PI / 4 : 1 );
+	return { width, height, color: [ r, g, b ], power: normalize ? intensity : intensity * area, spread, shape };
 
 };
 
@@ -160,6 +164,63 @@ describe( 'EXT_lights_area', () => {
 
 	} );
 
+	it( 'keeps its nits at any size, and whatever else the extras hold', async () => {
+
+		for ( const mesh of [ false, true ] ) {
+
+			const extras = { exposure: 2, useTemperature: true, temperature: 2000, normalize: true, note: 'kept' };
+			const { scene, light } = await load( {}, { extras }, null, { mesh } );
+			const holder = scene.children[ 0 ];
+			expect( holder.userData.note ).toBe( 'kept' );
+
+			for ( const scale of [ 1, 2 ] ) {
+
+				holder.scale.setScalar( scale );
+				const { width, height, power, color } = serialized( light );
+				expect( power * LUMENS_PER_WATT / ( Math.PI * width * height ) ).toBeCloseTo( 1000, 5 );
+				expect( color ).toEqual( [ 1, 1, 1 ] );
+
+			}
+
+		}
+
+	} );
+
+	it( 'keeps its shape and spread in every scene that shares its node', async () => {
+
+		for ( const shown of [ 0, 1 ] ) {
+
+			const tweak = ( json ) => Object.assign( json, { scenes: [ { nodes: [ 0 ] }, { nodes: [ 0 ] } ], scene: shown } );
+			const { light } = await load( { type: 'disk', extras: { spread: 1 } }, { extras: { shape: 'dome' } }, null, { tweak } );
+			expect( serialized( light ) ).toMatchObject( { shape: 1, spread: 1 } );
+
+		}
+
+	} );
+
+	it( 'aims as a spot light on the same node does, mirrored or not', async () => {
+
+		const turn = { rotation: new Quaternion().setFromEuler( new Euler( 0.5, 0.4, 0.3 ) ).toArray() };
+		for ( const scale of [[ 1, 1, 1 ], [ - 1, 1, 1 ], [ 1, 1, - 1 ], [ - 1, - 1, - 1 ]] ) for ( const [ own, parent ] of [[ { scale }, {} ], [ {}, { scale } ]] ) {
+
+			const tweak = ( json ) => {
+
+				Object.assign( json.nodes[ 1 ], turn, own );
+				json.nodes.push( { children: [ 0, 1 ], ...parent } );
+				json.scenes[ 0 ].nodes = [ 2 ];
+
+			};
+
+			const { scene, light } = await load( {}, { ...turn, ...own }, { type: 'spot', spot: {} }, { tweak } );
+			scene.updateMatrixWorld( true );
+			const spot = scene.getObjectByProperty( 'isSpotLight', true );
+			const aim = spot.target.getWorldPosition( new Vector3() ).sub( spot.getWorldPosition( new Vector3() ) ).normalize();
+			expect( aim.distanceTo( new Vector3( ...facing( light ) ) ) ).toBeLessThan( 1e-6 );
+
+		}
+
+	} );
+
 	it( 'keeps its size and aim on a flattened node, and gives no light at a scale of zero', async () => {
 
 		const down = [ - Math.SQRT1_2, 0, 0, Math.SQRT1_2 ];
@@ -187,6 +248,21 @@ describe( 'EXT_lights_area', () => {
 			expect( issues ).toEqual( [] );
 
 		}
+
+	} );
+
+	it( 'keeps a placeholder\'s own light when a node under it has an area light', async () => {
+
+		const extras = { type: 'RectAreaLight', name: 'ceilingLight', color: [ 1, 1, 1 ], intensity: 1, width: 3, height: 3 };
+		const tweak = ( json ) => {
+
+			json.nodes.push( { name: 'RectAreaLightPlaceholder_1', extras, children: [ 0 ] } );
+			json.scenes[ 0 ].nodes = [ 1 ];
+
+		};
+
+		const { lights } = await load( { size: 1 }, {}, null, { tweak } );
+		expect( lights.map( ( light ) => light.width ).sort() ).toEqual( [ 1, 3 ] );
 
 	} );
 

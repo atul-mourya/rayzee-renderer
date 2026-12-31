@@ -15,8 +15,6 @@ const TYPES = [ 'rect', 'disk' ];
  */
 export function areaLightsPlugin( parser, onSkipped = () => {} ) {
 
-	const made = [];
-
 	return {
 
 		name: AREA_LIGHTS_EXTENSION,
@@ -40,22 +38,29 @@ export function areaLightsPlugin( parser, onSkipped = () => {} ) {
 
 			const light = new RectAreaLight( new Color().setRGB( ...color, LinearSRGBColorSpace ), intensity / LUMENS_PER_WATT, type === 'rect' ? size * ( rect?.aspect ?? 1 ) : size, size );
 			light.name = parser.createUniqueName( name || `area_light_${index}` );
-			light.userData.__gltfAreaLight = true;
-			made.push( { light, type, extras: { ...definition.extras, ...node.extras } } );
+			// All the engine reads of an area light, so no other extra changes it. Nits are per area: not normalized.
+			const { shape, spread } = { ...definition.extras, ...node.extras };
+			const settings = {
+				normalize: false, exposure: 0, useTemperature: false,
+				shape: shape === 'ellipse' ? 'ellipse' : type === 'disk' ? 'disk' : 'rectangle',
+				spread: Number.isFinite( spread ) ? spread : Math.PI,
+			};
+			light.userData.__gltfAreaLight = settings;
+			// Marks the node too, which is the light when it holds nothing else and a group otherwise.
+			node.extras = { ...node.extras, __gltfAreaLight: settings };
 			return Promise.resolve( light );
 
 		},
 
-		// What the extension has no field for, from the extras of the light or, over them, of the node. Here, as three.js
-		// copies all of a node's extras onto a light alone on it.
-		afterRoot() {
+		// Here, as three.js has by now copied a node's extras onto a light alone on it, and that light for each further
+		// scene that shares it.
+		afterRoot( { scenes } ) {
 
-			for ( const { light, type, extras } of made ) {
+			for ( const scene of scenes ) scene.traverse( ( object ) => {
 
-				light.userData.shape = extras.shape === 'ellipse' ? 'ellipse' : type === 'disk' ? 'disk' : 'rectangle';
-				if ( Number.isFinite( extras.spread ) ) light.userData.spread = extras.spread;
+				if ( object.isRectAreaLight ) Object.assign( object.userData, object.userData.__gltfAreaLight );
 
-			}
+			} );
 
 		},
 

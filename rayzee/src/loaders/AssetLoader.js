@@ -1472,8 +1472,7 @@ export class AssetLoader extends EventDispatcher {
 			}
 
 			// A placeholder that also has EXT_lights_area is that light already, or holds it.
-			const placeholder = object.name.startsWith( 'RectAreaLightPlaceholder' )
-				&& ! [ object, ...object.children ].some( ( o ) => o.userData.__gltfAreaLight );
+			const placeholder = object.name.startsWith( 'RectAreaLightPlaceholder' ) && ! userData.__gltfAreaLight;
 			if ( placeholder && ! ( userData.name && userData.type === 'RectAreaLight' )
 				&& ! object.parent?.name?.startsWith( 'RectAreaLightPlaceholder' ) ) skippedPlaceholders.push( object.name );
 
