@@ -146,6 +146,20 @@ describe( 'EXT_lights_area', () => {
 
 	} );
 
+	it( 'reads no shape but an ellipse from the extras, alone on its node or not', async () => {
+
+		for ( const mesh of [ false, true ] ) {
+
+			const disk = await load( { type: 'disk' }, { extras: { shape: 'dome', spread: 'wide' } }, null, { mesh } );
+			expect( serialized( disk.light ) ).toMatchObject( { shape: 1, spread: Math.PI } );
+			expect( serialized( disk.light ).power * LUMENS_PER_WATT ).toBeCloseTo( 1000 * Math.PI * Math.PI / 4, 6 );
+			const rect = await load( {}, { extras: { shape: 'disk' } }, null, { mesh } );
+			expect( serialized( rect.light ).shape ).toBe( 0 );
+
+		}
+
+	} );
+
 	it( 'keeps its size and aim on a flattened node, and gives no light at a scale of zero', async () => {
 
 		const down = [ - Math.SQRT1_2, 0, 0, Math.SQRT1_2 ];

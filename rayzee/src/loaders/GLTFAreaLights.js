@@ -7,9 +7,6 @@ export const LUMENS_PER_WATT = 683;
 
 const TYPES = [ 'rect', 'disk' ];
 
-// What the extension has no field for, read from the extras of the light or, over them, of the node.
-const EXTRAS = [ 'shape', 'spread' ];
-
 /**
  * A GLTFLoader plugin for EXT_lights_area (a draft: KhronosGroup/glTF#2525), which three.js does not read: `rect` and
  * `disk` lights in nits. The nits become the radiance AssetLoader converts to power through the light's world area,
@@ -17,6 +14,8 @@ const EXTRAS = [ 'shape', 'spread' ];
  * @param {Function} [onSkipped] - called with ( message, detail ) for a light the file asks for that cannot be made
  */
 export function areaLightsPlugin( parser, onSkipped = () => {} ) {
+
+	const made = [];
 
 	return {
 
@@ -42,10 +41,21 @@ export function areaLightsPlugin( parser, onSkipped = () => {} ) {
 			const light = new RectAreaLight( new Color().setRGB( ...color, LinearSRGBColorSpace ), intensity / LUMENS_PER_WATT, type === 'rect' ? size * ( rect?.aspect ?? 1 ) : size, size );
 			light.name = parser.createUniqueName( name || `area_light_${index}` );
 			light.userData.__gltfAreaLight = true;
-			if ( type === 'disk' ) light.userData.shape = 'disk';
-			const extras = { ...definition.extras, ...node.extras };
-			for ( const key of EXTRAS ) if ( extras[ key ] !== undefined ) light.userData[ key ] = extras[ key ];
+			made.push( { light, type, extras: { ...definition.extras, ...node.extras } } );
 			return Promise.resolve( light );
+
+		},
+
+		// What the extension has no field for, from the extras of the light or, over them, of the node. Here, as three.js
+		// copies all of a node's extras onto a light alone on it.
+		afterRoot() {
+
+			for ( const { light, type, extras } of made ) {
+
+				light.userData.shape = extras.shape === 'ellipse' ? 'ellipse' : type === 'disk' ? 'disk' : 'rectangle';
+				if ( Number.isFinite( extras.spread ) ) light.userData.spread = extras.spread;
+
+			}
 
 		},
 
