@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Scene, Vector3 } from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { AREA_LIGHTS_EXTENSION, areaLightsPlugin, LUMENS_PER_WATT } from '@/core/loaders/GLTFAreaLights.js';
+import { AREA_LIGHTS_EXTENSION, LUMENS_PER_WATT } from '@/core/loaders/GLTFAreaLights.js';
 import { AssetLoader } from '@/core/loaders/AssetLoader.js';
 import { ENGINE_DEFAULTS } from '@/core/EngineDefaults.js';
+import { IssueLog } from '@/core/EngineIssues.js';
 import { LightSerializer } from '@/core/lights/LightSerializer.js';
 
 const stubControls = () => ( { target: new Vector3(), maxDistance: 0, saveState() {}, update() {} } );
 
-async function load( definition, node = {}, punctual = null ) {
+async function load( definition, node = {}, punctual = null, { mesh = false, strict = false } = {} ) {
 
 	const json = {
 		asset: { version: '2.0' },
@@ -27,10 +27,25 @@ async function load( definition, node = {}, punctual = null ) {
 
 	}
 
-	const { scene } = await new GLTFLoader().register( areaLightsPlugin ).parseAsync( JSON.stringify( json ), '' );
-	new AssetLoader( new Scene(), new PerspectiveCamera(), stubControls(), { areaLightIntensityScale: () => ENGINE_DEFAULTS.areaLightIntensityScale } )
-		.processModelObjects( scene );
-	return { light: scene.getObjectByProperty( 'isRectAreaLight', true ), bulb: scene.getObjectByProperty( 'isPointLight', true ) };
+	if ( mesh ) {
+
+		const uri = `data:application/octet-stream;base64,${Buffer.from( new Float32Array( [ 0, 0, 0, 1, 0, 0, 0, 1, 0 ] ).buffer ).toString( 'base64' )}`;
+		Object.assign( json, {
+			buffers: [ { byteLength: 36, uri } ],
+			bufferViews: [ { buffer: 0, byteLength: 36 } ],
+			accessors: [ { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [ 0, 0, 0 ], max: [ 1, 1, 0 ] } ],
+			meshes: [ { primitives: [ { attributes: { POSITION: 0 } } ] } ],
+		} );
+		json.nodes[ 0 ].mesh = 0;
+
+	}
+
+	const issues = new IssueLog( { strict } );
+	const assets = new AssetLoader( new Scene(), new PerspectiveCamera(), stubControls(), { issues, areaLightIntensityScale: () => ENGINE_DEFAULTS.areaLightIntensityScale } );
+	const { scene } = await ( await assets.createGLTFLoader() ).parseAsync( JSON.stringify( json ), '' );
+	assets.processModelObjects( scene );
+	const lights = scene.getObjectsByProperty( 'isRectAreaLight', true );
+	return { lights, light: lights[ 0 ], bulb: scene.getObjectByProperty( 'isPointLight', true ), issues: issues.list };
 
 }
 
@@ -67,6 +82,19 @@ describe( 'EXT_lights_area', () => {
 
 	} );
 
+	it( 'grows evenly by the largest component of an uneven or mirrored scale', async () => {
+
+		for ( const scale of [[ 2, 1, 1 ], [ 1, 1, 2 ], [ - 2, 1, 1 ]] ) {
+
+			const { light } = await load( { type: 'rect', intensity: 1000, size: 1, rect: { aspect: 1.5 } }, { scale } );
+			const { width, height, power } = serialized( light );
+			expect( [ width, height ] ).toEqual( [ expect.closeTo( 3, 6 ), expect.closeTo( 2, 6 ) ] );
+			expect( power * LUMENS_PER_WATT ).toBeCloseTo( 1000 * Math.PI * 6, 5 );
+
+		}
+
+	} );
+
 	it( 'reads a disk by its diameter', async () => {
 
 		const { light } = await load( { type: 'disk', intensity: 1000, size: 0.6 } );
@@ -98,10 +126,42 @@ describe( 'EXT_lights_area', () => {
 
 	} );
 
-	it( 'makes no light for an index the file does not define', async () => {
+	it( 'keeps spread and shape when the node holds a mesh too, and reads them from the light', async () => {
 
-		const { light } = await load( undefined );
-		expect( light ).toBeUndefined();
+		const beside = await load( {}, { extras: { spread: 1, shape: 'ellipse' } }, null, { mesh: true } );
+		expect( beside.light.parent.children ).toHaveLength( 2 );
+		expect( serialized( beside.light ) ).toMatchObject( { spread: 1, shape: 1 } );
+
+		const { light } = await load( { extras: { spread: 1, shape: 'ellipse' } }, { extras: { spread: 2 } } );
+		expect( serialized( light ) ).toMatchObject( { spread: 2, shape: 1 } );
+
+	} );
+
+	it( 'makes one light of a node that is a RectAreaLightPlaceholder too', async () => {
+
+		const definition = { intensity: 1000, size: 1 };
+		const extras = { type: 'RectAreaLight', name: 'ceilingLight', color: [ 1, 1, 1 ], intensity: 1000 / LUMENS_PER_WATT, width: 1, height: 1 };
+		for ( const [ node, options ] of [[ { extras } ], [ { extras }, { mesh: true } ], [ {} ]] ) {
+
+			const { lights, issues } = await load( definition, { name: 'RectAreaLightPlaceholder_1', ...node }, null, options );
+			expect( lights ).toHaveLength( 1 );
+			expect( serialized( lights[ 0 ] ).power * LUMENS_PER_WATT ).toBeCloseTo( 1000 * Math.PI, 6 );
+			expect( issues ).toEqual( [] );
+
+		}
+
+	} );
+
+	it( 'records a light the file does not define or whose type it does not know, and makes none', async () => {
+
+		for ( const [ definition, type ] of [[ undefined, undefined ], [ { type: 'sphere' }, 'sphere' ]] ) {
+
+			const { light, issues } = await load( definition );
+			expect( light ).toBeUndefined();
+			expect( issues ).toEqual( [ expect.objectContaining( { code: 'light.area_skipped', detail: { node: 'panel', light: 0, type } } ) ] );
+			await expect( load( definition, {}, null, { strict: true } ) ).rejects.toMatchObject( { name: 'EngineIssueError', code: 'light.area_skipped' } );
+
+		}
 
 	} );
 

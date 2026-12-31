@@ -1030,7 +1030,7 @@ export class AssetLoader extends EventDispatcher {
 		else if ( typeof createImageBitmap === 'function' ) loader.register( ( parser ) => browserImagesPlugin( parser, onImageFailure ) );
 		else if ( ! hasImageDecoder() ) loader.register( ( parser ) => missingImageDecoderPlugin( parser, onImageFailure ) );
 		loader.register( ( parser ) => diffuseTransmissionPlugin( parser ) );
-		loader.register( ( parser ) => areaLightsPlugin( parser ) );
+		loader.register( ( parser ) => areaLightsPlugin( parser, ( message, detail ) => this._issues?.record( ISSUE_CODES.LIGHT_AREA_SKIPPED, message, detail ) ) );
 		loader.register( ( parser ) => animationPointerPlugin( parser ) );
 		loader.register( ( parser ) => nodeVisibilityPlugin( parser ) );
 		loader.register( () => cameraClipPlugin );
@@ -1469,7 +1469,9 @@ export class AssetLoader extends EventDispatcher {
 
 			}
 
-			const placeholder = object.name.startsWith( 'RectAreaLightPlaceholder' );
+			// A placeholder that also has EXT_lights_area is that light already, or holds it.
+			const placeholder = object.name.startsWith( 'RectAreaLightPlaceholder' )
+				&& ! [ object, ...object.children ].some( ( o ) => o.userData.__gltfAreaLight );
 			if ( placeholder && ! ( userData.name && userData.type === 'RectAreaLight' )
 				&& ! object.parent?.name?.startsWith( 'RectAreaLightPlaceholder' ) ) skippedPlaceholders.push( object.name );
 

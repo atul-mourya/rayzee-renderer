@@ -187,7 +187,7 @@ function lightObjects( parser, scenes ) {
 	const lights = new Map();
 	for ( const scene of scenes ) scene?.traverse( ( object ) => {
 
-		if ( ! object.isLight ) return;
+		if ( ! object.isLight || object.isRectAreaLight ) return; // an EXT_lights_area light can share the node
 		// A node with a light alone is the light; with a mesh too, a group holding it.
 		const node = json.nodes?.[ associations.get( object )?.nodes ?? associations.get( object.parent )?.nodes ];
 		const index = node?.extensions?.KHR_lights_punctual?.light;

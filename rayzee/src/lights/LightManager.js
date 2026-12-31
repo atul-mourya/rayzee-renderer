@@ -26,6 +26,7 @@ function placeCopy( source, copy, base ) {
 		copy.width = base[ 0 ] * scale[ 0 ];
 		copy.height = base[ 1 ] * scale[ 1 ];
 		copy.scale.set( 1, 1, 1 );
+		delete copy.userData.__gltfAreaLight; // its scale from here on is a host's edit, each side its own
 
 	}
 
