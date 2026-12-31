@@ -1,4 +1,4 @@
-import { Vector3, Quaternion } from 'three';
+import { Vector3 } from 'three';
 import { convertLinearTriple } from '../color/WorkingMatrix.js';
 import { blackbodyToLinearRGB } from '../color/WhiteBalance.js';
 import { LIGHT_FLOATS } from '../pathtracer/UniformManager.js';

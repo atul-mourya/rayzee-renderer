@@ -460,17 +460,23 @@ describe( 'TransformManager', () => {
 
 		} );
 
-		it( 'keeps an area light\'s size positive when a handle is dragged through zero', () => {
+		it( 'never turns an area light round when a handle is dragged through zero', () => {
 
-			const panel = new RectAreaLight( 0xffffff, 1, 1, 2 );
-			tm.attach( panel );
-			tm.controls.mode = 'scale';
-			panel.scale.set( - 2, - 1.5, 1 );
+			for ( const [ scale, size ] of [[[ - 2, - 1.5, 1 ], [ 2, 3 ]], [[ 1, 1, - 1 ], [ 1, 2 ]], [[ - 1, - 1, - 1 ], [ 1, 2 ]]] ) {
 
-			drag( panel, new Vector3() );
+				const panel = new RectAreaLight( 0xffffff, 1, 1, 2 );
+				tm.attach( panel );
+				tm.controls.mode = 'scale';
+				panel.scale.set( ...scale );
+				const shown = [];
+				app.lightManager.updateLights = () => shown.push( panel.scale.toArray() );
 
-			expect( [ panel.width, panel.height ] ).toEqual( [ 2, 3 ] );
-			expect( panel.scale.toArray() ).toEqual( [ 1, 1, 1 ] );
+				drag( panel, new Vector3() );
+
+				expect( shown ).toEqual( [ scale.map( Math.abs ), [ 1, 1, 1 ]] );
+				expect( [ panel.width, panel.height ] ).toEqual( size );
+
+			}
 
 		} );
 

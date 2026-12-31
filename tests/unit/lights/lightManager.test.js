@@ -437,6 +437,53 @@ describe( 'LightManager in a three.js scene', () => {
 
 	} );
 
+	it( 'grows an area light back from zero after a session restores it there, or at the size a host set there', () => {
+
+		for ( const [ saved, restoredAt ] of [[ 0, 0 ], [ 0, 1 ], [ 1, 0 ]] ) for ( const width of [ undefined, 4 ] ) {
+
+			const { manager } = setup();
+			const model = new Scene();
+			const panel = new RectAreaLight( 0xffffff, 5, 1, 3 );
+			model.add( panel );
+			panel.scale.setScalar( saved );
+			manager.transferSceneLights( model );
+			const records = manager.serialize();
+			panel.scale.setScalar( restoredAt );
+			manager.transferSceneLights( model );
+
+			const [ copy ] = manager.restore( records );
+			panel.scale.setScalar( 0 );
+			manager.followSources( [ panel ] );
+			if ( width ) copy.width = width;
+			panel.scale.setScalar( 1 );
+			manager.followSources( [ panel ] );
+			expect( [ copy.width, copy.height ] ).toEqual( [ width ?? 1, 3 ] );
+
+		}
+
+	} );
+
+	it( 'aims a flattened area light as an unflattened one, under a mirrored parent too', () => {
+
+		const aim = ( mirror, z ) => {
+
+			const { scene, manager } = setup();
+			const model = new Scene();
+			const parent = new Group();
+			parent.scale.set( ...mirror );
+			const panel = new RectAreaLight( 0xffffff, 5, 1, 1 );
+			panel.rotation.set( 0.3, 0.8, 0.2 );
+			panel.scale.set( 2, 2, z );
+			model.add( parent.add( panel ) );
+			manager.transferSceneLights( model );
+			return lightsOf( scene )[ 0 ].quaternion;
+
+		};
+
+		for ( const mirror of [[ 1, 1, 1 ], [ - 1, 1, 1 ], [ 1, 1, - 1 ], [ - 1, - 1, - 1 ]] ) expect( aim( mirror, 0 ).angleTo( aim( mirror, 1 ) ) ).toBeCloseTo( 0, 6 );
+
+	} );
+
 	it( 'aims an area light by its nodes under a flattened one', () => {
 
 		const { scene, manager } = setup();

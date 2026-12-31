@@ -1,6 +1,6 @@
 import {
 	EventDispatcher, DirectionalLight, PointLight, SpotLight, RectAreaLight,
-	Object3D, MathUtils, Quaternion, Vector3
+	Object3D, MathUtils, Matrix4, Quaternion, Vector3
 } from 'three';
 import { toPortable, fromPortable } from '../Portable.js';
 
@@ -27,14 +27,21 @@ export function areaLightScale( light ) {
 
 }
 
-// three.js finds no rotation in a flattened matrix (a zero scale), so there it is taken from the nodes. Rounding can leave
-// such a matrix a determinant just off 0.
+// three.js finds no rotation in a flattened matrix (a zero scale), so there it is taken from the nodes' rotations and
+// mirrorings. Rounding can leave such a matrix a determinant just off 0.
 export function areaLightRotation( light ) {
 
 	const [ x, y, z ] = axisLengths( light );
 	if ( Math.abs( light.matrixWorld.determinant() ) > 1e-9 * x * y * z ) return light.getWorldQuaternion( new Quaternion() );
-	const rotation = light.quaternion.clone();
-	for ( let node = light.parent; node; node = node.parent ) rotation.premultiply( node.quaternion );
+	const matrix = new Matrix4(), rotation = new Quaternion(), origin = new Vector3();
+	for ( let node = light; node; node = node.parent ) {
+
+		const mirror = new Vector3( ...node.scale.toArray().map( ( s ) => Math.sign( s ) || 1 ) );
+		matrix.premultiply( new Matrix4().compose( origin, node.quaternion, mirror ) );
+
+	}
+
+	matrix.decompose( origin, rotation, new Vector3() );
 	return rotation;
 
 }
@@ -328,8 +335,8 @@ export class LightManager extends EventDispatcher {
 			if ( ! entry || entry.copy.parent !== this.scene ) continue;
 			const { copy } = entry;
 			const before = placement( copy );
-			// At a scale of 0 the copy no longer holds its size.
-			entry.base = [ copy.width, copy.height ].map( ( side, i ) => ( entry.scale[ i ] ? side / entry.scale[ i ] : entry.base[ i ] ) );
+			// A copy at a scale of 0 no longer holds its size, unless a host has set one since.
+			entry.base = [ copy.width, copy.height ].map( ( side, i ) => ( side ? side / ( entry.scale[ i ] || 1 ) : entry.base[ i ] ) );
 			entry.scale = placeCopy( source, copy, entry.base );
 			if ( source.target && copy.target && copy.target !== source.target ) {
 
@@ -460,7 +467,7 @@ export class LightManager extends EventDispatcher {
 			if ( at >= 0 ) {
 
 				const [ { source, entry } ] = linked.splice( at, 1 );
-				this._copies.set( source, { copy: light, scale: entry.scale, seen: looks( source ) } );
+				this._copies.set( source, { ...entry, copy: light, seen: looks( source ) } );
 
 			}
 
