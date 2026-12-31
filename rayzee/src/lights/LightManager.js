@@ -1,6 +1,6 @@
 import {
 	EventDispatcher, DirectionalLight, PointLight, SpotLight, RectAreaLight,
-	Object3D, MathUtils, Vector3
+	Object3D, MathUtils, Matrix4, Quaternion, Vector3
 } from 'three';
 import { toPortable, fromPortable } from '../Portable.js';
 
@@ -10,6 +10,42 @@ const USER_LIGHT = '__rayzeeUserLight';
 
 const LIGHT_TYPES = { DirectionalLight, PointLight, SpotLight, RectAreaLight };
 
+function axisLengths( light ) {
+
+	light.updateWorldMatrix( true, false );
+	return [ 0, 1, 2 ].map( ( axis ) => new Vector3().setFromMatrixColumn( light.matrixWorld, axis ).length() );
+
+}
+
+// What an area light's width and height are multiplied by in the world: the lengths of its axes, so never negative, as a
+// mirrored node's sign would turn the lit side round. An EXT_lights_area light (`__gltfAreaLight`) grows evenly, by the
+// largest of the three, as the extension defines it.
+export function areaLightScale( light ) {
+
+	const [ x, y, z ] = axisLengths( light );
+	return light.userData.__gltfAreaLight ? new Array( 2 ).fill( Math.max( x, y, z ) ) : [ x, y ];
+
+}
+
+// three.js finds no rotation in a flattened matrix (a zero scale), so there it is taken from the nodes' rotations and
+// mirrorings. Rounding can leave such a matrix a determinant just off 0.
+export function areaLightRotation( light ) {
+
+	const [ x, y, z ] = axisLengths( light );
+	if ( Math.abs( light.matrixWorld.determinant() ) > 1e-9 * x * y * z ) return light.getWorldQuaternion( new Quaternion() );
+	const matrix = new Matrix4(), rotation = new Quaternion(), origin = new Vector3();
+	for ( let node = light; node; node = node.parent ) {
+
+		const mirror = new Vector3( ...node.scale.toArray().map( ( s ) => Math.sign( s ) || 1 ) );
+		matrix.premultiply( new Matrix4().compose( origin, node.quaternion, mirror ) );
+
+	}
+
+	matrix.decompose( origin, rotation, new Vector3() );
+	return rotation;
+
+}
+
 // A model light's copy at its source's world transform, an area light's scale taken into its size (`base`, before any
 // scale). Returns the world scale applied, for the next placement's base.
 function placeCopy( source, copy, base ) {
@@ -18,13 +54,15 @@ function placeCopy( source, copy, base ) {
 	source.getWorldPosition( copy.position );
 	source.getWorldQuaternion( copy.quaternion );
 	source.getWorldScale( copy.scale );
-	const scale = [ copy.scale.x, copy.scale.y ];
+	const scale = copy.isRectAreaLight ? areaLightScale( source ) : [ copy.scale.x, copy.scale.y ];
 
 	if ( copy.isRectAreaLight ) {
 
+		copy.quaternion.copy( areaLightRotation( source ) );
 		copy.width = base[ 0 ] * scale[ 0 ];
 		copy.height = base[ 1 ] * scale[ 1 ];
 		copy.scale.set( 1, 1, 1 );
+		delete copy.userData.__gltfAreaLight; // its scale from here on is a host's edit, each side its own
 
 	}
 
@@ -256,9 +294,10 @@ export class LightManager extends EventDispatcher {
 
 		for ( const light of sourceLights ) {
 
-			const cloned = light.clone();
+			const cloned = light.clone().clear(); // a light under it has a copy of its own
 			cloned.visible = shown( light );
-			this._copies.set( light, { copy: cloned, scale: placeCopy( light, cloned, [ cloned.width, cloned.height ] ), seen: looks( light ) } );
+			const base = [ cloned.width, cloned.height ];
+			this._copies.set( light, { copy: cloned, base, scale: placeCopy( light, cloned, base ), seen: looks( light ) } );
 
 			if ( ( light.isSpotLight || light.isDirectionalLight ) && light.target ) {
 
@@ -296,7 +335,9 @@ export class LightManager extends EventDispatcher {
 			if ( ! entry || entry.copy.parent !== this.scene ) continue;
 			const { copy } = entry;
 			const before = placement( copy );
-			entry.scale = placeCopy( source, copy, [ copy.width / ( entry.scale[ 0 ] || 1 ), copy.height / ( entry.scale[ 1 ] || 1 ) ] );
+			// A copy at a scale of 0 no longer holds its size, unless a host has set one since.
+			entry.base = [ copy.width, copy.height ].map( ( side, i ) => ( side ? side / ( entry.scale[ i ] || 1 ) : entry.base[ i ] ) );
+			entry.scale = placeCopy( source, copy, entry.base );
 			if ( source.target && copy.target && copy.target !== source.target ) {
 
 				source.target.updateWorldMatrix( true, false );
@@ -426,7 +467,7 @@ export class LightManager extends EventDispatcher {
 			if ( at >= 0 ) {
 
 				const [ { source, entry } ] = linked.splice( at, 1 );
-				this._copies.set( source, { copy: light, scale: entry.scale, seen: looks( source ) } );
+				this._copies.set( source, { ...entry, copy: light, seen: looks( source ) } );
 
 			}
 

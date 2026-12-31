@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { AnimationClip, AnimationMixer, InterpolateDiscrete, MeshBasicMaterial, MeshPhysicalMaterial, OrthographicCamera, PerspectiveCamera, Scene, Texture, Vector3, VectorKeyframeTrack } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from '@/core/loaders/GLTFAnimationPointer.js';
+import { areaLightsPlugin } from '@/core/loaders/GLTFAreaLights.js';
 import { AssetLoader } from '@/core/loaders/AssetLoader.js';
 import { AnimationManager } from '@/core/viewer/animation/AnimationManager.js';
 import { PathTracerApp } from '@/core/viewer/PathTracerApp.js';
@@ -267,6 +268,20 @@ describe( 'glTF KHR_animation_pointer on lights', () => {
 		expect( clip.tracks.some( ( t ) => /aoMap|occlusion/i.test( t.name ) ) ).toBe( false );
 		expect( warn.mock.calls.flat().join( ' ' ) ).toMatch( /a material's factors and its maps' transforms are animated; left out \/materials\/n\/occlusionTexture\/strength(?!,)/ );
 		warn.mockRestore();
+
+	} );
+
+	it( 'leaves an EXT_lights_area light on the same node alone', async () => {
+
+		const json = JSON.parse( lightsGLTF() );
+		json.extensionsUsed.push( 'EXT_lights_area' );
+		json.extensions.EXT_lights_area = { lights: [ { type: 'rect', name: 'Panel' } ] };
+		json.nodes[ 3 ].extensions.EXT_lights_area = { light: 0 };
+		const result = await new GLTFLoader().register( animationPointerPlugin ).register( areaLightsPlugin ).parseAsync( JSON.stringify( json ), '' );
+		expect( Object.keys( lightsIn( result.scene ) ) ).toEqual( expect.arrayContaining( [ 'Flicker', 'Panel' ] ) );
+		const targets = result.animations[ 0 ].tracks.map( ( track ) => track.name.split( '.' )[ 0 ] );
+		expect( targets ).toContain( 'Flicker' );
+		expect( targets ).not.toContain( 'Panel' );
 
 	} );
 

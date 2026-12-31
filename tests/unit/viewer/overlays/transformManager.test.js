@@ -127,7 +127,7 @@ vi.mock( 'three', async ( importOriginal ) => {
 
 } );
 
-import { DirectionalLight, Group, SpotLight, Vector3 } from 'three';
+import { DirectionalLight, Group, RectAreaLight, SpotLight, Vector3 } from 'three';
 import { Volume, VolumeGrid } from '@/core/scene/Volumes.js';
 import { TransformManager } from '@/core/viewer/overlays/TransformManager.js';
 import { EngineEvents } from '@/core/EngineEvents.js';
@@ -457,6 +457,26 @@ describe( 'TransformManager', () => {
 			drag( spot, new Vector3( 1, 2, 3 ) );
 
 			expect( spot.target.position.toArray() ).toEqual( [ 1, 0, 3 ] );
+
+		} );
+
+		it( 'never turns an area light round when a handle is dragged through zero', () => {
+
+			for ( const [ scale, size ] of [[[ - 2, - 1.5, 1 ], [ 2, 3 ]], [[ 1, 1, - 1 ], [ 1, 2 ]], [[ - 1, - 1, - 1 ], [ 1, 2 ]]] ) {
+
+				const panel = new RectAreaLight( 0xffffff, 1, 1, 2 );
+				tm.attach( panel );
+				tm.controls.mode = 'scale';
+				panel.scale.set( ...scale );
+				const shown = [];
+				app.lightManager.updateLights = () => shown.push( panel.scale.toArray() );
+
+				drag( panel, new Vector3() );
+
+				expect( shown ).toEqual( [ scale.map( Math.abs ), [ 1, 1, 1 ]] );
+				expect( [ panel.width, panel.height ] ).toEqual( size );
+
+			}
 
 		} );
 

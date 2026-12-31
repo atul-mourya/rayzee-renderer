@@ -40,6 +40,7 @@ export const ISSUE_CODES = Object.freeze( {
 	OUTPUT_TONEMAP_FALLBACK: 'output.tonemap_fallback',
 	OUTPUT_PASS_UNAVAILABLE: 'output.pass_unavailable',
 	LIGHT_PLACEHOLDER_SKIPPED: 'light.placeholder_skipped',
+	LIGHT_AREA_SKIPPED: 'light.area_skipped',
 	CAPABILITY_MISSING: 'capability.missing',
 	SETTING_IGNORED: 'setting.ignored',
 	RENDER_NON_FINITE_SAMPLES: 'render.non_finite_samples',

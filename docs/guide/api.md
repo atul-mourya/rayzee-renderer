@@ -96,6 +96,7 @@ surface** — pin a version and branch on the strings; they are never renamed or
 | `output.tonemap_fallback` | `renderToBuffer`'s `'srgb'` bytes were tone-mapped on the CPU, not the GPU — the picture is the same within a level, only slower (a warning: strict does not throw) |
 | `output.pass_unavailable` | `exportImage` was asked for an EXR layer it cannot write, such as `albedo` or `normal` with no denoiser on (`detail.pass`); the file is written without it |
 | `light.placeholder_skipped` | a `RectAreaLightPlaceholder` node lacked `userData.name` or `userData.type: 'RectAreaLight'`, so no light was made for it |
+| `light.area_skipped` | a glTF node's `EXT_lights_area` light is not in the file, or its `type` is neither `rect` nor `disk`, so no light was made for it (`detail.node`, `detail.light`, `detail.type`) |
 | `capability.missing` | a feature was asked for whose add-on is not installed on the core (procedural sky, an unregistered integrator, a colour config, storage) — names the add-on |
 | `setting.ignored` | a setting has no effect in the current setup: fog or volumes under a bidirectional integrator, which renders without them (a warning, once per integrator) — names the setting |
 | `color.config_load_failed` / `viewTransform.bake_failed` / `viewTransform.display_mismatch` | a colour config failed to load (the previous one stays), a view could not be rebaked, or a view targets a display the canvas cannot show (a saved buffer is still right) — warnings |

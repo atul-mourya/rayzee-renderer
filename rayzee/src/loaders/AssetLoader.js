@@ -16,6 +16,8 @@ import { splitBySurface } from '../scene/MeshPose.js';
 import { getPlatform, hasImageDecoder, timeSlicer, withHostWorker } from '../Platform.js';
 import { loadPlatformImage, platformImagesPlugin, missingImageDecoderPlugin, browserImagesPlugin } from './PlatformImageLoader.js';
 import { diffuseTransmissionPlugin } from './GLTFDiffuseTransmission.js';
+import { areaLightsPlugin, LUMENS_PER_WATT } from './GLTFAreaLights.js';
+import { areaLightScale } from '../lights/LightManager.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from './GLTFAnimationPointer.js';
 import { decodersOnDemand, glbInPlace } from './GLTFDecoders.js';
 import { extractSceneMetadata, withSceneAspect } from './SceneMetadata.js';
@@ -233,18 +235,16 @@ export const cameraClipPlugin = {
 	},
 };
 
-// Luminous efficacy glTF, three.js and Blender's exporter all assume (PBR_WATTS_TO_LUMENS).
-const LUMENS_PER_WATT = 683;
-
 // three.js nits → the engine's radiant power, inverting areaLightRadiance.
 function areaLightPowerFactor( node, width, height, userData ) {
 
 	if ( ! ( userData.normalize ?? true ) ) return Math.PI;
 
 	const shapeFactor = userData.shape === 'ellipse' || userData.shape === 'disk' ? Math.PI / 4 : 1;
-	const scale = node.getWorldScale( new Vector3() );
-	// abs: a mirrored ancestor decomposes negative; the serializer takes the area as |u × v|.
-	const factor = Math.PI * shapeFactor * Math.abs( width * scale.x * height * scale.y );
+	const [ scaleX, scaleY ] = areaLightScale( node );
+	// A light at a scale of 0 may grow as a clip plays: its power is that of its own size.
+	const area = Math.abs( width * scaleX * height * scaleY ) || Math.abs( width * height );
+	const factor = Math.PI * shapeFactor * area;
 	return Number.isFinite( factor ) ? factor : Math.PI;
 
 }
@@ -1032,6 +1032,7 @@ export class AssetLoader extends EventDispatcher {
 		else if ( typeof createImageBitmap === 'function' ) loader.register( ( parser ) => browserImagesPlugin( parser, onImageFailure ) );
 		else if ( ! hasImageDecoder() ) loader.register( ( parser ) => missingImageDecoderPlugin( parser, onImageFailure ) );
 		loader.register( ( parser ) => diffuseTransmissionPlugin( parser ) );
+		loader.register( ( parser ) => areaLightsPlugin( parser, ( message, detail ) => this._issues?.record( ISSUE_CODES.LIGHT_AREA_SKIPPED, message, detail ) ) );
 		loader.register( ( parser ) => animationPointerPlugin( parser ) );
 		loader.register( ( parser ) => nodeVisibilityPlugin( parser ) );
 		loader.register( () => cameraClipPlugin );
@@ -1470,7 +1471,8 @@ export class AssetLoader extends EventDispatcher {
 
 			}
 
-			const placeholder = object.name.startsWith( 'RectAreaLightPlaceholder' );
+			// A placeholder that also has EXT_lights_area is that light already, or holds it.
+			const placeholder = object.name.startsWith( 'RectAreaLightPlaceholder' ) && ! userData.__gltfAreaLight;
 			if ( placeholder && ! ( userData.name && userData.type === 'RectAreaLight' )
 				&& ! object.parent?.name?.startsWith( 'RectAreaLightPlaceholder' ) ) skippedPlaceholders.push( object.name );
 

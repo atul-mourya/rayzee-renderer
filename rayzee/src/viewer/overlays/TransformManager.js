@@ -281,6 +281,9 @@ export class TransformManager {
 
 		}
 
+		// A handle dragged through zero would turn the lit side round.
+		if ( light.isRectAreaLight ) light.scale.set( ...light.scale.toArray().map( Math.abs ) );
+
 		this._app.lightManager?.updateLights();
 
 	}
@@ -302,10 +305,10 @@ export class TransformManager {
 
 		}
 
-		if ( light.isRectAreaLight && ( light.scale.x !== 1 || light.scale.y !== 1 ) ) {
+		if ( light.isRectAreaLight ) {
 
-			light.width *= light.scale.x;
-			light.height *= light.scale.y;
+			light.width *= Math.abs( light.scale.x );
+			light.height *= Math.abs( light.scale.y );
 			light.scale.set( 1, 1, 1 );
 
 		}
