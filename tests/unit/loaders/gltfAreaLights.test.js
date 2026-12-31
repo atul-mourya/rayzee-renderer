@@ -58,6 +58,15 @@ const serialized = ( light ) => {
 
 };
 
+const facing = ( light ) => {
+
+	const serializer = new LightSerializer();
+	serializer.addRectAreaLight( light );
+	const [ , , , ux, uy, uz, vx, vy, vz ] = serializer.areaLightCache[ 0 ].data;
+	return new Vector3( ux, uy, uz ).cross( new Vector3( vx, vy, vz ) ).normalize().toArray();
+
+};
+
 describe( 'EXT_lights_area', () => {
 
 	// three's FileLoader makes one per streamed chunk; Node has none (nodePlatform() defines it for hosts).
@@ -134,6 +143,21 @@ describe( 'EXT_lights_area', () => {
 
 		const { light } = await load( { extras: { spread: 1, shape: 'ellipse' } }, { extras: { spread: 2 } } );
 		expect( serialized( light ) ).toMatchObject( { spread: 2, shape: 1 } );
+
+	} );
+
+	it( 'keeps its size and aim on a flattened node, and gives no light at a scale of zero', async () => {
+
+		const down = [ - Math.SQRT1_2, 0, 0, Math.SQRT1_2 ];
+		const { light } = await load( { size: 1 }, { scale: [ 2, 2, 0 ], rotation: down } );
+		const { width, height, power } = serialized( light );
+		expect( [ width, height ] ).toEqual( [ expect.closeTo( 2, 6 ), expect.closeTo( 2, 6 ) ] );
+		expect( power * LUMENS_PER_WATT ).toBeCloseTo( 1000 * Math.PI * 4, 5 );
+		expect( facing( light ).map( ( v ) => Math.round( v ) + 0 ) ).toEqual( [ 0, - 1, 0 ] );
+
+		const gone = new LightSerializer();
+		gone.addRectAreaLight( ( await load( {}, { scale: [ 0, 0, 0 ] } ) ).light );
+		expect( gone.areaLightCache ).toHaveLength( 0 );
 
 	} );
 

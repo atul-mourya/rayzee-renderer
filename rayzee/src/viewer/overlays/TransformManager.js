@@ -304,8 +304,8 @@ export class TransformManager {
 
 		if ( light.isRectAreaLight && ( light.scale.x !== 1 || light.scale.y !== 1 ) ) {
 
-			light.width *= light.scale.x;
-			light.height *= light.scale.y;
+			light.width *= Math.abs( light.scale.x );
+			light.height *= Math.abs( light.scale.y );
 			light.scale.set( 1, 1, 1 );
 
 		}

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DirectionalLight, Group, MathUtils, Object3D, PointLight, RectAreaLight, Scene, SpotLight } from 'three';
-import { LightManager } from '@/core/lights/LightManager.js';
+import { areaLightScale, LightManager } from '@/core/lights/LightManager.js';
 
 // ── Helpers ──────────────────────────────────────────────────
 
@@ -374,6 +374,87 @@ describe( 'LightManager in a three.js scene', () => {
 		mirror.scale.x = - 4;
 		manager.followSources( [ panel ] );
 		expect( [ copy.width, copy.height ] ).toEqual( [ 4, 3 ] );
+
+	} );
+
+	it( 'copies a light under another light once, at its own place', () => {
+
+		for ( const parent of [ new RectAreaLight( 0xffffff, 1, 1, 1 ), new PointLight() ] ) {
+
+			const { scene, manager } = setup();
+			const model = new Scene();
+			parent.scale.setScalar( 2 );
+			const bulb = new SpotLight();
+			bulb.position.set( 1, 0, 0 );
+			parent.add( bulb );
+			model.add( parent );
+
+			manager.transferSceneLights( model );
+
+			expect( lightsOf( scene ) ).toHaveLength( 2 );
+			expect( scene.getObjectsByProperty( 'isSpotLight', true ).map( ( light ) => light.position.toArray() ) ).toEqual( [[ 2, 0, 0 ]] );
+			expect( parent.children ).toEqual( [ bulb ] );
+
+		}
+
+	} );
+
+	it( 'lets a host scale one side of a copied glTF area light', () => {
+
+		const { scene, manager } = setup();
+		const model = new Scene();
+		const panel = new RectAreaLight( 0xffffff, 5, 1, 1 );
+		panel.userData.__gltfAreaLight = true;
+		panel.scale.set( 1, 1, 2 );
+		model.add( panel );
+
+		manager.transferSceneLights( model );
+		const [ copy ] = lightsOf( scene );
+		expect( [ copy.width, copy.height ] ).toEqual( [ 2, 2 ] );
+
+		copy.scale.x = 3;
+		expect( areaLightScale( copy ) ).toEqual( [ 3, 1 ] );
+
+	} );
+
+	it( 'keeps an area light\'s size and aim through a scale of zero', () => {
+
+		const { scene, manager } = setup();
+		const model = new Scene();
+		const panel = new RectAreaLight( 0xffffff, 5, 1, 3 );
+		panel.rotation.x = - Math.PI / 2;
+		panel.scale.setScalar( 0 );
+		model.add( panel );
+
+		manager.transferSceneLights( model );
+		const [ copy ] = lightsOf( scene );
+		expect( [ copy.width, copy.height ] ).toEqual( [ 0, 0 ] );
+		expect( copy.quaternion.angleTo( panel.quaternion ) ).toBeCloseTo( 0, 6 );
+
+		panel.scale.setScalar( 2 );
+		manager.followSources( [ panel ] );
+		expect( [ copy.width, copy.height ] ).toEqual( [ expect.closeTo( 2, 6 ), expect.closeTo( 6, 6 ) ] );
+
+	} );
+
+	it( 'aims an area light by its nodes under a flattened one', () => {
+
+		const { scene, manager } = setup();
+		const model = new Scene();
+		const top = new Group();
+		top.rotation.set( 0.3, 0.7, 0.2 );
+		const flat = new Group();
+		flat.rotation.set( 0.1, 0.4, 0.9 );
+		flat.scale.set( 2, 2, 0 );
+		const panel = new RectAreaLight( 0xffffff, 5, 1, 1 );
+		panel.rotation.set( - 1.1, 0.5, 0.3 );
+		model.add( top.add( flat.add( panel ) ) );
+
+		manager.transferSceneLights( model );
+
+		const aim = top.quaternion.clone().multiply( flat.quaternion ).multiply( panel.quaternion );
+		expect( lightsOf( scene )[ 0 ].quaternion.angleTo( aim ) ).toBeCloseTo( 0, 6 );
+		expect( lightsOf( scene )[ 0 ].quaternion.length() ).toBeCloseTo( 1, 6 );
 
 	} );
 

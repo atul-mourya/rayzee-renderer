@@ -17,7 +17,7 @@ import { getPlatform, hasImageDecoder, timeSlicer, withHostWorker } from '../Pla
 import { loadPlatformImage, platformImagesPlugin, missingImageDecoderPlugin, browserImagesPlugin } from './PlatformImageLoader.js';
 import { diffuseTransmissionPlugin } from './GLTFDiffuseTransmission.js';
 import { areaLightsPlugin, LUMENS_PER_WATT } from './GLTFAreaLights.js';
-import { areaLightScale } from '../lights/AreaLightScale.js';
+import { areaLightScale } from '../lights/LightManager.js';
 import { animationPointerPlugin, nodeVisibilityPlugin } from './GLTFAnimationPointer.js';
 import { decodersOnDemand, glbInPlace } from './GLTFDecoders.js';
 import { extractSceneMetadata, withSceneAspect } from './SceneMetadata.js';
@@ -242,7 +242,9 @@ function areaLightPowerFactor( node, width, height, userData ) {
 
 	const shapeFactor = userData.shape === 'ellipse' || userData.shape === 'disk' ? Math.PI / 4 : 1;
 	const [ scaleX, scaleY ] = areaLightScale( node );
-	const factor = Math.PI * shapeFactor * Math.abs( width * scaleX * height * scaleY );
+	// A light at a scale of 0 may grow as a clip plays: its power is that of its own size.
+	const area = Math.abs( width * scaleX * height * scaleY ) || Math.abs( width * height );
+	const factor = Math.PI * shapeFactor * area;
 	return Number.isFinite( factor ) ? factor : Math.PI;
 
 }
